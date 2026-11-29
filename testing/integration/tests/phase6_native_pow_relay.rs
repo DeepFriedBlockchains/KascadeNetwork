@@ -218,6 +218,98 @@ async fn authority_integration_native_pow_reopens_after_difficulty_retarget() {
     second.shutdown();
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn authority_integration_native_pow_reverses_adjustment_after_reopen() {
+    kaspa_alloc::init_allocator_with_default_settings();
+    const WINDOW: usize = 8;
+    const FAST_BLOCKS: usize = WINDOW + 2;
+    let directory = tempfile::tempdir().unwrap();
+    let params = directory.path().join("native-pow-rate-reversal.json");
+    let mut blockrate = SIMNET_PARAMS.blockrate.clone();
+    blockrate.difficulty_sample_rate = 1;
+    let target_interval = blockrate.target_time_per_block;
+    let fast_interval = target_interval * 3 / 4;
+    let slow_interval = target_interval * 5 / 4;
+    let profile = serde_json::json!({
+        "skip_proof_of_work": false,
+        "shielded_coinbase": false,
+        "difficulty_window_size": WINDOW,
+        "min_difficulty_window_size": WINDOW,
+        "blockrate": blockrate
+    });
+    std::fs::write(&params, serde_json::to_vec(&profile).unwrap()).unwrap();
+
+    let args = native_simnet_args(&params);
+    let mut first = loopback_daemon(args.clone());
+    let mut second = loopback_daemon(args);
+    let first_client = first.start().await;
+    let mut second_client = second.start().await;
+    let miner = Address::new(first.network.into(), Version::PubKey, &[0; 32]);
+    connect(&first, &second_client).await;
+
+    let genesis = &SIMNET_PARAMS.genesis;
+    let template = first_client.get_block_template(miner.clone(), vec![]).await.unwrap().block;
+    let mut timestamp = template.header.timestamp.checked_sub(10_000).unwrap();
+    assert!(timestamp > genesis.timestamp);
+    let mut previous = genesis.hash;
+    let mut samples: Vec<(u64, u32)> = Vec::new();
+
+    for index in 0..FAST_BLOCKS + WINDOW + 1 {
+        let expected_bits = if index < WINDOW {
+            genesis.bits
+        } else {
+            // This fixture is linear, every block is sampled, and all timestamps are increasing.
+            // The timestamps span the full window, but the oldest sample is omitted from the target average.
+            let window = &samples[index - WINDOW..];
+            let span = window[WINDOW - 1].0 - window[0].0;
+            let total: Uint320 = window[1..].iter().map(|(_, bits)| Uint320::from(Uint256::from_compact_target_bits(*bits))).sum();
+            let count = (WINDOW - 1) as u64;
+            let target = (total / count) * span / (target_interval * count);
+            Uint256::try_from(target.min(Uint320::from(SIMNET_PARAMS.max_difficulty_target))).unwrap().compact_target_bits()
+        };
+
+        if index == FAST_BLOCKS {
+            second_client.disconnect().await.unwrap();
+            drop(second_client);
+            second = second.restart(10);
+            second_client = second.start().await;
+            assert!(second_client.get_connected_peer_info().await.unwrap().peer_info.is_empty());
+            assert_eq!(second_client.get_block_dag_info().await.unwrap().sink, previous);
+            let reopened = second_client.get_block_template(miner.clone(), vec![]).await.unwrap().block;
+            assert_eq!(reopened.header.bits, expected_bits);
+            connect(&first, &second_client).await;
+        }
+
+        let mut block = first_client.get_block_template(miner.clone(), vec![]).await.unwrap().block;
+        let peer = second_client.get_block_template(miner.clone(), vec![]).await.unwrap().block;
+        assert_eq!(block.header.parents_by_level[0], [previous]);
+        assert_eq!(peer.header.parents_by_level[0], [previous]);
+        assert_eq!(block.header.bits, expected_bits, "incorrect target at sample {index}");
+        assert_eq!(peer.header.bits, expected_bits, "peer disagreed at sample {index}");
+        assert_eq!(peer.header.daa_score, block.header.daa_score);
+        if index > 0 {
+            timestamp += if index < FAST_BLOCKS { fast_interval } else { slow_interval };
+        }
+        block.header.timestamp = timestamp;
+        let hash = solve_native_block(&mut block);
+        submit_solved_block(&first_client, block, hash).await;
+        wait_for_sink(&second_client, hash).await;
+        assert_eq!(second_client.get_block(hash, false).await.unwrap().header.bits, expected_bits);
+        samples.push((timestamp, expected_bits));
+        previous = hash;
+    }
+
+    let genesis_target = Uint256::from_compact_target_bits(genesis.bits);
+    let fast_target = Uint256::from_compact_target_bits(samples[FAST_BLOCKS - 1].1);
+    let last_target = Uint256::from_compact_target_bits(samples.last().unwrap().1);
+    assert!(fast_target < genesis_target, "the faster window must increase work difficulty");
+    assert!(last_target > fast_target, "the slower window must decrease work difficulty");
+    first_client.disconnect().await.unwrap();
+    second_client.disconnect().await.unwrap();
+    first.shutdown();
+    second.shutdown();
+}
+
 fn loopback_daemon(mut args: Args) -> Daemon {
     Daemon::fill_args_with_random_ports(&mut args);
     let loopback = |address: ContextualNetAddress| ContextualNetAddress::loopback().with_port(address.normalize(0).port);
