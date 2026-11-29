@@ -128,11 +128,15 @@ impl Drop for Node {
 }
 
 async fn connect(rpc_port: u16) -> GrpcClient {
+    connect_endpoint(SocketAddr::from(([127, 0, 0, 1], rpc_port))).await
+}
+
+async fn connect_endpoint(endpoint: SocketAddr) -> GrpcClient {
     timeout(Duration::from_secs(60), async {
         loop {
             if let Ok(client) = GrpcClient::connect_with_args(
                 NotificationMode::Direct,
-                format!("grpc://127.0.0.1:{rpc_port}"),
+                format!("grpc://{endpoint}"),
                 None,
                 false,
                 None,
@@ -148,7 +152,44 @@ async fn connect(rpc_port: u16) -> GrpcClient {
         }
     })
     .await
-    .expect("loopback gRPC did not start")
+    .unwrap_or_else(|_| panic!("gRPC did not start at {endpoint}"))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires three isolated namespace-linked Simnet daemons"]
+async fn phase6_native_blocks_converge_over_distinct_namespace_links() {
+    let namespace = std::env::var_os("KASCADE_CLI_ROUTED_NAMESPACE").expect("start via the routed-links namespace script");
+    assert_eq!(std::fs::read_link("/proc/self/ns/net").unwrap().as_os_str(), namespace);
+    let (leader, first, second) = tokio::join!(
+        connect(19110),
+        connect_endpoint("10.203.11.2:19210".parse().unwrap()),
+        connect_endpoint("10.203.12.2:19310".parse().unwrap())
+    );
+    expect_peers(&leader, 2).await;
+    expect_outbound_peers(&first, &["10.203.11.1:19111".parse().unwrap()]).await;
+    expect_outbound_peers(&second, &["10.203.12.1:19111".parse().unwrap()]).await;
+    for client in [&leader, &first, &second] {
+        assert_eq!(client.get_current_network().await.unwrap(), NetworkType::Simnet);
+        expect_tip(client, SIMNET_GENESIS.hash).await;
+    }
+    for sequence in 1..=12 {
+        let started = Instant::now();
+        let hash = submit_real_pow_block(&leader, false).await;
+        let (leader_tip, first_tip, second_tip) =
+            tokio::join!(expect_tip(&leader, hash), expect_tip(&first, hash), expect_tip(&second, hash));
+        for tip in [&leader_tip, &first_tip, &second_tip] {
+            assert_eq!(tip.virtual_daa_score, sequence);
+            assert_eq!(tip.pruning_point_hash, SIMNET_GENESIS.hash);
+        }
+        eprintln!(
+            "phase6_routed_native_block: sequence={sequence} hash={hash} all_tips_observed_ms={}",
+            started.elapsed().as_millis()
+        );
+        sleep(Duration::from_millis(200)).await;
+    }
+    expect_peers(&leader, 2).await;
+    expect_outbound_peers(&first, &["10.203.11.1:19111".parse().unwrap()]).await;
+    expect_outbound_peers(&second, &["10.203.12.1:19111".parse().unwrap()]).await;
 }
 
 async fn expect_peers(client: &GrpcClient, count: usize) {

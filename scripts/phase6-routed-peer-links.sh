@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Invoked inside the disposable CI network namespace. Leaf namespaces are
+# process-owned, so this needs neither named namespaces nor host routes.
+set -euo pipefail
+host_namespace=$1
+kaspad=$2
+test_binary=$3
+evidence=$4
+runner_uid=$5
+runner_gid=$6
+
+hub_namespace=$(readlink /proc/self/ns/net)
+test "$hub_namespace" != "$host_namespace"
+test "$(ip -o link show | cut -d: -f2 | xargs)" = lo
+test "$runner_uid" -ne 0
+
+data=$(mktemp -d "$evidence/data-XXXXXXXX")
+daemon_pids=()
+namespace_pids=()
+cleanup() {
+    for pid in "${daemon_pids[@]}" "${namespace_pids[@]}"; do
+        kill -TERM "$pid" 2>/dev/null || true
+    done
+    wait || true
+    rm -rf -- "$data"
+}
+trap cleanup EXIT
+trap 'exit 1' TERM INT
+
+chown "$runner_uid:$runner_gid" "$data"
+printf '%s\n' '{"skip_proof_of_work":false,"shielded_coinbase":false}' > "$evidence/native-params.json"
+ip link set lo up
+
+for link in 11 12; do
+    unshare --net sleep infinity &
+    pid=$!
+    namespace_pids+=("$pid")
+    for attempt in {1..100}; do
+        leaf_namespace=$(readlink "/proc/$pid/ns/net")
+        if [[ $leaf_namespace != "$hub_namespace" ]]; then
+            break
+        fi
+        sleep 0.02
+    done
+    test "$leaf_namespace" != "$hub_namespace"
+    test "$leaf_namespace" != "$host_namespace"
+    ip link add "hub$link" type veth peer name "leaf$link" netns "$pid"
+    ip address add "10.203.$link.1/30" dev "hub$link"
+    ip link set "hub$link" up
+    nsenter --target "$pid" --net ip link set lo up
+    nsenter --target "$pid" --net ip address add "10.203.$link.2/30" dev "leaf$link"
+    nsenter --target "$pid" --net ip link set "leaf$link" up
+done
+
+test "$(readlink "/proc/${namespace_pids[0]}/ns/net")" != "$(readlink "/proc/${namespace_pids[1]}/ns/net")"
+test -z "$(ip -4 route show default)$(ip -6 route show default)"
+printf 'Hub %s\n' "$hub_namespace"
+ip -br address show
+ip -4 route show
+for pid in "${namespace_pids[@]}"; do
+    test -z "$(nsenter --target "$pid" --net ip -4 route show default)$(nsenter --target "$pid" --net ip -6 route show default)"
+    printf 'Leaf %s\n' "$(readlink "/proc/$pid/ns/net")"
+    nsenter --target "$pid" --net ip -br address show
+    nsenter --target "$pid" --net ip -4 route show
+done
+
+unprivileged=(setpriv --reuid "$runner_uid" --regid "$runner_gid" --clear-groups --reset-env --pdeathsig TERM)
+common=(--simnet --nodnsseed --disable-upnp --outpeers=0 "--override-params-file=$evidence/native-params.json")
+"${unprivileged[@]}" "$kaspad" "${common[@]}" --enable-unsynced-mining \
+    "--appdir=$data/a" --rpclisten=127.0.0.1:19110 --listen=0.0.0.0:19111 > "$evidence/hub.log" 2>&1 &
+daemon_pids+=("$!")
+for i in 0 1; do
+    link=$((11+i))
+    port=$((19210+i*100))
+    addr="10.203.$link.2"
+    nsenter --target "${namespace_pids[i]}" --net "${unprivileged[@]}" "$kaspad" "${common[@]}" \
+        "--appdir=$data/leaf$link" "--rpclisten=$addr:$port" "--listen=$addr:$((port+1))" \
+        "--addpeer=10.203.$link.1:19111" > "$evidence/leaf$link.log" 2>&1 &
+    daemon_pids+=("$!")
+done
+
+"${unprivileged[@]}" env KASCADE_CLI_ROUTED_NAMESPACE="$hub_namespace" \
+    "$test_binary" --exact phase6_native_blocks_converge_over_distinct_namespace_links --ignored --nocapture
+test "$(readlink "/proc/${daemon_pids[0]}/ns/net")" = "$hub_namespace"
+for i in 0 1; do
+    test "$(readlink "/proc/${daemon_pids[i+1]}/ns/net")" = "$(readlink "/proc/${namespace_pids[i]}/ns/net")"
+done
+kill -INT "${daemon_pids[@]}"
+for pid in "${daemon_pids[@]}"; do
+    wait "$pid"
+done
+daemon_pids=()

@@ -299,6 +299,30 @@ jobs:
           name: phase6-cross-network-handshake
           path: ${{ runner.temp }}/phase6-cross-network/*.log
 
+      - name: Verify native blocks converge over three isolated namespace links
+        if: github.head_ref == 'test/phase6-routed-native-peer-links-20261128' || github.ref_name == 'test/phase6-routed-native-peer-links-20261128'
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          evidence="$RUNNER_TEMP/phase6-routed-peer-links"
+          mkdir -p "$evidence"
+          cargo build --locked -p kaspad
+          cargo test --locked -p kaspa-testing-integration --test phase6_loopback_cli_runbook \
+            --no-run --message-format=json | jq -r 'select(.reason == "compiler-artifact" and .target.name == "phase6_loopback_cli_runbook" and .executable != null) | .executable' > "$evidence/test-binary"
+          test -x "$(cat "$evidence/test-binary")"
+          sudo timeout --kill-after=10s 300s unshare --net --fork --kill-child \
+            bash scripts/phase6-routed-peer-links.sh "$(readlink /proc/self/ns/net)" "$PWD/target/debug/kaspad" \
+            "$(cat "$evidence/test-binary")" "$evidence" "$(id -u)" "$(id -g)" 2>&1 | tee "$evidence/driver.log"
+
+      - name: Save isolated namespace link evidence
+        if: always() && (github.head_ref == 'test/phase6-routed-native-peer-links-20261128' || github.ref_name == 'test/phase6-routed-native-peer-links-20261128')
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase6-routed-peer-links
+          path: |
+            ${{ runner.temp }}/phase6-routed-peer-links/*.log
+            ${{ runner.temp }}/phase6-routed-peer-links/native-params.json
+
       - name: Run bounded shielded persistent reopen regression
         env:
           RUST_BACKTRACE: '1'
