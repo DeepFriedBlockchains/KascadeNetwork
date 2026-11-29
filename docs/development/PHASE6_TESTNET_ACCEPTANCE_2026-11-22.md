@@ -13,6 +13,17 @@ The [protocol draft](../../KASCADE-SPEC.md#21-required-testnet-coverage) defines
 | Network isolation | README documents local Simnet. Candidate parameters still include inherited and placeholder values. | Verify network ID and magic, genesis, ports, data directories, address prefixes, bootstrap peers, and cross-network rejection. Keep RPC on loopback for CI. |
 | Wallet, RPC, explorer and faucet | CI checks the WASM SDK and wallet components. Wallet history coverage is open. | Fund isolated test wallets, spend, restore and rescan against pruned and history-serving nodes. Compare wallet and explorer results against node commitments and issuance. |
 
+## November 28 unified candidate evidence
+
+| Gate | Verified or pending scope |
+| --- | --- |
+| 1,000 connected native blocks | [#105 artifact](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/46122517029/artifacts/15254933115) verified, full matrix 8/8. 4.969785879 BPS, 1,015 total native blocks, ten exact recovered hashes, five post-rejoin, 621 ms convergence, constant difficulty. [#114](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/114) extends to 5,000 connected blocks. |
+| Scheduled native transaction relay | [#103](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/103) passed 8/8. [#110](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/110) validates combination with signed settlement. [#113](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/113) adds repeated signed batches and exact offline reopen. |
+| Dynamic difficulty | [#112](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/112) awaits exact target and restart checks. The sustained pacing evidence was constant-difficulty. |
+| Core recovery plus startup validation | [#106](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/106), [#107](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/107) and [#108](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/108) passed 8/8 independently. [#115](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/115) is the unified candidate runtime gate. |
+| Network identity | [#109](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/109) passed 8/8 including bilateral Simnet/Testnet-10 mismatch and separate genesis. Multi-host and approved profile remain open. |
+| Owner activation gates | [#111](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/111) carries the private network/genesis and historical issuance decision package. No activation or policy choices were applied. |
+
 ## November 28 exact-head evidence
 
 | Gate | Result |
