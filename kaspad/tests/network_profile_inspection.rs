@@ -1,4 +1,4 @@
-use kaspa_consensus_core::config::params::{BlockrateParams, SIMNET_GENESIS};
+use kaspa_consensus_core::config::params::{BlockrateParams, SIMNET_GENESIS, TESTNET_GENESIS, TESTNET_PARAMS_SUFFIX};
 use serde_json::Value;
 use std::{fs, process::Command};
 
@@ -79,4 +79,41 @@ fn conflicting_effective_network_selectors_fail_before_startup_or_inspection() {
             assert!(!root.join("node").exists() && !root.join("logs").exists());
         }
     }
+}
+
+#[test]
+fn unsupported_testnet_suffix_fails_before_startup_or_inspection() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let unsupported_suffix = TESTNET_PARAMS_SUFFIX + 1;
+    let unsupported_flag = format!("--netsuffix={unsupported_suffix}");
+    let supported_flag = format!("--netsuffix={TESTNET_PARAMS_SUFFIX}");
+    fs::write(root.join("kaspad.toml"), format!("testnet = true\nnetsuffix = {unsupported_suffix}\n")).unwrap();
+
+    for arguments in [&["--testnet", unsupported_flag.as_str()][..], &["--configfile", "kaspad.toml"][..]] {
+        for mode in [&[][..], &["--inspect-network-profile"][..]] {
+            let output = Command::new(env!("CARGO_BIN_EXE_kaspad"))
+                .current_dir(root)
+                .args(["--appdir=node", "--logdir=logs"])
+                .args(arguments)
+                .args(mode)
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(1));
+            assert!(String::from_utf8_lossy(&output.stdout).contains(&format!("Unsupported Testnet suffix {unsupported_suffix}")));
+            assert!(!root.join("node").exists() && !root.join("logs").exists());
+        }
+    }
+
+    // The effective CLI value can still override an unsupported file value.
+    let corrected = Command::new(env!("CARGO_BIN_EXE_kaspad"))
+        .current_dir(root)
+        .args(["--configfile", "kaspad.toml", "--inspect-network-profile"])
+        .arg(supported_flag)
+        .output()
+        .unwrap();
+    assert!(corrected.status.success(), "{}", String::from_utf8_lossy(&corrected.stdout));
+    let profile: Value = serde_json::from_slice(&corrected.stdout).unwrap();
+    assert_eq!(profile["network_id"], format!("testnet-{TESTNET_PARAMS_SUFFIX}"));
+    assert_eq!(profile["configured_genesis_hash"], TESTNET_GENESIS.hash.to_string());
 }
