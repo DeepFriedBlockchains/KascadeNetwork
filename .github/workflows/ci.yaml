@@ -133,7 +133,8 @@ jobs:
       - name: Verify locally attributed issuance replay after a signed spend fork
         if: >-
           github.head_ref == 'test/phase6-live-attributed-issuance-replay-20261127' || github.ref_name == 'test/phase6-live-attributed-issuance-replay-20261127' ||
-          github.head_ref == 'validation/phase6-attributed-replay-crash-20261127' || github.ref_name == 'validation/phase6-attributed-replay-crash-20261127'
+          github.head_ref == 'validation/phase6-attributed-replay-crash-20261127' || github.ref_name == 'validation/phase6-attributed-replay-crash-20261127' ||
+          github.head_ref == 'validation/phase6-unified-core-ops-20261128' || github.ref_name == 'validation/phase6-unified-core-ops-20261128'
         run: cargo nextest run -p kaspa-consensus --lib -E 'test(=consensus::signed_fee_settlement_tests::locally_attributed_issuance_replay_replaces_a_selected_spend_fork)'
 
       - name: Verify selected developer release commitments and coinbase settlement
@@ -226,11 +227,34 @@ jobs:
         if: >-
           github.head_ref == 'test/phase6-multipage-pruning-process-exit-20261127' || github.ref_name == 'test/phase6-multipage-pruning-process-exit-20261127' ||
           github.head_ref == 'validation/phase6-multipage-crash-combined-20261127' || github.ref_name == 'validation/phase6-multipage-crash-combined-20261127' ||
-          github.head_ref == 'validation/phase6-attributed-replay-crash-20261127' || github.ref_name == 'validation/phase6-attributed-replay-crash-20261127'
+          github.head_ref == 'validation/phase6-attributed-replay-crash-20261127' || github.ref_name == 'validation/phase6-attributed-replay-crash-20261127' ||
+          github.head_ref == 'validation/phase6-unified-core-ops-20261128' || github.ref_name == 'validation/phase6-unified-core-ops-20261128'
         run: >-
           cargo nextest run -p kaspa-testing-integration --lib --features phase6-staging-preview
           --success-output immediate
           -E 'test(=daemon_integration_tests::authority_integration_preview_recovers_abrupt_multi_page_pruning_utxos)'
+
+      - name: Inspect effective network profiles without starting the daemon
+        if: >-
+          github.head_ref == 'ops/phase6-network-profile-inspection-20261127' || github.ref_name == 'ops/phase6-network-profile-inspection-20261127' ||
+          github.head_ref == 'validation/phase6-unified-core-ops-20261128' || github.ref_name == 'validation/phase6-unified-core-ops-20261128'
+        run: cargo nextest run -p kaspad --test network_profile_inspection
+
+      - name: Verify file-based profile overrides and CLI precedence
+        if: github.head_ref == 'fix/phase6-toml-profile-override-20261127' || github.ref_name == 'fix/phase6-toml-profile-override-20261127'
+        run: cargo nextest run -p kaspad --test network_profile_inspection -E 'test(=inspect_uses_configured_override_unless_the_cli_supplies_one)'
+
+      - name: Reject conflicting effective network selectors before startup
+        if: >-
+          github.head_ref == 'fix/phase6-effective-network-selector-20261128' || github.ref_name == 'fix/phase6-effective-network-selector-20261128' ||
+          github.head_ref == 'validation/phase6-unified-core-ops-20261128' || github.ref_name == 'validation/phase6-unified-core-ops-20261128'
+        run: cargo nextest run -p kaspad --test network_profile_inspection -E 'test(=conflicting_effective_network_selectors_fail_before_startup_or_inspection)'
+
+      - name: Verify effective DNS seeding in the profile inspector
+        if: >-
+          github.head_ref == 'fix/phase6-effective-dns-profile-20261128' || github.ref_name == 'fix/phase6-effective-dns-profile-20261128' ||
+          github.head_ref == 'validation/phase6-unified-core-ops-20261128' || github.ref_name == 'validation/phase6-unified-core-ops-20261128'
+        run: cargo nextest run -p kaspad --test network_profile_inspection -E 'test(=inspect_reports_the_daemons_effective_dns_seeding_policy)'
 
       - name: Run bounded shielded persistent reopen regression
         env:
