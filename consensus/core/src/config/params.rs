@@ -836,7 +836,7 @@ impl From<NetworkId> for Params {
         match value.network_type {
             NetworkType::Mainnet => MAINNET_PARAMS,
             NetworkType::Testnet => match value.suffix {
-                Some(10) => TESTNET_PARAMS,
+                Some(TESTNET_PARAMS_SUFFIX) => TESTNET_PARAMS,
                 Some(x) => panic!("Testnet suffix {} is not supported", x),
                 None => panic!("Testnet suffix not provided"),
             },
@@ -991,6 +991,8 @@ pub const MAINNET_PARAMS: Params = Params {
     dev_fee_permille: ZKAS_DEV_FEE_PERMILLE,
     dev_fee_recipient: Some(ZKAS_DEV_FEE_RECIPIENT),
 };
+
+pub const TESTNET_PARAMS_SUFFIX: u32 = 10;
 
 pub const TESTNET_PARAMS: Params = Params {
     // testnet-10 mirrors MAINNET's ZKas feature set (shielded coinbase, Toccata, multi-

@@ -1,6 +1,6 @@
 use clap::{Arg, ArgAction, Command, arg};
 use kaspa_consensus_core::{
-    config::Config,
+    config::{Config, params::TESTNET_PARAMS_SUFFIX},
     network::{NetworkId, NetworkType},
 };
 use kaspa_core::kaspad_env::version;
@@ -138,7 +138,7 @@ impl Default for Args {
             enable_unsynced_mining: false,
             enable_mainnet_mining: true,
             testnet: false,
-            testnet_suffix: 10,
+            testnet_suffix: TESTNET_PARAMS_SUFFIX,
             devnet: false,
             simnet: false,
             archival: false,
@@ -648,6 +648,13 @@ impl Args {
             return Err(clap::Error::raw(
                 clap::error::ErrorKind::ArgumentConflict,
                 "Only one of testnet, devnet, or simnet may be enabled across the command line and configuration file.",
+            ));
+        }
+
+        if args.testnet && args.testnet_suffix != TESTNET_PARAMS_SUFFIX {
+            return Err(clap::Error::raw(
+                clap::error::ErrorKind::ValueValidation,
+                format!("Unsupported Testnet suffix {}. Use --netsuffix={TESTNET_PARAMS_SUFFIX}.", args.testnet_suffix),
             ));
         }
 
