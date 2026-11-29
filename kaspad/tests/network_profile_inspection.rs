@@ -80,3 +80,38 @@ fn conflicting_effective_network_selectors_fail_before_startup_or_inspection() {
         }
     }
 }
+
+#[test]
+fn retention_minimum_is_checked_before_startup_or_inspection() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    fs::write(root.join("retention.toml"), "simnet = true\nretention-period-days = 1.0\n").unwrap();
+
+    for arguments in [&["--simnet", "--retention-period-days=1"][..], &["--configfile", "retention.toml"][..]] {
+        for mode in [&[][..], &["--inspect-network-profile"][..]] {
+            let output = Command::new(env!("CARGO_BIN_EXE_kaspad"))
+                .current_dir(root)
+                .args(["--appdir=node", "--nologfiles"])
+                .args(arguments)
+                .args(mode)
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(1));
+            let diagnostic = if mode.is_empty() { &output.stdout } else { &output.stderr };
+            let diagnostic = String::from_utf8_lossy(diagnostic);
+            assert!(diagnostic.contains("--retention-period-days must be at least 2 days on non-archival nodes"), "{diagnostic}");
+            assert!(!root.join("node").exists());
+        }
+    }
+
+    for accepted in ["--retention-period-days=2", "--archival"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_kaspad"))
+            .current_dir(root)
+            .args(["--configfile", "retention.toml", "--inspect-network-profile", accepted])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let profile: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(profile["network_id"], "simnet");
+    }
+}
