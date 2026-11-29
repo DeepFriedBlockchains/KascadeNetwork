@@ -34,6 +34,14 @@ struct NodeOptions<'a> {
     upstream_port: Option<u16>,
 }
 
+#[derive(Clone, Copy, Default)]
+struct DiscoveryOptions<'a> {
+    bootstrap: Option<SocketAddr>,
+    outbound_target: usize,
+    native_params: Option<&'a Path>,
+    mine_unsynced: bool,
+}
+
 struct Node(Child);
 
 impl Node {
@@ -71,15 +79,7 @@ impl Node {
         Self::spawn(command, logs, label)
     }
 
-    fn start_discovery(
-        binary: &Path,
-        data_root: &Path,
-        logs: &Path,
-        index: u16,
-        label: &str,
-        bootstrap: Option<SocketAddr>,
-        outbound_target: usize,
-    ) -> Self {
+    fn start_discovery(binary: &Path, data_root: &Path, logs: &Path, index: u16, label: &str, options: DiscoveryOptions<'_>) -> Self {
         let base_port = 19_000 + index * 100;
         let mut command = Command::new(binary);
         command
@@ -87,9 +87,15 @@ impl Node {
             .arg(format!("--appdir={}", data_root.join(format!("node-{index}")).display()))
             .arg(format!("--listen=10.203.0.{}:{}", 10 + index, base_port + 11))
             .arg(format!("--rpclisten=127.0.0.1:{}", base_port + 10))
-            .arg(format!("--outpeers={outbound_target}"));
-        if let Some(bootstrap) = bootstrap {
+            .arg(format!("--outpeers={}", options.outbound_target));
+        if let Some(bootstrap) = options.bootstrap {
             command.arg(format!("--addpeer={bootstrap}"));
+        }
+        if let Some(params) = options.native_params {
+            command.arg(format!("--override-params-file={}", params.display()));
+        }
+        if options.mine_unsynced {
+            command.arg("--enable-unsynced-mining");
         }
         Self::spawn(command, logs, label)
     }
@@ -271,16 +277,29 @@ async fn expect_outbound_peers(client: &GrpcClient, addresses: &[SocketAddr]) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires the isolated private-peer Linux network namespace and built kaspad"]
 async fn phase6_private_peer_discovery() {
-    run_private_peer_discovery(false).await;
+    run_private_peer_discovery(DiscoveryScenario::Handshake).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires the isolated private-peer Linux network namespace and built kaspad"]
 async fn phase6_private_discovered_peer_reconnect() {
-    run_private_peer_discovery(true).await;
+    run_private_peer_discovery(DiscoveryScenario::Reconnect).await;
 }
 
-async fn run_private_peer_discovery(reconnect: bool) {
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires the isolated private-peer Linux network namespace and built kaspad"]
+async fn phase6_private_discovered_peer_native_catchup() {
+    run_private_peer_discovery(DiscoveryScenario::NativeCatchup).await;
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DiscoveryScenario {
+    Handshake,
+    Reconnect,
+    NativeCatchup,
+}
+
+async fn run_private_peer_discovery(scenario: DiscoveryScenario) {
     let namespace = std::env::var_os("KASCADE_CLI_DISCOVERY_NAMESPACE").expect("start via the private discovery namespace script");
     assert_eq!(std::fs::read_link("/proc/self/ns/net").unwrap().as_os_str(), namespace);
     let binary = std::env::var_os("KASCADE_CLI_KASPAD").unwrap();
@@ -288,16 +307,24 @@ async fn run_private_peer_discovery(reconnect: bool) {
     let (binary, logs) = (Path::new(&binary), Path::new(&log_dir));
     let data = tempfile::tempdir().unwrap();
     let (hub, advertised) = ("10.203.0.11:19111".parse::<SocketAddr>().unwrap(), "10.203.0.12:19211".parse::<SocketAddr>().unwrap());
+    let params_file = data.path().join("native-pow-params.json");
+    let native_params = (scenario == DiscoveryScenario::NativeCatchup).then(|| {
+        std::fs::write(&params_file, r#"{"skip_proof_of_work":false,"shielded_coinbase":false}"#).unwrap();
+        params_file.as_path()
+    });
+    let b_options = DiscoveryOptions { native_params, mine_unsynced: native_params.is_some(), ..Default::default() };
+    let a_options = DiscoveryOptions { bootstrap: Some(advertised), native_params, ..Default::default() };
+    let c_options = DiscoveryOptions { bootstrap: Some(hub), outbound_target: 2, native_params, ..Default::default() };
 
-    let mut b = Node::start_discovery(binary, data.path(), logs, 2, "b", None, 0);
+    let mut b = Node::start_discovery(binary, data.path(), logs, 2, "b", b_options);
     let b_rpc = connect(19210).await;
-    let mut a = Node::start_discovery(binary, data.path(), logs, 1, "a", Some(advertised), 0);
+    let mut a = Node::start_discovery(binary, data.path(), logs, 1, "a", a_options);
     let a_rpc = connect(19110).await;
     expect_known_peer(&a_rpc, advertised.into()).await;
 
     // A is the only bootstrap input to C and C starts with no saved address book.
     assert!(!data.path().join("node-3").exists());
-    let mut c = Node::start_discovery(binary, data.path(), logs, 3, "c-discovery", Some(hub), 2);
+    let mut c = Node::start_discovery(binary, data.path(), logs, 3, "c-discovery", c_options);
     let c_rpc = connect(19310).await;
     expect_known_peer(&c_rpc, advertised.into()).await;
     expect_outbound_peers(&c_rpc, &[hub, advertised]).await;
@@ -307,7 +334,7 @@ async fn run_private_peer_discovery(reconnect: bool) {
     }
     eprintln!("phase6_private_discovery: C learned {advertised} through {hub} and handshook outbound with both in Simnet");
 
-    if reconnect {
+    if scenario != DiscoveryScenario::Handshake {
         b_rpc.disconnect().await.unwrap();
         b.stop().await;
         expect_outbound_peers(&c_rpc, &[hub]).await;
@@ -318,24 +345,65 @@ async fn run_private_peer_discovery(reconnect: bool) {
 
         // With A offline, only C can initiate the B connection from its learned address.
         let restarted = Instant::now();
-        let mut b = Node::start_discovery(binary, data.path(), logs, 2, "b-reopen", None, 0);
+        let mut b = Node::start_discovery(binary, data.path(), logs, 2, "b-reopen", b_options);
         let b_rpc = connect(19210).await;
         expect_outbound_peers(&c_rpc, &[advertised]).await;
         let reconnect_ms = restarted.elapsed().as_millis();
+        let before_offline = if scenario == DiscoveryScenario::NativeCatchup {
+            let anchor = submit_real_pow_block(&b_rpc, false).await;
+            expect_tip(&b_rpc, anchor).await;
+            expect_tip(&c_rpc, anchor).await;
+            anchor
+        } else {
+            SIMNET_GENESIS.hash
+        };
         c_rpc.disconnect().await.unwrap();
         c.stop().await;
         expect_peers(&b_rpc, 0).await;
 
+        let mut offline_hashes = Vec::new();
+        if scenario == DiscoveryScenario::NativeCatchup {
+            for _ in 0..6 {
+                let hash = submit_real_pow_block(&b_rpc, false).await;
+                expect_tip(&b_rpc, hash).await;
+                offline_hashes.push(hash);
+            }
+            expect_peers(&b_rpc, 0).await;
+        }
+
         // Reopening C with the unchanged, unavailable A seed requires the saved peerstore.
         let restarted = Instant::now();
-        let mut c = Node::start_discovery(binary, data.path(), logs, 3, "c-reopen", Some(hub), 2);
+        let mut c = Node::start_discovery(binary, data.path(), logs, 3, "c-reopen", c_options);
         let c_rpc = connect(19310).await;
         expect_known_peer(&c_rpc, advertised.into()).await;
         expect_outbound_peers(&c_rpc, &[advertised]).await;
         let peerstore_reopen_ms = restarted.elapsed().as_millis();
+        if let Some(&tip) = offline_hashes.last() {
+            let recovered = expect_tip(&c_rpc, tip).await;
+            let catchup_ms = restarted.elapsed().as_millis();
+            let source = expect_tip(&b_rpc, tip).await;
+            assert_eq!(recovered.virtual_daa_score, source.virtual_daa_score);
+            assert_eq!(recovered.pruning_point_hash, source.pruning_point_hash);
+            for client in [&b_rpc, &c_rpc] {
+                let chain = client.get_virtual_chain_from_block(before_offline, false, None).await.unwrap();
+                assert!(chain.removed_chain_block_hashes.is_empty());
+                assert_eq!(chain.added_chain_block_hashes, offline_hashes);
+            }
+            let relayed = submit_real_pow_block(&b_rpc, false).await;
+            let source = expect_tip(&b_rpc, relayed).await;
+            let follower = expect_tip(&c_rpc, relayed).await;
+            assert_eq!(follower.virtual_daa_score, source.virtual_daa_score);
+            assert_eq!(follower.pruning_point_hash, source.pruning_point_hash);
+            expect_outbound_peers(&c_rpc, &[advertised]).await;
+            eprintln!(
+                "phase6_private_discovered_peer_native_catchup: bootstrap={hub} source={advertised} anchor={before_offline} recovered_hashes={offline_hashes:?} relayed={relayed} catchup_ms={catchup_ms}"
+            );
+        }
         for client in [&b_rpc, &c_rpc] {
             assert_eq!(client.get_current_network().await.unwrap(), NetworkType::Simnet);
-            assert_eq!(expect_tip(client, SIMNET_GENESIS.hash).await.pruning_point_hash, SIMNET_GENESIS.hash);
+            if scenario == DiscoveryScenario::Reconnect {
+                assert_eq!(expect_tip(client, SIMNET_GENESIS.hash).await.pruning_point_hash, SIMNET_GENESIS.hash);
+            }
             client.disconnect().await.unwrap();
         }
         c.stop().await;

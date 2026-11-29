@@ -225,16 +225,22 @@ jobs:
           path: ${{ runner.temp }}/phase6-live-peer-reconnect
           if-no-files-found: error
 
-      - name: Verify private Simnet peer discovery without a second seed
+      - name: Verify private Simnet peer discovery or native catch-up
         if: >-
           github.head_ref == 'test/phase6-private-peer-discovery-20261126' ||
           github.ref_name == 'test/phase6-private-peer-discovery-20261126' ||
           github.head_ref == 'test/phase6-private-discovered-peer-reconnect-20261127' ||
-          github.ref_name == 'test/phase6-private-discovered-peer-reconnect-20261127'
+          github.ref_name == 'test/phase6-private-discovered-peer-reconnect-20261127' ||
+          github.head_ref == 'test/phase6-discovered-native-catchup-20261129' ||
+          github.ref_name == 'test/phase6-discovered-native-catchup-20261129'
         timeout-minutes: 30
         shell: bash
         run: |
           case "${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}" in
+            test/phase6-discovered-native-catchup-20261129)
+              test_case=phase6_private_discovered_peer_native_catchup
+              test_timeout=420s
+              ;;
             test/phase6-private-discovered-peer-reconnect-20261127)
               test_case=phase6_private_discovered_peer_reconnect
               test_timeout=300s
@@ -275,7 +281,9 @@ jobs:
             github.head_ref == 'test/phase6-private-peer-discovery-20261126' ||
             github.ref_name == 'test/phase6-private-peer-discovery-20261126' ||
             github.head_ref == 'test/phase6-private-discovered-peer-reconnect-20261127' ||
-            github.ref_name == 'test/phase6-private-discovered-peer-reconnect-20261127')
+            github.ref_name == 'test/phase6-private-discovered-peer-reconnect-20261127' ||
+            github.head_ref == 'test/phase6-discovered-native-catchup-20261129' ||
+            github.ref_name == 'test/phase6-discovered-native-catchup-20261129')
         uses: actions/upload-artifact@v4
         with:
           name: phase6-private-peer-discovery
