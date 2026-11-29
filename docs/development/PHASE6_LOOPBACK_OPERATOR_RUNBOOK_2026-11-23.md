@@ -77,6 +77,11 @@ python3 scripts/phase6-native-pow-evidence.py verify "$EVIDENCE_DIRECTORY" \
 
 Pass `--binary "$KASPAD"` to compare a retained binary against the recorded SHA-256. Use the artifact supplied by the expected Actions run as the reference.
 
+For a 200 ms sustained run that records the exact recovered hashes, also pass
+`--expected-connected-blocks` with the workload size from the run configuration.
+The verifier checks the ordered connected, offline and rejoin rows and compares
+the ten recovered hashes, final tip and DAA score with the summary.
+
 ## First native-PoW evidence
 
 On source `13dc263c9883b858ca30173d5087f954bc46b58d`, the focused native-PoW test passed in 4.878 seconds. All three processes accepted the expected 12-block DAG, rejected the invalid nonce, left the DAG unchanged on a duplicate submit, and shut down cleanly. C recovered six blocks in 312 ms from process reopen, with RPC ready after 310 ms. The raw artifact was uploaded. The matrix's metrics validator failed because Nextest appended an ANSI reset to the final JSON line, and early process metrics included zero RSS before the sampler's first observation. The follow-up strips terminal control sequences before JSON validation and waits up to ten seconds for each process sample. [Run](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/45143950379) · [Raw artifact](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/45143950379/artifacts/14803614244)

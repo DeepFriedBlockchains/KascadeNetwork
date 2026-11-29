@@ -70,6 +70,49 @@ def record(args):
         stream.write(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
 
 
+def verify_sustained_chain(directory, connected_blocks):
+    summary = json.loads((directory / "sustained.json").read_text(encoding="utf-8"))
+    phases = (("connected", connected_blocks), ("offline", 10), ("rejoined", 5))
+    seen_hashes = set()
+    offline_hashes = []
+    last_daa = 0
+    with (directory / "blocks.jsonl").open(encoding="utf-8") as rows:
+        for phase, count in phases:
+            for sequence in range(1, count + 1):
+                line = rows.readline()
+                if not line:
+                    raise ValueError(f"missing {phase} block {sequence}")
+                block = json.loads(line)
+                if (block["phase"], block["sequence"]) != (phase, sequence):
+                    raise ValueError(f"unexpected phase or sequence at {phase} block {sequence}")
+                tip = block["tip"]
+                if not re.fullmatch("[a-f0-9]{64}", tip) or tip in seen_hashes:
+                    raise ValueError(f"invalid or repeated hash at {phase} block {sequence}")
+                daa = block["virtual_daa_score"]
+                if daa != last_daa + 1:
+                    raise ValueError(f"unexpected DAA at {phase} block {sequence}")
+                seen_hashes.add(tip)
+                last_daa = daa
+                if phase == "offline":
+                    offline_hashes.append(tip)
+        if rows.readline():
+            raise ValueError("unexpected block rows after the rejoin phase")
+
+    expected_summary = {
+        "target_submission_interval_ms": 200,
+        "connected_blocks": connected_blocks,
+        "missed_blocks": len(offline_hashes),
+        "rejoined_blocks": 5,
+        "accepted_blocks": len(seen_hashes),
+        "recovered_offline_hashes": offline_hashes,
+        "final_tip": tip,
+        "final_virtual_daa_score": last_daa,
+    }
+    for key, expected in expected_summary.items():
+        if summary[key] != expected:
+            raise ValueError(f"sustained summary disagrees with the block trace for {key}")
+
+
 def verify(args):
     manifest = json.loads((args.directory / MANIFEST).read_text(encoding="utf-8"))
     if manifest["version"] != 1 or manifest["network"] != "simnet":
@@ -90,6 +133,11 @@ def verify(args):
             if files.get(filename) != recorded_files.get(filename)
         )
         raise ValueError("artifact SHA-256 mismatch for " + ", ".join(mismatches))
+    if args.expected_connected_blocks is not None:
+        if manifest["scenario"] != "sustained-5bps" or args.expected_connected_blocks < 2:
+            raise ValueError("exact block-trace verification requires sustained-5bps and at least two connected blocks")
+        verify_sustained_chain(args.directory, args.expected_connected_blocks)
+        print(f"Verified {args.expected_connected_blocks} connected blocks, ten exact recovered hashes, and five rejoin rows")
     print(f"Verified {len(files)} {manifest['scenario']} evidence files at {args.checkout_sha}")
 
 
@@ -104,6 +152,7 @@ def main():
     reader.add_argument("directory", type=Path)
     reader.add_argument("--checkout-sha", required=True, help="exact checkout SHA obtained from the run")
     reader.add_argument("--binary", type=Path, help="optional reference daemon binary")
+    reader.add_argument("--expected-connected-blocks", type=int, help="verify the ordered 200 ms workload and exact recovery")
     args = parser.parse_args()
     try:
         if args.command == "record":
