@@ -383,7 +383,6 @@ async fn phase6_loopback_cli_real_pow_recovery() {
 }
 
 const SUSTAINED_DEFAULT_CONNECTED_BLOCKS: u32 = 61;
-const SUSTAINED_MAX_CONNECTED_BLOCKS: u32 = 1_000;
 const SUSTAINED_RESOURCE_SAMPLE_BLOCKS: u32 = 100;
 const SUSTAINED_OFFLINE_BLOCKS: u32 = 10;
 const SUSTAINED_REJOINED_BLOCKS: u32 = 5;
@@ -412,11 +411,18 @@ impl NativePace {
     }
 }
 
-fn sustained_connected_blocks() -> u32 {
+fn sustained_connected_blocks(pace: NativePace) -> u32 {
+    let max_blocks = match pace {
+        NativePace::OneSecond => 1_000,
+        NativePace::FiveBps => 5_000,
+    };
     match std::env::var("KASCADE_CLI_CONNECTED_BLOCKS") {
         Ok(value) => {
             let blocks = value.parse::<u32>().expect("connected block count must be an integer");
-            assert!((2..=SUSTAINED_MAX_CONNECTED_BLOCKS).contains(&blocks), "connected block count must be between 2 and 1,000");
+            assert!(
+                (2..=max_blocks).contains(&blocks),
+                "connected block count must be between 2 and {max_blocks} for the selected pace"
+            );
             blocks
         }
         Err(std::env::VarError::NotPresent) => SUSTAINED_DEFAULT_CONNECTED_BLOCKS,
@@ -521,8 +527,8 @@ async fn mine_paced_native_blocks(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires a built kaspad binary and isolated Linux runner"]
 async fn phase6_loopback_cli_sustained_native_pow() {
-    let connected_blocks = sustained_connected_blocks();
     let pace = NativePace::from_env();
+    let connected_blocks = sustained_connected_blocks(pace);
     let binary = std::env::var_os("KASCADE_CLI_KASPAD").unwrap();
     let binary = Path::new(&binary);
     let logs = std::env::var_os("KASCADE_CLI_LOGS").unwrap();
