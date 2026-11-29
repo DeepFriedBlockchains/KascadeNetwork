@@ -110,6 +110,12 @@ pub fn validate_args(args: &Args) -> ConfigResult<()> {
     if args.ram_scale > 10.0 {
         return Err(ConfigError::RamScaleTooHigh);
     }
+    if !args.archival
+        && let Some(days) = args.retention_period_days
+        && (days < MINIMUM_RETENTION_PERIOD_DAYS || days.is_nan())
+    {
+        return Err(ConfigError::RetentionPeriodTooShort(MINIMUM_RETENTION_PERIOD_DAYS));
+    }
     if args.max_tracked_addresses > Tracker::MAX_ADDRESS_UPPER_BOUND {
         return Err(ConfigError::MaxTrackedAddressesTooHigh(Tracker::MAX_ADDRESS_UPPER_BOUND));
     }
@@ -428,22 +434,17 @@ do you confirm? (answer y/n or pass --yes to the Kaspad command line to confirm 
         let target_time_per_block = config.target_time_per_block(); // in ms
 
         let retention_period_milliseconds = (retention_period_days * 24.0 * 60.0 * 60.0 * 1000.0).ceil() as u64;
-        if MINIMUM_RETENTION_PERIOD_DAYS <= retention_period_days {
-            let total_blocks = retention_period_milliseconds / target_time_per_block;
-            // This worst case usage only considers block space. It does not account for usage of
-            // other stores (reachability, block status, mempool, etc.)
-            let worst_case_usage = ((total_blocks + finality_depth)
-                * (config.block_mass_limits().after().transient / TRANSIENT_BYTE_TO_MASS_FACTOR))
-                as f64
-                / ONE_GIGABYTE;
+        let total_blocks = retention_period_milliseconds / target_time_per_block;
+        // This worst case usage only considers block space. It does not account for usage of
+        // other stores (reachability, block status, mempool, etc.)
+        let worst_case_usage = ((total_blocks + finality_depth)
+            * (config.block_mass_limits().after().transient / TRANSIENT_BYTE_TO_MASS_FACTOR)) as f64
+            / ONE_GIGABYTE;
 
-            info!(
-                "Retention period is set to {} days. Disk usage may be up to {:.2} GB for block space required for this period.",
-                retention_period_days, worst_case_usage
-            );
-        } else {
-            panic!("Retention period ({}) must be at least {} days", retention_period_days, MINIMUM_RETENTION_PERIOD_DAYS);
-        }
+        info!(
+            "Retention period is set to {} days. Disk usage may be up to {:.2} GB for block space required for this period.",
+            retention_period_days, worst_case_usage
+        );
     }
 
     // DB used for addresses store and for multi-consensus management
