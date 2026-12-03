@@ -37,4 +37,13 @@ python3 lab.py mine --rpc-port 19110 --mining-address "$SIMNET_PAYOUT"
 
 Use a disposable Simnet payout address. The bundled miner uses one worker and the native solver. The health command reports TCP listener reachability. Confirm peer identity, selected tip, DAA and pruning commitments through the local gRPC observer before starting timing or treating a node as synchronized. Record actual host boundaries, interfaces, impairment settings and source and archive digests.
 
+An isolated loopback seed with no configured peer can explicitly start with `--bootstrap-mining` to mine from the stale Simnet genesis. The option is rejected for RFC1918 listeners or a configured peer. Start without this option after a successful bootstrap to restore the daemon's normal synchronized-template check.
+
+The package CI smoke uses a disposable loopback directory and the bundled miner. It captures a native submission from the miner log, queries the selected DAG through gRPC, stops the daemon cleanly, and compares the selected tip, pruning point and DAA score after reopening the same database. Replay the smoke from a checkout with Python 3, Protoc, and an HTTP/2-enabled curl:
+
+```sh
+python3 scripts/phase6-simnet/smoke-miner-reopen.py \
+  /path/to/extracted/kascade-simnet rpc/grpc/core/proto /path/to/new/evidence
+```
+
 Retain per-node logs and block IDs. For a recovery drill, stop the follower cleanly, record its exact prior tip and the leader's accepted offline blocks, then reopen the follower with the same data and configuration. Compare every recovered block in order, the new selected tip and state commitments. Record RPC readiness and exact convergence separately. Poll process and disk stats using the packaged performance logs and the host supervisor. Unexplained divergence blocks qualification.

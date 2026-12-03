@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   package-and-smoke:
-    if: github.head_ref == 'test/phase6-isolated-release-package-20261203'
+    if: github.head_ref == 'test/phase6-package-miner-reopen-20261203'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -39,18 +39,8 @@ jobs:
           ./bin/zkas-miner --help
           python3 lab.py profile --data "$RUNNER_TEMP/smoke-node" | tee "$RUNNER_TEMP/simnet-profile.json"
           test ! -e "$RUNNER_TEMP/smoke-node"
-          python3 lab.py start --data "$RUNNER_TEMP/smoke-node" > "$RUNNER_TEMP/simnet-node.log" 2>&1 &
-          node_pid=$!
-          trap 'kill "$node_pid" 2>/dev/null || true; wait "$node_pid" || true' EXIT
-          for attempt in {1..45}; do
-            kill -0 "$node_pid" || { cat "$RUNNER_TEMP/simnet-node.log"; exit 1; }
-            if python3 lab.py health; then
-              exit 0
-            fi
-            sleep 1
-          done
-          cat "$RUNNER_TEMP/simnet-node.log"
-          exit 1
+          python3 "$GITHUB_WORKSPACE/scripts/phase6-simnet/smoke-miner-reopen.py" \
+            "$PWD" "$GITHUB_WORKSPACE/rpc/grpc/core/proto" "$RUNNER_TEMP/simnet-evidence"
       - uses: actions/upload-artifact@v4
         with:
           name: kascade-native-simnet-linux
@@ -59,4 +49,4 @@ jobs:
             ${{ runner.temp }}/kascade-simnet.tar.gz
             ${{ runner.temp }}/kascade-simnet.tar.gz.sha256
             ${{ runner.temp }}/simnet-profile.json
-            ${{ runner.temp }}/simnet-node.log
+            ${{ runner.temp }}/simnet-evidence/
