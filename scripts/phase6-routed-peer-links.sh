@@ -27,6 +27,23 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' TERM INT
 
+wait_for_tcp_listener() {
+    local pid=$1 port_hex deadline=$((SECONDS + 15))
+    printf -v port_hex '%04X' "$2"
+    # /proc/net/tcp is scoped to this process's network namespace. State 0A
+    # records a listening socket without introducing an extra P2P dial.
+    while ! awk -v port="$port_hex" '
+        { split($2, address, ":") }
+        address[2] == port && $4 == "0A" { found = 1; exit }
+        END { exit !found }
+    ' /proc/net/tcp; do
+        if ! kill -0 "$pid" 2>/dev/null || (( SECONDS >= deadline )); then
+            return 1
+        fi
+        sleep 0.05
+    done
+}
+
 chown "$runner_uid:$runner_gid" "$data"
 printf '%s\n' '{"skip_proof_of_work":false,"shielded_coinbase":false}' > "$evidence/native-params.json"
 ip link set lo up
@@ -69,6 +86,13 @@ common=(--simnet --nodnsseed --disable-upnp --outpeers=0 "--override-params-file
 "${unprivileged[@]}" "$kaspad" "${common[@]}" --enable-unsynced-mining \
     "--appdir=$data/a" --rpclisten=127.0.0.1:19110 --listen=0.0.0.0:19111 > "$evidence/hub.log" 2>&1 &
 daemon_pids+=("$!")
+# Fixed peers dial immediately. Start their daemons when the hub can accept the
+# first dial so production retry backoff does not consume the topology window.
+if ! wait_for_tcp_listener "${daemon_pids[0]}" 19111; then
+    echo "Hub P2P listener did not become ready in the isolated namespace" >&2
+    cat "$evidence/hub.log" >&2
+    exit 1
+fi
 for i in 0 1; do
     link=$((11+i))
     port=$((19210+i*100))
