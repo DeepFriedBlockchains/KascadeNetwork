@@ -236,12 +236,15 @@ jobs:
           github.head_ref == 'test/phase6-native-five-bps-1000-20261127' ||
           github.ref_name == 'test/phase6-native-five-bps-1000-20261127' ||
           github.head_ref == 'test/phase6-native-five-bps-5000-20261128' ||
-          github.ref_name == 'test/phase6-native-five-bps-5000-20261128'
-        timeout-minutes: 65
+          github.ref_name == 'test/phase6-native-five-bps-5000-20261128' ||
+          github.head_ref == 'test/phase6-native-five-bps-10000-20261202' ||
+          github.ref_name == 'test/phase6-native-five-bps-10000-20261202'
+        timeout-minutes: 85
         shell: bash
         env:
           KASCADE_CLI_CONNECTED_BLOCKS: >-
-            ${{ (github.head_ref == 'test/phase6-native-five-bps-5000-20261128' || github.ref_name == 'test/phase6-native-five-bps-5000-20261128') && '5000' ||
+            ${{ (github.head_ref == 'test/phase6-native-five-bps-10000-20261202' || github.ref_name == 'test/phase6-native-five-bps-10000-20261202') && '10000' ||
+              (github.head_ref == 'test/phase6-native-five-bps-5000-20261128' || github.ref_name == 'test/phase6-native-five-bps-5000-20261128') && '5000' ||
               (github.head_ref == 'test/phase6-native-five-bps-1000-20261127' || github.ref_name == 'test/phase6-native-five-bps-1000-20261127') && '1000' ||
               (github.head_ref == 'test/phase6-native-five-bps-20261127' || github.ref_name == 'test/phase6-native-five-bps-20261127') && '100' ||
               (github.head_ref == 'test/phase6-native-1000-block-20261127' || github.ref_name == 'test/phase6-native-1000-block-20261127') && '1000' ||
@@ -249,7 +252,8 @@ jobs:
           KASCADE_CLI_NATIVE_PACE: >-
             ${{ (github.head_ref == 'test/phase6-native-five-bps-20261127' || github.ref_name == 'test/phase6-native-five-bps-20261127' ||
               github.head_ref == 'test/phase6-native-five-bps-1000-20261127' || github.ref_name == 'test/phase6-native-five-bps-1000-20261127' ||
-              github.head_ref == 'test/phase6-native-five-bps-5000-20261128' || github.ref_name == 'test/phase6-native-five-bps-5000-20261128') && 'five-bps' ||
+              github.head_ref == 'test/phase6-native-five-bps-5000-20261128' || github.ref_name == 'test/phase6-native-five-bps-5000-20261128' ||
+              github.head_ref == 'test/phase6-native-five-bps-10000-20261202' || github.ref_name == 'test/phase6-native-five-bps-10000-20261202') && 'five-bps' ||
               'one-second' }}
         run: |
           export KASCADE_CLI_KASPAD="$PWD/target/debug/kaspad"
@@ -297,6 +301,15 @@ jobs:
               if phase == "connected":
                   assert summary["connected_first_to_last_accept_ms"] == elapsed[-1]
               assert all(row["mine_and_submit_ms"] >= 0 and row["leader_rpc_difficulty"] is not None for row in rows)
+              for row in rows:
+                  before = row["ready_before_deadline_us"]
+                  after = row["ready_after_deadline_us"]
+                  assert min(before, after) == 0 and 0 <= after <= row["start_deadline_lateness_us"]
+                  followers = row["follower_rpc_selected_in_poll_order_us"]
+                  assert len(followers) == (1 if phase == "offline" else 2)
+                  selection = [row["leader_rpc_selected_us"], *followers]
+                  assert 0 <= selection[0] and selection == sorted(selection)
+                  assert selection[-1] // 1000 <= row["all_expected_nodes_selected_ms"]
           assert summary["connected_observed_bps"] > 0
           if not pacing_from_start:
               assert summary["connected_first_to_last_accept_ms"] >= (counts["connected"] - 1) * period
@@ -334,7 +347,9 @@ jobs:
             github.head_ref == 'test/phase6-native-five-bps-1000-20261127' ||
             github.ref_name == 'test/phase6-native-five-bps-1000-20261127' ||
             github.head_ref == 'test/phase6-native-five-bps-5000-20261128' ||
-            github.ref_name == 'test/phase6-native-five-bps-5000-20261128'
+            github.ref_name == 'test/phase6-native-five-bps-5000-20261128' ||
+            github.head_ref == 'test/phase6-native-five-bps-10000-20261202' ||
+            github.ref_name == 'test/phase6-native-five-bps-10000-20261202'
           )
         uses: actions/upload-artifact@v4
         with:
