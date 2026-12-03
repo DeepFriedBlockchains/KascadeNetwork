@@ -10,7 +10,7 @@ use kaspa_grpc_client::GrpcClient;
 use kaspa_hashes::Hash;
 use kaspa_pow::State;
 use kaspa_rpc_core::{
-    GetBlockDagInfoResponse, SubmitBlockRejectReason, SubmitBlockReport, api::rpc::RpcApi, notify::mode::NotificationMode,
+    GetBlockDagInfoResponse, RpcRawBlock, SubmitBlockRejectReason, SubmitBlockReport, api::rpc::RpcApi, notify::mode::NotificationMode,
 };
 use std::{
     fs::File,
@@ -251,23 +251,28 @@ async fn record_node_metrics(client: &GrpcClient, node: &str, stage: &str) {
     eprintln!("phase6_node_metrics,{row}");
 }
 
+const NATIVE_NONCE_LIMIT: u64 = 16_384;
+
+fn solve_native_candidate(block: &mut RpcRawBlock, state: &State) -> Hash {
+    block.header.nonce = (0..NATIVE_NONCE_LIMIT).find(|nonce| state.check_pow(*nonce).0).expect("need an easy valid nonce");
+    Header::try_from(&block.header).unwrap().hash
+}
+
 async fn submit_real_pow_block(client: &GrpcClient, prove_pow_enabled: bool) -> Hash {
     let address = Address::new(NetworkType::Simnet.into(), Version::PubKey, &[0; 32]);
     let mut block = client.get_block_template(address, vec![]).await.unwrap().block;
     let candidate = Header::try_from(&block.header).unwrap();
     let state = State::new(&candidate);
-    let native_limit = 16_384;
     assert!(candidate.aux_pow.is_none());
 
     if prove_pow_enabled {
         let mut invalid = block.clone();
-        invalid.header.nonce = (0..native_limit).find(|nonce| !state.check_pow(*nonce).0).expect("need an above-target nonce");
+        invalid.header.nonce = (0..NATIVE_NONCE_LIMIT).find(|nonce| !state.check_pow(*nonce).0).expect("need an above-target nonce");
         let rejected = client.submit_block(invalid, false).await.unwrap();
         assert!(matches!(rejected.report, SubmitBlockReport::Reject(SubmitBlockRejectReason::BlockInvalid)));
     }
 
-    block.header.nonce = (0..native_limit).find(|nonce| state.check_pow(*nonce).0).expect("need an easy valid nonce");
-    let hash = Header::try_from(&block.header).unwrap().hash;
+    let hash = solve_native_candidate(&mut block, &state);
     let duplicate = prove_pow_enabled.then(|| block.clone());
     let accepted = client.submit_block(block, false).await.unwrap();
     assert!(accepted.report.is_success(), "real Simnet proof rejected: {}", accepted.reject_detail);
@@ -281,6 +286,119 @@ async fn submit_real_pow_block(client: &GrpcClient, prove_pow_enabled: bool) -> 
         eprintln!("duplicate native-PoW submission left DAG state unchanged: {:?}", replay.report);
     }
     hash
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a built kaspad binary and isolated Linux runner"]
+async fn phase6_loopback_cli_concurrent_native_miners() {
+    let binary = std::env::var_os("KASCADE_CLI_KASPAD").unwrap();
+    let binary = Path::new(&binary);
+    let logs = std::env::var_os("KASCADE_CLI_LOGS").unwrap();
+    let logs = Path::new(&logs);
+    let data = tempfile::tempdir().unwrap();
+    let params = logs.join("native-pow-params.json");
+    let overrides = serde_json::json!({
+        "skip_proof_of_work": false,
+        "shielded_coinbase": false,
+        "blockrate": BlockrateParams::new::<5>(),
+    });
+    std::fs::write(&params, serde_json::to_vec(&overrides).unwrap()).unwrap();
+    let options = NodeOptions { params: Some(&params), ..Default::default() };
+    let mut a = Node::start(binary, data.path(), logs, 1, "a-concurrent", true, options);
+    let a_rpc = connect(19110).await;
+    let mut b = Node::start(binary, data.path(), logs, 2, "b-concurrent", true, options);
+    let b_rpc = connect(19210).await;
+    let mut c = Node::start(binary, data.path(), logs, 3, "c-concurrent", false, options);
+    let c_rpc = connect(19310).await;
+    let peers = [&a_rpc, &b_rpc, &c_rpc];
+    expect_peers(&a_rpc, 2).await;
+    let mut anchor = SIMNET_GENESIS.hash;
+    let genesis = expect_tip(&a_rpc, anchor).await;
+    for client in peers {
+        assert_eq!(client.get_current_network().await.unwrap(), NetworkType::Simnet);
+        assert_eq!(expect_tip(client, anchor).await.virtual_daa_score, genesis.virtual_daa_score);
+    }
+
+    let miner_a = Address::new(NetworkType::Simnet.into(), Version::PubKey, &[0; 32]);
+    let miner_b = Address::new(NetworkType::Simnet.into(), Version::PubKey, &[1; 32]);
+    for round in 1..=6 {
+        let (template_a, template_b) =
+            tokio::join!(a_rpc.get_block_template(miner_a.clone(), vec![]), b_rpc.get_block_template(miner_b.clone(), vec![]));
+        let mut block_a = template_a.unwrap().block;
+        let mut block_b = template_b.unwrap().block;
+        let solve = move |block: &mut RpcRawBlock| {
+            assert_eq!(block.header.parents_by_level[0], [anchor]);
+            let header = Header::try_from(&block.header).unwrap();
+            assert!(header.aux_pow.is_none());
+            solve_native_candidate(block, &State::new(&header))
+        };
+        let miner_start = Arc::new(std::sync::Barrier::new(2));
+        let second_miner_start = Arc::clone(&miner_start);
+        let (mined_a, mined_b) = tokio::join!(
+            tokio::task::spawn_blocking(move || {
+                miner_start.wait();
+                (solve(&mut block_a), block_a)
+            }),
+            tokio::task::spawn_blocking(move || {
+                second_miner_start.wait();
+                (solve(&mut block_b), block_b)
+            }),
+        );
+        let (hash_a, block_a) = mined_a.unwrap();
+        let (hash_b, block_b) = mined_b.unwrap();
+        assert_ne!(hash_a, hash_b, "miners must produce distinct candidates");
+        let (accepted_a, accepted_b) = tokio::join!(a_rpc.submit_block(block_a, false), b_rpc.submit_block(block_b, false));
+        for accepted in [accepted_a.unwrap(), accepted_b.unwrap()] {
+            assert!(accepted.report.is_success(), "concurrent native block rejected: {}", accepted.reject_detail);
+        }
+
+        let siblings_observed = Instant::now();
+        timeout(Duration::from_secs(30), async {
+            for client in peers {
+                loop {
+                    let virtual_parents = client.get_block_dag_info().await.unwrap().virtual_parent_hashes;
+                    if virtual_parents.len() == 2 && virtual_parents.contains(&hash_a) && virtual_parents.contains(&hash_b) {
+                        break;
+                    }
+                    sleep(Duration::from_millis(25)).await;
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("round {round} did not select both siblings as virtual parents: {hash_a}, {hash_b}"));
+        let all_siblings_observed_us = siblings_observed.elapsed().as_micros();
+
+        let mut merged = a_rpc.get_block_template(miner_a.clone(), vec![]).await.unwrap().block;
+        assert_eq!(merged.header.parents_by_level[0].len(), 2);
+        assert!(merged.header.parents_by_level[0].contains(&hash_a) && merged.header.parents_by_level[0].contains(&hash_b));
+        let state = State::new(&Header::try_from(&merged.header).unwrap());
+        anchor = solve_native_candidate(&mut merged, &state);
+        let report = a_rpc.submit_block(merged, false).await.unwrap();
+        assert!(report.report.is_success(), "concurrent native merge rejected: {}", report.reject_detail);
+        let leader = expect_tip(&a_rpc, anchor).await;
+        assert_eq!(leader.virtual_daa_score, genesis.virtual_daa_score + round * 3);
+        for client in peers {
+            let dag = expect_tip(client, anchor).await;
+            assert_eq!(dag.virtual_daa_score, leader.virtual_daa_score);
+            assert_eq!(dag.pruning_point_hash, leader.pruning_point_hash);
+            assert_eq!(dag.virtual_parent_hashes, [anchor]);
+        }
+        let observation = serde_json::json!({
+            "round": round,
+            "sibling_a": hash_a.to_string(),
+            "sibling_b": hash_b.to_string(),
+            "merged_tip": anchor.to_string(),
+            "all_siblings_rpc_observed_us": all_siblings_observed_us,
+            "virtual_daa_score": leader.virtual_daa_score
+        });
+        eprintln!("phase6_native_concurrent_round,{observation}");
+    }
+    for client in peers {
+        client.disconnect().await.unwrap();
+    }
+    c.stop().await;
+    b.stop().await;
+    a.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

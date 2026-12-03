@@ -341,6 +341,24 @@ jobs:
           name: phase6-sustained-native-pow
           path: ${{ runner.temp }}/phase6-sustained-native
 
+      - name: Verify concurrent native miners and sibling acceptance
+        if: github.head_ref == 'test/phase6-concurrent-native-miners-20261202' || github.ref_name == 'test/phase6-concurrent-native-miners-20261202'
+        timeout-minutes: 45
+        shell: bash
+        run: |
+          export KASCADE_CLI_KASPAD="$PWD/target/debug/kaspad"
+          export KASCADE_CLI_LOGS="$RUNNER_TEMP/phase6-concurrent-native"
+          mkdir -p "$KASCADE_CLI_LOGS"
+          cargo build --locked -p kaspad
+          cargo nextest run --locked -p kaspa-testing-integration --test phase6_loopback_cli_runbook --run-ignored all --test-threads=1 --success-output immediate -E 'test(=phase6_loopback_cli_concurrent_native_miners)' 2>&1 | tee "$KASCADE_CLI_LOGS/driver.log"
+
+      - name: Upload concurrent native miner evidence
+        if: always() && (github.head_ref == 'test/phase6-concurrent-native-miners-20261202' || github.ref_name == 'test/phase6-concurrent-native-miners-20261202')
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase6-concurrent-native-miners
+          path: ${{ runner.temp }}/phase6-concurrent-native
+
       - name: Run bounded shielded persistent reopen regression
         env:
           RUST_BACKTRACE: '1'
