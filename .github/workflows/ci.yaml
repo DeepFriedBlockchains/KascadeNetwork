@@ -130,6 +130,10 @@ jobs:
         if: github.head_ref == 'fix/phase6-retention-preflight-20261129' || github.ref_name == 'fix/phase6-retention-preflight-20261129'
         run: cargo nextest run -p kaspad --test network_profile_inspection -E 'test(=retention_minimum_is_checked_before_startup_or_inspection)'
 
+      - name: Check retention duration bounds before startup
+        if: github.head_ref == 'fix/phase6-bounded-retention-preflight-20261202' || github.ref_name == 'fix/phase6-bounded-retention-preflight-20261202'
+        run: cargo nextest run --locked -p kaspad --test network_profile_inspection -E 'test(=retention_duration_must_fit_the_timestamp_representation)'
+
       - name: Run bounded shielded persistent reopen regression
         env:
           RUST_BACKTRACE: '1'
