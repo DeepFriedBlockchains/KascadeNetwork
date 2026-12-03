@@ -243,7 +243,9 @@ jobs:
         run: cargo nextest run -p kaspa-testing-integration --lib --features phase6-staging-preview -E 'test(authority_integration_preview_recovers_descendants_after_header_sync)'
 
       - name: Run isolated Simnet native proof-of-work regression
-        run: cargo nextest run -p kaspa-testing-integration --test phase6_native_pow_relay --features phase6-staging-preview
+        run: >-
+          cargo nextest run -p kaspa-testing-integration --test phase6_native_pow_relay --features phase6-staging-preview
+          ${{ (github.head_ref == 'test/phase6-native-signed-reorg-20261202' || github.ref_name == 'test/phase6-native-signed-reorg-20261202') && '--success-output immediate' || '' }}
 
       - name: Record native signed settlement batch evidence
         if: github.head_ref == 'test/phase6-native-mixed-settlement-workload-20261129' || github.ref_name == 'test/phase6-native-mixed-settlement-workload-20261129'

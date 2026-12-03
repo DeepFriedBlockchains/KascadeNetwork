@@ -151,6 +151,119 @@ async fn phase6_native_signed_batches_settle_and_reopen_across_peers() {
     verify_native_signed_settlements(4, 2).await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn phase6_native_signed_conflict_reorg_preserves_winning_utxo() {
+    kaspa_alloc::init_allocator_with_default_settings();
+    const MATURITY: u64 = 2;
+    let temp = tempfile::tempdir().unwrap();
+    let params = temp.path().join("native-signed-reorg.json");
+    let mut blockrate = SIMNET_PARAMS.blockrate.clone();
+    blockrate.coinbase_maturity = MATURITY;
+    std::fs::write(
+        &params,
+        serde_json::json!({"skip_proof_of_work": false, "shielded_coinbase": false, "blockrate": blockrate}).to_string(),
+    )
+    .unwrap();
+    let args = Args { utxoindex: true, ..native_simnet_args(&params) };
+    let mut leader = loopback_daemon(args.clone());
+    let mut relay = loopback_daemon(args.clone());
+    let mut isolated = loopback_daemon(args);
+    let leader_rpc = leader.start().await;
+    let relay_rpc = relay.start().await;
+    let isolated_rpc = isolated.start().await;
+    let leader_p2p = format!("127.0.0.1:{}", leader.p2p_port).try_into().unwrap();
+    connect(&leader, &relay_rpc).await;
+    isolated_rpc.add_peer(leader_p2p, false).await.unwrap();
+    wait_for_peer_count(&leader_rpc, 2).await;
+    wait_for_peer_count(&isolated_rpc, 1).await;
+
+    let key = secp256k1::Keypair::from_seckey_slice(secp256k1::SECP256K1, &[9; 32]).unwrap();
+    let miner = Address::new(leader.network.into(), Version::PubKey, &key.x_only_public_key().0.serialize());
+    let recipient = |seed| {
+        let secret = secp256k1::Keypair::from_seckey_slice(secp256k1::SECP256K1, &[seed; 32]).unwrap();
+        Address::new(leader.network.into(), Version::PubKey, &secret.x_only_public_key().0.serialize())
+    };
+    let losing_destination = recipient(12);
+    let winning_destination = recipient(13);
+    let mut anchor = SIMNET_GENESIS.hash;
+    for _ in 0..MATURITY + 3 {
+        anchor = submit_native_block(&leader_rpc, &miner, false).await;
+        wait_for_sink(&relay_rpc, anchor).await;
+        wait_for_sink(&isolated_rpc, anchor).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    let (input, entry) = utils::fetch_spendable_utxos(&leader_rpc, miner.clone(), MATURITY).await.into_iter().next().unwrap();
+    let fee = fee::calc_for_plain_standard_tx(1, 1);
+    let amount = entry.amount - fee;
+    let losing = signed_spend(input, entry.clone(), &losing_destination, key, fee);
+    let winning = signed_spend(input, entry, &winning_destination, key, fee);
+    let losing_out = TransactionOutpoint::new(losing.id(), 0);
+    let winning_out = TransactionOutpoint::new(winning.id(), 0);
+
+    let loopback = "127.0.0.1".parse().unwrap();
+    isolated_rpc.ban(loopback).await.unwrap();
+    wait_for_peer_count(&isolated_rpc, 0).await;
+    wait_for_peer_count(&leader_rpc, 1).await;
+
+    assert_eq!(isolated_rpc.submit_transaction((&losing).into(), false).await.unwrap(), losing.id());
+    let losing_block = submit_native_block(&isolated_rpc, &miner, false).await;
+    let losing_tip = submit_native_block(&isolated_rpc, &miner, false).await;
+    assert_eq!(settled_output(&isolated_rpc, &miner, &losing_destination, input, losing_out).await.amount, amount);
+
+    assert_eq!(leader_rpc.submit_transaction((&winning).into(), false).await.unwrap(), winning.id());
+    let mut winning_chain = Vec::new();
+    for _ in 0..5 {
+        let block = submit_native_block(&leader_rpc, &miner, false).await;
+        wait_for_sink(&relay_rpc, block).await;
+        winning_chain.push(block);
+    }
+    let winning_tip = *winning_chain.last().unwrap();
+    let expected = settled_output(&leader_rpc, &miner, &winning_destination, input, winning_out).await;
+    assert_eq!(expected.amount, amount);
+    assert!(isolated_rpc.get_block(winning_tip, false).await.is_err());
+    assert!(leader_rpc.get_block(losing_tip, false).await.is_err());
+
+    isolated_rpc.unban(loopback).await.unwrap();
+    isolated_rpc.add_peer(leader_p2p, false).await.unwrap();
+    wait_for_peer_count(&leader_rpc, 2).await;
+    wait_for_sink(&isolated_rpc, winning_tip).await;
+    let rollback = isolated_rpc.get_virtual_chain_from_block(losing_tip, false, None).await.unwrap();
+    assert_eq!(rollback.removed_chain_block_hashes, [losing_tip, losing_block]);
+    assert_eq!(rollback.added_chain_block_hashes, winning_chain);
+
+    // Build on the reconciled DAG so the losing spend is checked again if
+    // its block enters the merge set. The conflicting spend must stay spent.
+    let final_tip = submit_native_block(&isolated_rpc, &miner, false).await;
+    wait_for_sink(&leader_rpc, final_tip).await;
+    wait_for_sink(&relay_rpc, final_tip).await;
+    isolated_rpc.disconnect().await.unwrap();
+    drop(isolated_rpc);
+    isolated = isolated.restart(10);
+    let isolated_rpc = isolated.start().await;
+    assert!(isolated_rpc.get_connected_peer_info().await.unwrap().peer_info.is_empty());
+    let reference = leader_rpc.get_block_dag_info().await.unwrap();
+    for client in [&leader_rpc, &relay_rpc, &isolated_rpc] {
+        wait_for_sink(client, final_tip).await;
+        let dag = client.get_block_dag_info().await.unwrap();
+        assert_eq!(dag.virtual_daa_score, reference.virtual_daa_score);
+        assert_eq!(dag.pruning_point_hash, reference.pruning_point_hash);
+        assert_eq!(settled_output(client, &miner, &winning_destination, input, winning_out).await, expected);
+        assert!(client.get_utxos_by_addresses(vec![losing_destination.clone()]).await.unwrap().is_empty());
+        assert!(client.get_mempool_entry(losing.id(), true, false).await.is_err());
+        assert!(client.submit_transaction((&losing).into(), false).await.is_err());
+    }
+    println!(
+        "phase6_native_signed_reorg anchor={anchor} losing={losing_out:?} winning={winning_out:?} removed={:?} added={:?} reopened_tip={final_tip}",
+        rollback.removed_chain_block_hashes, rollback.added_chain_block_hashes
+    );
+    isolated_rpc.disconnect().await.unwrap();
+    relay_rpc.disconnect().await.unwrap();
+    leader_rpc.disconnect().await.unwrap();
+    isolated.shutdown();
+    relay.shutdown();
+    leader.shutdown();
+}
+
 async fn verify_native_signed_settlements(settlement_blocks: usize, spends_per_block: usize) {
     kaspa_alloc::init_allocator_with_default_settings();
     const MATURITY: u64 = 2;
