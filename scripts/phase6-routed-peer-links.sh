@@ -8,6 +8,8 @@ test_binary=$3
 evidence=$4
 runner_uid=$5
 runner_gid=$6
+mode=${7:-baseline}
+test "$mode" = baseline || test "$mode" = impairment
 
 hub_namespace=$(readlink /proc/self/ns/net)
 test "$hub_namespace" != "$host_namespace"
@@ -17,8 +19,9 @@ test "$runner_uid" -ne 0
 data=$(mktemp -d "$evidence/data-XXXXXXXX")
 daemon_pids=()
 namespace_pids=()
+test_pid=
 cleanup() {
-    for pid in "${daemon_pids[@]}" "${namespace_pids[@]}"; do
+    for pid in "${daemon_pids[@]}" "${namespace_pids[@]}" ${test_pid:+"$test_pid"}; do
         kill -TERM "$pid" 2>/dev/null || true
     done
     wait || true
@@ -79,8 +82,39 @@ for i in 0 1; do
     daemon_pids+=("$!")
 done
 
-"${unprivileged[@]}" env KASCADE_CLI_ROUTED_NAMESPACE="$hub_namespace" \
-    "$test_binary" --exact phase6_native_blocks_converge_over_distinct_namespace_links --ignored --nocapture
+test_name=phase6_native_blocks_converge_over_distinct_namespace_links
+test_env=(KASCADE_CLI_ROUTED_NAMESPACE="$hub_namespace")
+if [[ $mode == impairment ]]; then
+    test_name=phase6_native_blocks_recover_over_impaired_namespace_link
+    test_env+=("KASCADE_CLI_IMPAIRMENT_CONTROL=$data")
+    # Only the hub's P2P responses to the first leaf traverse this class.
+    # The second link and the test's gRPC observations stay independent.
+    tc qdisc add dev hub11 root handle 1: prio bands 2 priomap 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+    tc filter add dev hub11 protocol ip parent 1: prio 1 flower ip_proto tcp src_port 19111 classid 1:2
+    tc qdisc add dev hub11 parent 1:2 handle 20: netem delay 35ms 10ms
+    tc -s qdisc show dev hub11
+fi
+"${unprivileged[@]}" env "${test_env[@]}" "$test_binary" --exact "$test_name" --ignored --nocapture &
+test_pid=$!
+if [[ $mode == impairment ]]; then
+    while [[ ! -e "$data/pause-requested" ]]; do
+        kill -0 "$test_pid"
+        sleep 0.05
+    done
+    tc qdisc change dev hub11 parent 1:2 handle 20: netem loss 100%
+    touch "$data/paused"
+    while [[ ! -e "$data/resume-requested" ]]; do
+        kill -0 "$test_pid"
+        sleep 0.05
+    done
+    # Show that the outage dropped P2P traffic before allowing recovery.
+    tc -s qdisc show dev hub11 | tee "$evidence/p2p-outage.log"
+    awk '/qdisc netem 20:/ { getline; if (/dropped [1-9][0-9]*/) dropped=1 } END {exit !dropped}' "$evidence/p2p-outage.log"
+    tc qdisc change dev hub11 parent 1:2 handle 20: netem delay 35ms 10ms
+    touch "$data/resumed"
+fi
+wait "$test_pid"
+test_pid=
 test "$(readlink "/proc/${daemon_pids[0]}/ns/net")" = "$hub_namespace"
 for i in 0 1; do
     test "$(readlink "/proc/${daemon_pids[i+1]}/ns/net")" = "$(readlink "/proc/${namespace_pids[i]}/ns/net")"
