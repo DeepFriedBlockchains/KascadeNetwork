@@ -25,6 +25,9 @@ use kaspa_wrpc_server::address::WrpcNetAddress;
 use kaspad_lib::args::Args;
 use std::{path::Path, sync::Arc, time::Duration};
 
+#[path = "support/native_signed_throughput.rs"]
+mod native_signed_throughput;
+
 fn native_simnet_args(params: &Path) -> Args {
     Args {
         simnet: true,
