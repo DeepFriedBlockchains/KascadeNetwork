@@ -356,6 +356,68 @@ jobs:
           name: phase6-sustained-native-pow
           path: ${{ runner.temp }}/phase6-sustained-native
 
+      - name: Exercise repeated offline native follower recovery
+        if: github.head_ref == 'test/phase6-repeated-follower-restarts-20261203' || github.ref_name == 'test/phase6-repeated-follower-restarts-20261203'
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          export KASCADE_CLI_KASPAD="$PWD/target/debug/kaspad"
+          export KASCADE_CLI_LOGS="$RUNNER_TEMP/phase6-repeated-native-restarts"
+          mkdir -p "$KASCADE_CLI_LOGS"
+          cargo build --locked -p kaspad
+          cargo nextest run --locked -p kaspa-testing-integration --test phase6_loopback_cli_runbook --run-ignored all --test-threads=1 --success-output immediate -E 'test(=phase6_loopback_cli_repeated_native_follower_restarts)' 2>&1 | tee "$KASCADE_CLI_LOGS/driver.log"
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          from pathlib import Path
+
+          folder = Path(os.environ["KASCADE_CLI_LOGS"])
+          summary = json.loads((folder / "repeated-restarts.json").read_text())
+          plain_log = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", (folder / "driver.log").read_text())
+
+          def write_rows(prefix, name):
+              rows = [json.loads(line.removeprefix(prefix)) for line in map(str.lstrip, plain_log.splitlines())
+                      if line.startswith(prefix)]
+              (folder / name).write_text("".join(json.dumps(row) + "\n" for row in rows))
+              return rows
+
+          blocks = write_rows("phase6_native_paced_block,", "blocks.jsonl")
+          metrics = write_rows("phase6_node_metrics,", "metrics.jsonl")
+          assert [cycle["follower"] for cycle in summary["cycles"]] == ["c", "b", "c"]
+          assert summary["offline_blocks_per_cycle"] == 75
+          assert summary["final_virtual_daa_score"] == 229
+          assert len(blocks) == len({block["tip"] for block in blocks}) == 225
+          for cycle in summary["cycles"]:
+              i = cycle["cycle"]
+              rows = [block for block in blocks if block["phase"] == f"offline-{i}"]
+              assert [block["sequence"] for block in rows] == list(range(1, 76))
+              assert cycle["recovered_hashes"] == [block["tip"] for block in rows]
+              assert cycle["offline_tip"] == rows[-1]["tip"]
+              assert cycle["resumed_virtual_daa_score"] == 1 + 76 * i
+              starts = [block["mining_started_since_phase_start_ms"] for block in rows]
+              assert starts[0] == 0
+              assert all(later - earlier >= 200 for earlier, later in zip(starts, starts[1:]))
+          assert summary["cycles"][-1]["resumed_tip"] == summary["final_tip"]
+          assert len(metrics) == 9
+          assert {(row["node"], row["stage"]) for row in metrics} == {
+              (node, stage) for node in "abc" for stage in ("c-reopen-1", "b-reopen-2", "c-reopen-3")
+          }
+          PY
+          python3 scripts/phase6-native-pow-evidence.py record "$KASCADE_CLI_LOGS" \
+            --scenario repeated-restarts-5bps --binary "$KASCADE_CLI_KASPAD"
+
+      - name: Upload repeated native follower recovery evidence
+        if: >-
+          always() && (
+            github.head_ref == 'test/phase6-repeated-follower-restarts-20261203' ||
+            github.ref_name == 'test/phase6-repeated-follower-restarts-20261203'
+          )
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase6-repeated-native-restarts
+          path: ${{ runner.temp }}/phase6-repeated-native-restarts
+
       - name: Run bounded shielded persistent reopen regression
         env:
           RUST_BACKTRACE: '1'

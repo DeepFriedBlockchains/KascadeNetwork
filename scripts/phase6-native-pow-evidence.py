@@ -17,6 +17,10 @@ SCENARIO_FILES = {
     "reconnect": ("peer-recovery.json", "a-reconnect.log", "b-reconnect.log", "c-reconnect.log", "c-reconnect-reopen.log"),
     "sustained": SUSTAINED_FILES,
     "sustained-5bps": SUSTAINED_FILES,
+    "repeated-restarts-5bps": (
+        "repeated-restarts.json", "blocks.jsonl", "a-restart.log", "b-restart.log",
+        "c-restart.log", "c-reopen-1.log", "b-reopen-2.log", "c-reopen-3.log",
+    ),
 }
 
 
@@ -32,10 +36,11 @@ def artifact_files(directory, scenario):
     params_file = directory / "native-pow-params.json"
     params = json.loads(params_file.read_text(encoding="utf-8"))
     native_flags = {"skip_proof_of_work", "shielded_coinbase"}
-    expected_keys = native_flags | {"blockrate"} if scenario == "sustained-5bps" else native_flags
+    paced = scenario in {"sustained-5bps", "repeated-restarts-5bps"}
+    expected_keys = native_flags | {"blockrate"} if paced else native_flags
     if not isinstance(params, dict) or params.keys() != expected_keys or any(params[key] is not False for key in native_flags):
         raise ValueError("unexpected native-PoW Simnet overrides")
-    if scenario == "sustained-5bps":
+    if paced:
         blockrate = params["blockrate"]
         if not isinstance(blockrate, dict) or blockrate.get("target_time_per_block") != 200:
             raise ValueError("expected the 200 ms Simnet blockrate")
