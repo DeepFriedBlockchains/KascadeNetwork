@@ -275,6 +275,31 @@ jobs:
           path: ${{ runner.temp }}/phase6-native-signed-throughput
           if-no-files-found: error
 
+      - name: Measure progressive instrumented native signed settlement workload
+        if: github.head_ref == 'test/phase6-native-signed-progressive-load-20261203' || github.ref_name == 'test/phase6-native-signed-progressive-load-20261203'
+        timeout-minutes: 22
+        shell: bash
+        run: |
+          out="$RUNNER_TEMP/phase6-native-signed-progressive-load"
+          mkdir -p "$out"
+          cargo nextest run --locked -p kaspa-testing-integration --test phase6_native_pow_relay \
+            --features phase6-staging-preview --run-ignored only --success-output immediate \
+            -E 'test(=native_signed_throughput::phase6_measures_progressive_native_signed_settlement_throughput)' \
+            2>&1 | tee "$out/driver.log"
+          sed -n 's/^ *\(phase6_native_signed_throughput_summary .*\)$/\1/p' "$out/driver.log" > "$out/summary.txt"
+          test "$(wc -l < "$out/summary.txt")" -eq 1
+          grep -F 'blocks=80 submitted=192 accepted=192 settled=192 rejected=0' "$out/summary.txt"
+          git rev-parse HEAD > "$out/checkout-commit.txt"
+          (cd "$out" && sha256sum driver.log summary.txt checkout-commit.txt > SHA256SUMS)
+
+      - name: Preserve progressive native signed throughput evidence
+        if: always() && (github.head_ref == 'test/phase6-native-signed-progressive-load-20261203' || github.ref_name == 'test/phase6-native-signed-progressive-load-20261203')
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase6-native-signed-progressive-load
+          path: ${{ runner.temp }}/phase6-native-signed-progressive-load
+          if-no-files-found: error
+
       - name: Run 35-year emission candidate regressions
         if: github.head_ref == 'design/29b-emission-validation-20261122' || github.ref_name == 'design/29b-emission-validation-20261122'
         run: cargo nextest run -p kaspa-consensus --lib --features phase6-staging-preview -E 'test(emission_candidate_)'
