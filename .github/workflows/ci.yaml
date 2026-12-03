@@ -417,6 +417,10 @@ jobs:
           github.head_ref == 'test/phase6-native-rate-reversal-20261128' || github.ref_name == 'test/phase6-native-rate-reversal-20261128'
         run: cargo nextest run -p kaspa-testing-integration --test phase6_native_pow_relay --features phase6-staging-preview -E 'test(=authority_integration_native_pow_reverses_adjustment_after_reopen)'
 
+      - name: Verify native reorganization across two retarget histories
+        if: github.head_ref == 'test/phase6-native-retarget-fork-20261202' || github.ref_name == 'test/phase6-native-retarget-fork-20261202'
+        run: cargo nextest run --locked -p kaspa-testing-integration --test phase6_native_pow_relay --features phase6-staging-preview --success-output immediate -E 'test(=authority_integration_native_pow_reorgs_between_retargeted_branches)'
+
       - name: Run cargo build with devnet-prealloc feature
         run: cargo build --features devnet-prealloc --workspace --all --tests --benches
 
