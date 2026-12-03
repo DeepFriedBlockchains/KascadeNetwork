@@ -13,6 +13,18 @@ The [protocol draft](../../KASCADE-SPEC.md#21-required-testnet-coverage) defines
 | Network isolation | README documents local Simnet. Candidate parameters still include inherited and placeholder values. | Verify network ID and magic, genesis, ports, data directories, address prefixes, bootstrap peers, and cross-network rejection. Keep RPC on loopback for CI. |
 | Wallet, RPC, explorer and faucet | CI checks the WASM SDK and wallet components. Wallet history coverage is open. | Fund isolated test wallets, spend, restore and rescan against pruned and history-serving nodes. Compare wallet and explorer results against node commitments and issuance. |
 
+## December 3 verified operational evidence
+
+| Gate | Verified scope and remaining work |
+| --- | --- |
+| Unified candidate | [#122](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47013136085) passed 8/8. [#128](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47053733667) tests the scoped namespace bridge on that tree. |
+| Extended native run | [#121](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47013091692/artifacts/15678143030) audit verified 10,000 connected at 4.971263 BPS, ten exact recoveries in 1.341 s, five post-rejoin and constant difficulty. Repeat with longer offline windows and mixed traffic separately. |
+| Concurrent mining | [#127](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47013958279) 8/8. Twelve independently mined native siblings and six common descendants across three daemons. |
+| Dynamic difficulty reorg | [#125](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47013527540) 8/8 across distinct native retarget histories, with correct rollback, replacement and next target after restart. |
+| Signed partition reorg | [#124](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47013514022) 8/8. Winning spend and fees persist through same-directory reopen. Sustained signed throughput remains distinct. |
+| Impaired links | [#123](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47013163782) 8/8. Namespace delay and temporary loss with 541 ms recovery after restoration. Physical multi-host infrastructure remains open. |
+| Bounded retention | [#126](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47013889922) 8/8. Finite duration bounds and startup disk estimate validated. |
+
 ## December 2 verified operational evidence
 
 | Gate | Verified scope | Next check |

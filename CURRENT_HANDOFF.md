@@ -1,6 +1,25 @@
 # KASCADE public development handoff
 
-Updated December 2, 2026.
+Updated December 3, 2026.
+
+## December 3 verified unified candidate and native endurance
+
+| Draft | Exact head | CI | Scope |
+| --- | --- | --- | --- |
+| [#121](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/121) | `75c4e335c3cb655c51bf50b2e0e49e7ed4b93cdd` | [47013091692](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47013091692) 8/8 | 10,015 native blocks, 10,000 connected, ten recovered exact and five rejoin. See archive below. |
+| [#122](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/122) | `eea8d798e79e3417261e7fe1028eb8a25740c3fb` | [47013136085](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47013136085) 8/8 | Unified signed and idle relay, difficulty, bilateral isolation, attributed issuance, process-exit cleanup, multi-page reopen and preflight. |
+| [#123](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/123) | `93b777ba56232a96209ffe02ca467aef20e599d0` | [47013163782](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47013163782) 8/8 | Single-host isolated link with delay and temporary loss. Exact three-block recovery in 541 ms and next native relay. |
+| [#124](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/124) | `5a8e0d2b810bd0d2f8e2ec51be7d28e0889ca3a6` | [47013514022](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47013514022) 8/8 | Native partition case verified two-block rollback, five-block winning fork and offline reopened settlement. Focused case 12.011 s. |
+| [#125](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/125) | `b4bde93778b4dce433dc1e95a607602ee9bd3462` | [47013527540](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47013527540) 8/8 | Two real peers agreed across distinct retarget histories, exact rollback and recovery, and next target after restart. Focused case 5.366 s. |
+| [#126](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/126) | `90d9cde24d6c493f4b5b4efa10e48f4e0ea7206e` | [47013889922](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47013889922) 8/8 | Finite and representable nonarchival retention required by shared preflight, with overflow-safe disk estimate. Focused case 0.038 s. |
+| [#127](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/127) | `d905fc875e4c0c273d5564561be811fca53312ed` | [47013958279](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47013958279) 8/8 | Three daemons, six rounds of sibling mining, 12 sibling blocks and six common descendants. Focused case 2.840 s. |
+| [#128](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/128) | `bfe973b87cc3648a5ba3b62e977a95001460c174` | [47053733667](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47053733667) in progress | Unified namespace bridge for previously qualified distinct links and native catch-up via a persisted peer with bootstrap offline. |
+
+[#121 evidence](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47013091692/artifacts/15678143030) matched SHA-256 `9276bba56ba329ef6b4bc51f555a8a94205f9ed764440bbef1cadb67beb415a8` and all nine source-linked manifest files from runner checkout `3529afb60d1515045a82590c0a119d72ebc43669`. Three daemons processed 10,000 connected at **4.971262921 native BPS** over 2,011.360 s. Same-directory reopen brought RPC up in 1,024 ms and ten exact ordered hashes in 1,341 ms. Five new native blocks converged on every daemon. Difficulty remained constant in this run. Deadline lateness p50/p95/max was 1.153/1.838/2.477 ms, with zero work-ready-after-deadline observations. Mine and submit was 6/7/105 ms and all-peer RPC-observed selection was 106/107/164 ms including polling. Peak sampled RSS A/B/C was 360.3/349.9/357.8 MiB. Final stopped logical data was 35,298,696 / 35,307,626 / 27,328,892 bytes.
+
+[#122 isolation archive](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47013136085/artifacts/15677242304) independently matched SHA-256 `14c353483e26a9208f6826cec60aaf5a89b37451c3d2e0059b8d38b25d6eee7b`. [#127 concurrent native archive](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47013958279/artifacts/15676239368) matched SHA-256 `5e5a97c4210c3221b1f0909d449c85943881bbb7d815f663a95082ae776525c7`.
+
+Local successor `1abc4b5c08362be34509851d2357cb6981c718eb`, tree `da3740f7d5c7f15d66dd9b03d2a87c1603cd2e3f`, adds the exact green #124, #125 and #126 lineages to #128. Publish after #128 is green, then run the full combined matrix. Physical multi-host evidence and the owner-approved network, genesis, bootstrap and fresh-pruned issuance decisions remain activation gates.
 
 ## December 2 verified Phase 6 checkpoint
 
