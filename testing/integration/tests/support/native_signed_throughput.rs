@@ -227,25 +227,6 @@ async fn run_workload(workload: Workload) {
     assert_eq!(native.len(), workload.blocks);
     assert!(native.windows(2).all(|pair| pair[1].started.duration_since(pair[0].started) >= BLOCK_INTERVAL));
 
-    let mut inclusion = HashMap::with_capacity(workload.spends);
-    for block in &native {
-        for id in &block.included {
-            assert!(inclusion.insert(*id, block.accepted).is_none(), "fixture spend included twice");
-        }
-    }
-    assert_eq!(inclusion.len(), workload.spends, "all offered spends must settle within the bounded native block workload");
-    assert!(native.iter().filter(|block| !block.included.is_empty()).count() >= 3, "workload must settle across distinct blocks");
-    let last_inclusion = inclusion.values().max().unwrap().duration_since(start);
-    for (spend, submission) in spends.iter().zip(&submissions) {
-        let included = inclusion[&spend.transaction.id()];
-        println!(
-            "phase6_native_signed_throughput_spend id={} attempt_us={} accepted_us={} included_us={}",
-            spend.transaction.id(),
-            submission.started.duration_since(start).as_micros(),
-            submission.accepted.duration_since(start).as_micros(),
-            included.duration_since(start).as_micros()
-        );
-    }
     for (block, sample) in native.iter().enumerate() {
         println!("phase6_native_signed_throughput_block block={block} hash={} included={}", sample.hash, sample.included.len());
     }
@@ -271,6 +252,17 @@ async fn run_workload(workload: Workload) {
 
     let tip = submit_native_block(&leader_rpc, &miner, false).await;
     let fanout_started = Instant::now();
+    // Use the accepted next block as the fee-settlement observation, then
+    // verify below that each next block actually carries its parent's fees.
+    let next_acceptances = native.iter().skip(1).map(|block| block.accepted).chain([fanout_started]);
+    let mut included_and_settled = HashMap::with_capacity(workload.spends);
+    for (block, settled) in native.iter().zip(next_acceptances) {
+        for id in &block.included {
+            assert!(included_and_settled.insert(*id, (block.accepted, settled)).is_none(), "fixture spend included twice");
+        }
+    }
+    assert_eq!(included_and_settled.len(), workload.spends, "all offered spends must settle within the bounded native block workload");
+    assert!(native.iter().filter(|block| !block.included.is_empty()).count() >= 3, "workload must settle across distinct blocks");
     for node in nodes {
         wait_for_sink(node, tip).await;
     }
@@ -317,27 +309,42 @@ async fn run_workload(workload: Workload) {
         let fees = u64::try_from(source.included.len()).unwrap() * fee_amount;
         assert_eq!(child.transactions[0].outputs.iter().map(|output| output.value).sum::<u64>(), subsidy + fees);
     }
+    let last_inclusion = included_and_settled.values().map(|(included, _)| *included).max().unwrap().duration_since(start);
+    let last_settlement = included_and_settled.values().map(|(_, settled)| *settled).max().unwrap().duration_since(start);
+    for (spend, submission) in spends.iter().zip(&submissions) {
+        let (included, settled) = included_and_settled[&spend.transaction.id()];
+        println!(
+            "phase6_native_signed_throughput_spend id={} attempt_us={} accepted_us={} included_us={} fee_settled_us={}",
+            spend.transaction.id(),
+            submission.started.duration_since(start).as_micros(),
+            submission.accepted.duration_since(start).as_micros(),
+            included.duration_since(start).as_micros(),
+            settled.duration_since(start).as_micros(),
+        );
+    }
     let span = native.last().unwrap().accepted.duration_since(native[0].accepted);
     let last_submission = submissions.last().unwrap();
     let settlement = latency_us(
         spends
             .iter()
             .zip(&submissions)
-            .map(|(spend, submission)| inclusion[&spend.transaction.id()].duration_since(submission.started).as_micros())
+            .map(|(spend, submission)| included_and_settled[&spend.transaction.id()].1.duration_since(submission.started).as_micros())
             .collect(),
     );
     println!(
-        "phase6_native_signed_throughput_summary blocks={} submitted={} accepted={} settled={} rejected=0 fees={} measured_bps={:.6} measured_submitted_tps={:.6} measured_accepted_tps={:.6} measured_settlement_tps={:.6} workload_start_to_last_inclusion_us={} settlement_us_p50_p95_max={settlement:?} all_tip_observation_us={} tip={tip}",
+        "phase6_native_signed_throughput_summary blocks={} submitted={} accepted={} settled={} rejected=0 fees={} measured_bps={:.6} measured_submitted_tps={:.6} measured_accepted_tps={:.6} measured_inclusion_tps={:.6} measured_fee_settlement_tps={:.6} workload_start_to_last_inclusion_us={} workload_start_to_last_fee_settlement_us={} fee_settlement_us_p50_p95_max={settlement:?} all_tip_observation_us={} tip={tip}",
         workload.blocks,
         submissions.len(),
         submissions.len(),
-        inclusion.len(),
+        included_and_settled.len(),
         workload.spends as u64 * fee_amount,
         (workload.blocks - 1) as f64 / span.as_secs_f64(),
         submissions.len() as f64 / last_submission.started.duration_since(start).as_secs_f64(),
         submissions.len() as f64 / last_submission.accepted.duration_since(start).as_secs_f64(),
-        inclusion.len() as f64 / last_inclusion.as_secs_f64(),
+        included_and_settled.len() as f64 / last_inclusion.as_secs_f64(),
+        included_and_settled.len() as f64 / last_settlement.as_secs_f64(),
         last_inclusion.as_micros(),
+        last_settlement.as_micros(),
         observed_convergence.as_micros()
     );
     for node in nodes {
