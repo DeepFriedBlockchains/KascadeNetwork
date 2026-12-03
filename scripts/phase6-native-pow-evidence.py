@@ -21,6 +21,10 @@ SCENARIO_FILES = {
         "repeated-restarts.json", "blocks.jsonl", "a-restart.log", "b-restart.log",
         "c-restart.log", "c-reopen-1.log", "b-reopen-2.log", "c-reopen-3.log",
     ),
+    "crashed-relay-5bps": (
+        "crashed-relay.json", "blocks.jsonl", "a-crash.log", "b-crash.log",
+        "c-crash.log", "b-crash-reopen.log",
+    ),
 }
 
 
@@ -36,7 +40,7 @@ def artifact_files(directory, scenario):
     params_file = directory / "native-pow-params.json"
     params = json.loads(params_file.read_text(encoding="utf-8"))
     native_flags = {"skip_proof_of_work", "shielded_coinbase"}
-    paced = scenario in {"sustained-5bps", "repeated-restarts-5bps"}
+    paced = scenario in {"sustained-5bps", "repeated-restarts-5bps", "crashed-relay-5bps"}
     expected_keys = native_flags | {"blockrate"} if paced else native_flags
     if not isinstance(params, dict) or params.keys() != expected_keys or any(params[key] is not False for key in native_flags):
         raise ValueError("unexpected native-PoW Simnet overrides")
