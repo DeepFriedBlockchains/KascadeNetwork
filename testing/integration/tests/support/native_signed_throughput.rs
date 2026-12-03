@@ -4,11 +4,17 @@ use std::collections::HashMap;
 use tokio::time::{Instant, sleep_until};
 
 const MATURITY: u64 = 2;
-const CONNECTED_BLOCKS: usize = 40;
-const SPENDS: usize = 40;
-const SPENDS_PER_WAVE: usize = 4;
 const BLOCK_INTERVAL: Duration = Duration::from_millis(200);
 const WAVE_INTERVAL: Duration = Duration::from_millis(400);
+const SAMPLE_INTERVAL: Duration = Duration::from_millis(50);
+const NODE_NAMES: [&str; 3] = ["miner", "submitter", "follower"];
+
+struct Workload {
+    blocks: usize,
+    spends: usize,
+    spends_per_wave: usize,
+    observe_mempools: bool,
+}
 
 struct Spend {
     input: TransactionOutpoint,
@@ -23,25 +29,47 @@ struct NativeBlockSample {
     accepted: Instant,
 }
 
-async fn submit_waves(client: &GrpcClient, spends: &[Spend]) -> Vec<Instant> {
-    let mut accepted = Vec::with_capacity(spends.len());
+struct SubmissionSample {
+    started: Instant,
+    accepted: Instant,
+}
+
+#[derive(Default)]
+struct MempoolSamples {
+    first_seen: HashMap<Hash, Instant>,
+    peak: usize,
+    samples: usize,
+}
+
+async fn submit_waves(client: &GrpcClient, spends: &[Spend], spends_per_wave: usize) -> Vec<SubmissionSample> {
+    let mut submissions = Vec::with_capacity(spends.len());
     let mut deadline = Instant::now();
-    for wave in spends.chunks(SPENDS_PER_WAVE) {
+    for wave in spends.chunks(spends_per_wave) {
         sleep_until(deadline).await;
         deadline = Instant::now() + WAVE_INTERVAL;
         for spend in wave {
             let id = spend.transaction.id();
-            assert_eq!(client.submit_transaction((&spend.transaction).into(), false).await.unwrap(), id);
-            accepted.push(Instant::now());
+            let started = Instant::now();
+            let accepted = client
+                .submit_transaction((&spend.transaction).into(), false)
+                .await
+                .unwrap_or_else(|error| panic!("submission {id} rejected after {} admissions: {error}", submissions.len()));
+            assert_eq!(accepted, id);
+            submissions.push(SubmissionSample { started, accepted: Instant::now() });
         }
     }
-    accepted
+    submissions
 }
 
-async fn mine_workload(client: &GrpcClient, miner: &Address, spends_by_id: &HashMap<Hash, &Spend>) -> Vec<NativeBlockSample> {
-    let mut native_blocks = Vec::with_capacity(CONNECTED_BLOCKS);
+async fn mine_workload(
+    client: &GrpcClient,
+    miner: &Address,
+    spends_by_id: &HashMap<Hash, &Spend>,
+    block_count: usize,
+) -> Vec<NativeBlockSample> {
+    let mut native_blocks = Vec::with_capacity(block_count);
     let mut deadline = Instant::now();
-    for _ in 0..CONNECTED_BLOCKS {
+    for _ in 0..block_count {
         sleep_until(deadline).await;
         let started = Instant::now();
         deadline = started + BLOCK_INTERVAL;
@@ -62,8 +90,38 @@ async fn mine_workload(client: &GrpcClient, miner: &Address, spends_by_id: &Hash
     native_blocks
 }
 
+async fn observe_mempools(nodes: [&GrpcClient; 3], samples: &mut [MempoolSamples; 3]) {
+    loop {
+        let entries = tokio::join!(
+            nodes[0].get_mempool_entries(false, false),
+            nodes[1].get_mempool_entries(false, false),
+            nodes[2].get_mempool_entries(false, false),
+        );
+        let observed = Instant::now();
+        for (sample, entries) in samples.iter_mut().zip([entries.0, entries.1, entries.2]) {
+            let entries = entries.unwrap();
+            sample.peak = sample.peak.max(entries.len());
+            sample.samples += 1;
+            for entry in entries {
+                let transaction = Transaction::try_from(entry.transaction).unwrap();
+                sample.first_seen.entry(transaction.id()).or_insert(observed);
+            }
+        }
+        tokio::time::sleep(SAMPLE_INTERVAL).await;
+    }
+}
+
+fn latency_us(mut samples: Vec<u128>) -> Option<[u128; 3]> {
+    if samples.is_empty() {
+        return None;
+    }
+    samples.sort_unstable();
+    let rank = |percent: usize| samples[(samples.len() * percent).div_ceil(100) - 1];
+    Some([rank(50), rank(95), rank(100)])
+}
+
 async fn sample_resources(nodes: [&GrpcClient; 3], stage: &str) {
-    for (name, client) in ["miner", "submitter", "follower"].into_iter().zip(nodes) {
+    for (name, client) in NODE_NAMES.into_iter().zip(nodes) {
         let metrics = client.get_metrics(true, false, true, false, true, false).await.unwrap();
         let process = metrics.process_metrics.unwrap();
         let p2p = metrics.bandwidth_metrics.unwrap();
@@ -79,6 +137,16 @@ async fn sample_resources(nodes: [&GrpcClient; 3], stage: &str) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "dedicated native signed workload and evidence gate"]
 async fn phase6_measures_pipelined_native_signed_settlement_throughput() {
+    run_workload(Workload { blocks: 40, spends: 40, spends_per_wave: 4, observe_mempools: false }).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "dedicated progressive native signed workload and evidence gate"]
+async fn phase6_measures_progressive_native_signed_settlement_throughput() {
+    run_workload(Workload { blocks: 80, spends: 192, spends_per_wave: 16, observe_mempools: true }).await;
+}
+
+async fn run_workload(workload: Workload) {
     kaspa_alloc::init_allocator_with_default_settings();
     let temp = tempfile::tempdir().unwrap();
     let params = temp.path().join("native-signed-throughput.json");
@@ -112,7 +180,7 @@ async fn phase6_measures_pipelined_native_signed_settlement_throughput() {
         wait_for_sink(node, SIMNET_GENESIS.hash).await;
     }
     let mut anchor = SIMNET_GENESIS.hash;
-    for height in 0..SPENDS + MATURITY as usize + 3 {
+    for height in 0..workload.spends + MATURITY as usize + 3 {
         let start = Instant::now();
         anchor = submit_native_block(&leader_rpc, &miner, height == 0).await;
         sleep_until(start + BLOCK_INTERVAL).await;
@@ -126,7 +194,7 @@ async fn phase6_measures_pipelined_native_signed_settlement_throughput() {
         .await
         .into_iter()
         .filter(|(_, entry)| entry.is_coinbase)
-        .take(SPENDS)
+        .take(workload.spends)
         .map(|(input, entry)| Spend {
             input,
             amount: entry.amount.checked_sub(fee_amount).unwrap(),
@@ -134,38 +202,67 @@ async fn phase6_measures_pipelined_native_signed_settlement_throughput() {
         })
         .collect::<Vec<_>>();
     let spends_by_id = spends.iter().map(|spend| (spend.transaction.id(), spend)).collect::<HashMap<_, _>>();
-    assert_eq!(spends_by_id.len(), SPENDS);
+    assert_eq!(spends_by_id.len(), workload.spends);
     sample_resources(nodes, "before").await;
 
     // Mining never waits for a wave to propagate. This is a real queued
     // workload; the existing idle-inventory qualification remains distinct.
     let start = Instant::now();
-    let (accepted, native) = tokio::join!(submit_waves(&submitter_rpc, &spends), mine_workload(&leader_rpc, &miner, &spends_by_id));
-    assert_eq!(accepted.len(), SPENDS);
-    assert_eq!(native.len(), CONNECTED_BLOCKS);
+    let paced_work = async {
+        tokio::join!(
+            submit_waves(&submitter_rpc, &spends, workload.spends_per_wave),
+            mine_workload(&leader_rpc, &miner, &spends_by_id, workload.blocks)
+        )
+    };
+    let mut mempools: [MempoolSamples; 3] = std::array::from_fn(|_| MempoolSamples::default());
+    let (submissions, native) = if workload.observe_mempools {
+        tokio::select! {
+            result = paced_work => result,
+            _ = observe_mempools(nodes, &mut mempools) => unreachable!(),
+        }
+    } else {
+        paced_work.await
+    };
+    assert_eq!(submissions.len(), workload.spends);
+    assert_eq!(native.len(), workload.blocks);
     assert!(native.windows(2).all(|pair| pair[1].started.duration_since(pair[0].started) >= BLOCK_INTERVAL));
 
-    let mut inclusion = HashMap::with_capacity(SPENDS);
-    for block in &native {
-        for id in &block.included {
-            assert!(inclusion.insert(*id, block.accepted).is_none(), "fixture spend included twice");
-        }
+    for (block, sample) in native.iter().enumerate() {
+        println!("phase6_native_signed_throughput_block block={block} hash={} included={}", sample.hash, sample.included.len());
     }
-    assert_eq!(inclusion.len(), SPENDS, "all offered spends must settle within the bounded native block workload");
-    assert!(native.iter().filter(|block| !block.included.is_empty()).count() >= 3, "workload must settle across distinct blocks");
-    let last_inclusion = inclusion.values().max().unwrap().duration_since(start);
-    for (spend, submitted) in spends.iter().zip(&accepted) {
-        let included = inclusion[&spend.transaction.id()];
-        println!(
-            "phase6_native_signed_throughput_spend id={} submitted_us={} included_us={}",
-            spend.transaction.id(),
-            submitted.duration_since(start).as_micros(),
-            included.duration_since(start).as_micros()
-        );
+    if workload.observe_mempools {
+        for (name, sample) in NODE_NAMES.into_iter().zip(mempools) {
+            assert!(sample.samples > 0);
+            let propagation = spends
+                .iter()
+                .zip(&submissions)
+                .filter_map(|(spend, submission)| {
+                    sample.first_seen.get(&spend.transaction.id()).map(|seen| seen.duration_since(submission.started).as_micros())
+                })
+                .collect::<Vec<_>>();
+            println!(
+                "phase6_native_signed_throughput_mempool node={name} samples={} sampled_peak={} observed_spends={} propagation_us_p50_p95_max={:?}",
+                sample.samples,
+                sample.peak,
+                propagation.len(),
+                latency_us(propagation),
+            );
+        }
     }
 
     let tip = submit_native_block(&leader_rpc, &miner, false).await;
     let fanout_started = Instant::now();
+    // Use the accepted next block as the fee-settlement observation, then
+    // verify below that each next block actually carries its parent's fees.
+    let next_acceptances = native.iter().skip(1).map(|block| block.accepted).chain([fanout_started]);
+    let mut included_and_settled = HashMap::with_capacity(workload.spends);
+    for (block, settled) in native.iter().zip(next_acceptances) {
+        for id in &block.included {
+            assert!(included_and_settled.insert(*id, (block.accepted, settled)).is_none(), "fixture spend included twice");
+        }
+    }
+    assert_eq!(included_and_settled.len(), workload.spends, "all offered spends must settle within the bounded native block workload");
+    assert!(native.iter().filter(|block| !block.included.is_empty()).count() >= 3, "workload must settle across distinct blocks");
     for node in nodes {
         wait_for_sink(node, tip).await;
     }
@@ -212,13 +309,42 @@ async fn phase6_measures_pipelined_native_signed_settlement_throughput() {
         let fees = u64::try_from(source.included.len()).unwrap() * fee_amount;
         assert_eq!(child.transactions[0].outputs.iter().map(|output| output.value).sum::<u64>(), subsidy + fees);
     }
+    let last_inclusion = included_and_settled.values().map(|(included, _)| *included).max().unwrap().duration_since(start);
+    let last_settlement = included_and_settled.values().map(|(_, settled)| *settled).max().unwrap().duration_since(start);
+    for (spend, submission) in spends.iter().zip(&submissions) {
+        let (included, settled) = included_and_settled[&spend.transaction.id()];
+        println!(
+            "phase6_native_signed_throughput_spend id={} attempt_us={} accepted_us={} included_us={} fee_settled_us={}",
+            spend.transaction.id(),
+            submission.started.duration_since(start).as_micros(),
+            submission.accepted.duration_since(start).as_micros(),
+            included.duration_since(start).as_micros(),
+            settled.duration_since(start).as_micros(),
+        );
+    }
     let span = native.last().unwrap().accepted.duration_since(native[0].accepted);
+    let last_submission = submissions.last().unwrap();
+    let settlement = latency_us(
+        spends
+            .iter()
+            .zip(&submissions)
+            .map(|(spend, submission)| included_and_settled[&spend.transaction.id()].1.duration_since(submission.started).as_micros())
+            .collect(),
+    );
     println!(
-        "phase6_native_signed_throughput_summary blocks={CONNECTED_BLOCKS} spends={SPENDS} fees={} measured_bps={:.6} measured_settlement_tps={:.6} workload_start_to_last_inclusion_us={} all_tip_observation_us={} tip={tip}",
-        SPENDS as u64 * fee_amount,
-        (CONNECTED_BLOCKS - 1) as f64 / span.as_secs_f64(),
-        SPENDS as f64 / last_inclusion.as_secs_f64(),
+        "phase6_native_signed_throughput_summary blocks={} submitted={} accepted={} settled={} rejected=0 fees={} measured_bps={:.6} measured_submitted_tps={:.6} measured_accepted_tps={:.6} measured_inclusion_tps={:.6} measured_fee_settlement_tps={:.6} workload_start_to_last_inclusion_us={} workload_start_to_last_fee_settlement_us={} fee_settlement_us_p50_p95_max={settlement:?} all_tip_observation_us={} tip={tip}",
+        workload.blocks,
+        submissions.len(),
+        submissions.len(),
+        included_and_settled.len(),
+        workload.spends as u64 * fee_amount,
+        (workload.blocks - 1) as f64 / span.as_secs_f64(),
+        submissions.len() as f64 / last_submission.started.duration_since(start).as_secs_f64(),
+        submissions.len() as f64 / last_submission.accepted.duration_since(start).as_secs_f64(),
+        included_and_settled.len() as f64 / last_inclusion.as_secs_f64(),
+        included_and_settled.len() as f64 / last_settlement.as_secs_f64(),
         last_inclusion.as_micros(),
+        last_settlement.as_micros(),
         observed_convergence.as_micros()
     );
     for node in nodes {
