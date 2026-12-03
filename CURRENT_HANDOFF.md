@@ -1,6 +1,28 @@
 # KASCADE public development handoff
 
-Updated November 28, 2026.
+Updated December 2, 2026.
+
+## December 2 verified Phase 6 checkpoint
+
+GitHub Actions verified the exact active draft heads below. The primary branch remains at `f34a2f03e87c57b36ccdaf51072ee360e0fa3d15` as of this checkpoint. Combined evidence applies to the stated integration trees.
+
+| Draft | Head | Full CI | Scope |
+| --- | --- | --- | --- |
+| [#110](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/110) | `ced2827` | [46206699418](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/46206699418) 8/8 | Native settlement and scheduled idle relay passed together. |
+| [#111](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/111) | `b2275d6` | [46206843009](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/46206843009) 8/8 | Owner brief, with network/genesis and independent issuance decisions outstanding. |
+| [#112](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/112) | `a3a4b7f` | [46206855708](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/46206855708) 8/8 | Two native peers matched an independent fast/slow target oracle across a follower reopen. Focused case 5.975 s. |
+| [#113](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/113) | `c900621` | [46206861074](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/46206861074) 8/8 | Three-peer native workload accepted four batches and eight spends. Confirmed 1,321,080 base units in aggregate fees, exact tip and settled outputs after reopen. Focused case 13.571 s. |
+| [#114](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/114) | `25d4fd9` | [46206875681](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/46206875681) 8/8 | 5,015 native blocks total. See verified artifact below. |
+| [#115](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/115) | `e9d6cd9` | [46206882324](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/46206882324) 8/8 | Attributed issuance, abrupt multi-page recovery and four operator configuration regressions validated together. |
+| [#116](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/116) | `7b154af` | [46206924912](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/46206924912) 8/8 | Three separately addressed daemons on two isolated Linux namespace links agreed on block, pruning point and DAA for 12 native blocks. |
+| [#117](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/117) | `971c833` | [46207185721](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/46207185721) 8/8 | Unsupported effective Testnet suffix rejected before normal startup or profile inspection. |
+| [#118](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/118) | `2c73c55` | [46207246334](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/46207246334) 8/8 | Offline optional exact-tally verification checks ordered hashes and DAA without rerunning mining. |
+| [#119](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/119) | `2c4b047` | [46207322735](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/46207322735) 8/8 | Follower recovered six exact native blocks in 316 ms via its learned persisted peer with configured bootstrap offline, then received the next block. |
+| [#120](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/120) | `8bddeb7` | [46207437275](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/46207437275) 8/8 | Shared preflight rejects an invalid nonarchival retention period while preserving the two-day minimum and archival exception. |
+
+The [#114 evidence archive](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/46206875681/artifacts/15289742017) matched archive SHA-256 `a7f78d17d29d25b757de823b1ee310426856783d8bbbee8ca30e72176af0d060` and nine manifest file digests from checkout `dc1724d48a5f5503bfec361e64c7833d37199110`. Three Simnet daemons accepted 5,000 connected native blocks at 4.969843968 BPS over 1,005.866 s, then ten exact offline hashes and five rejoin blocks in order. DAA reached 5,015. Difficulty stayed constant. Reopen reached RPC after 1,635 ms and tip convergence after 1,956 ms. Mine and submit p50/p95/max was 8/9/18 ms. All-peer RPC-observed selection was 108/109/113 ms and includes polling. Sampled peak RSS A/B/C was 242.61/238.61/235.17 MiB. Final stopped logical file sizes were 29,980,430 / 29,969,302 / 11,131,099 bytes.
+
+Remaining executable gates are unified validation of the green core and transaction lineages, lawful reorganization across distinct native difficulty histories, longer native operation with deadline measurements, and latency/loss links. Physical multi-host checks, final genesis/network approval and independent fresh-pruned issuance authentication remain open. Public testnet activation remains disabled.
 
 ## November 28 verified endurance and unified candidate
 

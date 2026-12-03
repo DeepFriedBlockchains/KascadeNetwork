@@ -13,6 +13,17 @@ The [protocol draft](../../KASCADE-SPEC.md#21-required-testnet-coverage) defines
 | Network isolation | README documents local Simnet. Candidate parameters still include inherited and placeholder values. | Verify network ID and magic, genesis, ports, data directories, address prefixes, bootstrap peers, and cross-network rejection. Keep RPC on loopback for CI. |
 | Wallet, RPC, explorer and faucet | CI checks the WASM SDK and wallet components. Wallet history coverage is open. | Fund isolated test wallets, spend, restore and rescan against pruned and history-serving nodes. Compare wallet and explorer results against node commitments and issuance. |
 
+## December 2 verified operational evidence
+
+| Gate | Verified scope | Next check |
+| --- | --- | --- |
+| Native endurance and near 5 BPS | [#114 archive](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/46206875681/artifacts/15289742017) verified. Three processes, 5,015 native blocks, 5,000 connected at 4.969844 BPS, ten exact recovered hashes, five post-rejoin, 1,956 ms convergence, constant difficulty. | Longer workload with measured scheduler lateness, extended offline interval and multi-miner qualifications. |
+| Dynamic difficulty | [#112](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/46206855708) 8/8, two native peers agree across hardening, easing and reopen. | Competing histories across a lawful reorganization. |
+| Signed traffic and fees | [#110](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/46206699418), [#113](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/46206861074) 8/8, idle relay, native fee settlement, four batches and eight signed spends, conflict rejection and reopen. | Integrated core and resource-accounted sustained mixed traffic. |
+| Independently addressed peers | [#116](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/46206924912) 8/8, 12 native blocks on isolated links on one Linux host. | Latency and loss, followed by independently hosted peers. |
+| Bootstrap offline | [#119](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/46207322735) 8/8, six exact ordered blocks caught up in 316 ms through a persisted learned peer. | Recheck on unified topology and approved network profile. |
+| Combined pruning, issuance and operator config | [#115](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/46206882324) 8/8 for its combined tree. [#117](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/46207185721) and [#120](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/46207437275) passed standalone startup validation. | Exact unified tree with native transaction and difficulty qualification. |
+
 ## November 28 unified candidate evidence
 
 | Gate | Verified or pending scope |
