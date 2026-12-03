@@ -24,6 +24,16 @@ The [#114 evidence archive](https://github.com/DeepFriedBlockchains/KascadeNetwo
 
 Remaining executable gates are unified validation of the green core and transaction lineages, lawful reorganization across distinct native difficulty histories, longer native operation with deadline measurements, and latency/loss links. Physical multi-host checks, final genesis/network approval and independent fresh-pruned issuance authentication remain open. Public testnet activation remains disabled.
 
+### December 2 successor drafts
+
+| Draft | Exact head | CI and scope |
+| --- | --- | --- |
+| [#121](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/121) | `75c4e335c3cb655c51bf50b2e0e49e7ed4b93cdd` | [47013091692](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47013091692) pending. 10,000 connected native 200 ms blocks plus exact restart suffix, deadline lateness and per-node RPC observations. |
+| [#122](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/122) | `eea8d798e79e3417261e7fe1028eb8a25740c3fb` | [47013136085](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47013136085) pending. Green #115, #113 with #110, #112, #117 and #120, with the #109 bilateral daemon test. Focuses on scheduled relay, signed traffic, difficulty reversal, issuance, crash and staging cleanup, operator preflight and network identity. |
+| [#123](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/123) | `93b777ba56232a96209ffe02ca467aef20e599d0` | [47013163782](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47013163782) pending. Isolated links with variable egress delay and temporary full loss, exact native catch-up and pruning/DAA agreement. |
+
+A networking bridge is staged locally as `fa5507eae020320c2f6f6de33e211a6d4ae8385c` (tree `453e50e33edd10530510fe9c32abe979b7ad3eec`). It carries the previously green namespace topology and bootstrap-offline fixtures with their exact gates. Publish from #122 after the parent validates and run the full bridge matrix. Nonproduction profile only.
+
 ## November 28 verified endurance and unified candidate
 
 | Draft | Exact head and result |

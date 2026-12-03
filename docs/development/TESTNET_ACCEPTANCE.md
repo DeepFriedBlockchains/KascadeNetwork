@@ -24,6 +24,8 @@ The [protocol draft](../../KASCADE-SPEC.md#21-required-testnet-coverage) defines
 | Bootstrap offline | [#119](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/46207322735) 8/8, six exact ordered blocks caught up in 316 ms through a persisted learned peer. | Recheck on unified topology and approved network profile. |
 | Combined pruning, issuance and operator config | [#115](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/46206882324) 8/8 for its combined tree. [#117](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/46207185721) and [#120](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/46207437275) passed standalone startup validation. | Exact unified tree with native transaction and difficulty qualification. |
 
+The combined candidate is [#122](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/122) with runtime pending. [#121](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/121) extends endurance to 10,000 connected native blocks and explicit pacing measurements. [#123](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/123) adds link delay and temporary loss with exact catch-up. All three successor matrices are pending.
+
 ## November 28 unified candidate evidence
 
 | Gate | Verified or pending scope |
