@@ -58,8 +58,17 @@ def main():
     parser.add_argument("--rpc-port", default=19110, type=port)
     parser.add_argument("--p2p", default="127.0.0.1:19111", type=endpoint)
     parser.add_argument("--peer", type=endpoint)
+    parser.add_argument(
+        "--bootstrap-mining", action="store_true",
+        help="allow mining from stale genesis on a peerless loopback lab node",
+    )
     parser.add_argument("--mining-address")
     args = parser.parse_args()
+    if args.bootstrap_mining and (
+        args.action not in {"profile", "start"} or args.peer is not None
+        or not ipaddress.IPv4Address(args.p2p.split(":")[0]).is_loopback
+    ):
+        parser.error("--bootstrap-mining requires a peerless loopback profile or start")
     rpc = f"127.0.0.1:{args.rpc_port}"
     # Keep inherited daemon options from changing the packaged network profile.
     environment = {name: value for name, value in os.environ.items() if name in {"HOME", "PATH", "LANG"}}
@@ -80,6 +89,8 @@ def main():
         os.execve(command[0], command, environment)
 
     command = daemon_args(args, rpc)
+    if args.bootstrap_mining:
+        command.append("--enable-unsynced-mining")
     output = subprocess.check_output(
         [*command, "--inspect-network-profile"], env=environment, text=True, timeout=10
     )
