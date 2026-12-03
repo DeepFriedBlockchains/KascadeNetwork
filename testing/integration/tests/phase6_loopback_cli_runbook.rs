@@ -10,12 +10,14 @@ use kaspa_grpc_client::GrpcClient;
 use kaspa_hashes::Hash;
 use kaspa_pow::State;
 use kaspa_rpc_core::{
-    GetBlockDagInfoResponse, SubmitBlockRejectReason, SubmitBlockReport, api::rpc::RpcApi, notify::mode::NotificationMode,
+    GetBlockDagInfoResponse, RpcPeerAddress, SubmitBlockRejectReason, SubmitBlockReport, api::rpc::RpcApi,
+    notify::mode::NotificationMode,
 };
 use std::{
     fs::File,
+    os::unix::process::ExitStatusExt,
     path::Path,
-    process::{Child, Command},
+    process::{Child, Command, ExitStatus},
     sync::Arc,
     time::Duration,
 };
@@ -79,7 +81,18 @@ impl Node {
     async fn stop(&mut self) {
         let pid = self.0.id().to_string();
         assert!(Command::new("kill").args(["-INT", &pid]).status().unwrap().success());
-        let status = timeout(Duration::from_secs(30), async {
+        let status = self.wait_for_exit().await;
+        assert!(status.success(), "kaspad exited with {status}");
+    }
+
+    async fn kill_unclean(&mut self) {
+        self.0.kill().expect("could not send SIGKILL to the relay");
+        let status = self.wait_for_exit().await;
+        assert_eq!(status.signal(), Some(9), "relay did not exit through SIGKILL: {status}");
+    }
+
+    async fn wait_for_exit(&mut self) -> ExitStatus {
+        timeout(Duration::from_secs(30), async {
             loop {
                 if let Some(status) = self.0.try_wait().unwrap() {
                     return status;
@@ -88,8 +101,7 @@ impl Node {
             }
         })
         .await
-        .expect("kaspad did not exit after SIGINT");
-        assert!(status.success(), "kaspad exited with {status}");
+        .expect("kaspad did not exit after termination")
     }
 }
 
@@ -777,6 +789,116 @@ async fn phase6_loopback_cli_repeated_native_follower_restarts() {
     });
     std::fs::write(logs.join("repeated-restarts.json"), serde_json::to_string_pretty(&result).unwrap()).unwrap();
     eprintln!("phase6_native_repeated_restarts,{result}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a built kaspad binary and isolated Linux runner"]
+async fn phase6_loopback_cli_native_relay_recovers_after_sigkill() {
+    const OFFLINE_BLOCKS: u32 = 40;
+    let binary = std::env::var_os("KASCADE_CLI_KASPAD").unwrap();
+    let binary = Path::new(&binary);
+    let logs = std::env::var_os("KASCADE_CLI_LOGS").unwrap();
+    let logs = Path::new(&logs);
+    let data = tempfile::tempdir().unwrap();
+    let params = logs.join("native-pow-params.json");
+    let profile = serde_json::json!({
+        "skip_proof_of_work": false,
+        "shielded_coinbase": false,
+        "blockrate": BlockrateParams::new::<5>(),
+    });
+    std::fs::write(&params, serde_json::to_vec(&profile).unwrap()).unwrap();
+    let options = NodeOptions { params: Some(&params), ..Default::default() };
+    let manual = NodeOptions { manual_peer: true, ..options };
+
+    let mut a = Node::start(binary, data.path(), logs, 1, "a-crash", true, options);
+    let a_rpc = connect(19110).await;
+    let mut b = Node::start(binary, data.path(), logs, 2, "b-crash", false, options);
+    let b_rpc = connect(19210).await;
+    let mut c = Node::start(binary, data.path(), logs, 3, "c-crash", false, manual);
+    let c_rpc = connect(19310).await;
+    c_rpc.add_peer("127.0.0.1:19211".parse().unwrap(), false).await.unwrap();
+    for (rpc, peers) in [(&a_rpc, 1), (&b_rpc, 2), (&c_rpc, 1)] {
+        assert_eq!(rpc.get_current_network().await.unwrap(), NetworkType::Simnet);
+        expect_peers(rpc, peers).await;
+        expect_tip(rpc, SIMNET_GENESIS.hash).await;
+    }
+    for (rpc, upstream) in [(&b_rpc, "127.0.0.1:19111"), (&c_rpc, "127.0.0.1:19211")] {
+        let upstream: RpcPeerAddress = upstream.parse().unwrap();
+        assert!(
+            rpc.get_connected_peer_info().await.unwrap().peer_info.iter().any(|peer| peer.is_outbound && peer.address == upstream)
+        );
+    }
+    let anchor = submit_real_pow_block(&a_rpc, true).await;
+    let before = expect_tip(&a_rpc, anchor).await;
+    for peer in [&b_rpc, &c_rpc] {
+        let info = expect_tip(peer, anchor).await;
+        assert_eq!(info.virtual_daa_score, before.virtual_daa_score);
+        assert_eq!(info.pruning_point_hash, before.pruning_point_hash);
+    }
+    // Kill the live relay without a graceful RPC or database shutdown.
+    b.kill_unclean().await;
+    drop(b_rpc);
+    tokio::join!(expect_peers(&a_rpc, 0), expect_peers(&c_rpc, 0));
+    let (missed, offline_span, _) =
+        mine_paced_native_blocks(&a_rpc, &[], "crashed-relay", OFFLINE_BLOCKS, anchor, NativePace::FiveBps).await;
+    let target = *missed.last().unwrap();
+    let stale = c_rpc.get_block_dag_info().await.unwrap();
+    assert_eq!(stale.sink, anchor);
+    assert_eq!(stale.virtual_daa_score, before.virtual_daa_score);
+    expect_peers(&c_rpc, 0).await;
+
+    let reopening = Instant::now();
+    let mut b = Node::start(binary, data.path(), logs, 2, "b-crash-reopen", false, manual);
+    let b_rpc = connect(19210).await;
+    let reopen_to_rpc = reopening.elapsed();
+    let persisted = b_rpc.get_block_dag_info().await.unwrap();
+    assert_eq!(persisted.sink, anchor);
+    assert_eq!(persisted.virtual_daa_score, before.virtual_daa_score);
+    assert_eq!(persisted.pruning_point_hash, before.pruning_point_hash);
+    assert!(b_rpc.get_connected_peer_info().await.unwrap().peer_info.is_empty());
+
+    let reconnecting = Instant::now();
+    b_rpc.add_peer("127.0.0.1:19111".parse().unwrap(), true).await.unwrap();
+    c_rpc.add_peer("127.0.0.1:19211".parse().unwrap(), true).await.unwrap();
+    let (b_tip, c_tip) = tokio::join!(expect_tip(&b_rpc, target), expect_tip(&c_rpc, target));
+    let reconnect_to_converged = reconnecting.elapsed();
+    let mined = expect_tip(&a_rpc, target).await;
+    assert_eq!(mined.virtual_daa_score, before.virtual_daa_score + u64::from(OFFLINE_BLOCKS));
+    let mut recovered = [Vec::new(), Vec::new()];
+    for ((rpc, info), hashes) in [(&b_rpc, b_tip), (&c_rpc, c_tip)].into_iter().zip(&mut recovered) {
+        assert_eq!(info.virtual_daa_score, mined.virtual_daa_score);
+        assert_eq!(info.pruning_point_hash, mined.pruning_point_hash);
+        let chain = rpc.get_virtual_chain_from_block(anchor, false, None).await.unwrap();
+        assert!(chain.removed_chain_block_hashes.is_empty());
+        assert_eq!(chain.added_chain_block_hashes, missed);
+        hashes.extend(chain.added_chain_block_hashes.iter().map(ToString::to_string));
+    }
+    let final_tip = submit_real_pow_block(&a_rpc, false).await;
+    let final_dag = expect_tip(&a_rpc, final_tip).await;
+    assert_eq!(final_dag.virtual_daa_score, mined.virtual_daa_score + 1);
+    for (name, rpc, peers) in [("a", &a_rpc, 1), ("b", &b_rpc, 2), ("c", &c_rpc, 1)] {
+        expect_peers(rpc, peers).await;
+        let info = expect_tip(rpc, final_tip).await;
+        assert_eq!(info.virtual_daa_score, final_dag.virtual_daa_score);
+        assert_eq!(info.pruning_point_hash, final_dag.pruning_point_hash);
+        record_node_metrics(rpc, name, "crash-recovered").await;
+        rpc.disconnect().await.unwrap();
+    }
+    tokio::join!(a.stop(), b.stop(), c.stop());
+    let result = serde_json::json!({
+        "relay_exit_signal": 9,
+        "anchor": anchor.to_string(),
+        "offline_tip": target.to_string(),
+        "b_recovered_hashes": recovered[0],
+        "c_recovered_hashes": recovered[1],
+        "offline_first_to_last_accept_ms": offline_span.as_millis(),
+        "reopen_to_rpc_ms": reopen_to_rpc.as_millis(),
+        "reconnect_to_both_converged_ms": reconnect_to_converged.as_millis(),
+        "final_tip": final_tip.to_string(),
+        "final_virtual_daa_score": final_dag.virtual_daa_score,
+        "final_pruning_point": final_dag.pruning_point_hash.to_string(),
+    });
+    std::fs::write(logs.join("crashed-relay.json"), serde_json::to_string_pretty(&result).unwrap()).unwrap();
 }
 
 async fn forward_peer(listener: Arc<TcpListener>) -> std::io::Result<()> {
