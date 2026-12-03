@@ -60,6 +60,7 @@ pub const MINIMUM_DAEMON_SOFT_FD_LIMIT: u64 = 4 * 1024;
 /// If set, the retention period days must be at least this value
 /// (otherwise it is meaningless since pruning periods are typically at least 2 days long)
 const MINIMUM_RETENTION_PERIOD_DAYS: f64 = 2.0;
+const MILLISECONDS_PER_DAY: f64 = 86_400_000.0;
 const ONE_GIGABYTE: f64 = 1_000_000_000.0;
 
 use crate::args::Args;
@@ -112,9 +113,13 @@ pub fn validate_args(args: &Args) -> ConfigResult<()> {
     }
     if !args.archival
         && let Some(days) = args.retention_period_days
-        && (days < MINIMUM_RETENTION_PERIOD_DAYS || days.is_nan())
     {
-        return Err(ConfigError::RetentionPeriodTooShort(MINIMUM_RETENTION_PERIOD_DAYS));
+        if !days.is_finite() || (days * MILLISECONDS_PER_DAY).ceil() >= u64::MAX as f64 {
+            return Err(ConfigError::RetentionPeriodOutOfRange);
+        }
+        if days < MINIMUM_RETENTION_PERIOD_DAYS {
+            return Err(ConfigError::RetentionPeriodTooShort(MINIMUM_RETENTION_PERIOD_DAYS));
+        }
     }
     if args.max_tracked_addresses > Tracker::MAX_ADDRESS_UPPER_BOUND {
         return Err(ConfigError::MaxTrackedAddressesTooHigh(Tracker::MAX_ADDRESS_UPPER_BOUND));
@@ -437,13 +442,12 @@ do you confirm? (answer y/n or pass --yes to the Kaspad command line to confirm 
         let finality_depth = config.finality_depth();
         let target_time_per_block = config.target_time_per_block(); // in ms
 
-        let retention_period_milliseconds = (retention_period_days * 24.0 * 60.0 * 60.0 * 1000.0).ceil() as u64;
+        let retention_period_milliseconds = (retention_period_days * MILLISECONDS_PER_DAY).ceil() as u64;
         let total_blocks = retention_period_milliseconds / target_time_per_block;
         // This worst case usage only considers block space. It does not account for usage of
         // other stores (reachability, block status, mempool, etc.)
-        let worst_case_usage = ((total_blocks + finality_depth)
-            * (config.block_mass_limits().after().transient / TRANSIENT_BYTE_TO_MASS_FACTOR)) as f64
-            / ONE_GIGABYTE;
+        let block_bytes = config.block_mass_limits().after().transient / TRANSIENT_BYTE_TO_MASS_FACTOR;
+        let worst_case_usage = (total_blocks as f64 + finality_depth as f64) * block_bytes as f64 / ONE_GIGABYTE;
 
         info!(
             "Retention period is set to {} days. Disk usage may be up to {:.2} GB for block space required for this period.",
