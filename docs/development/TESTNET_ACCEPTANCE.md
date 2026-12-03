@@ -13,6 +13,15 @@ The [protocol draft](../../KASCADE-SPEC.md#21-required-testnet-coverage) defines
 | Network isolation | README documents local Simnet. Candidate parameters still include inherited and placeholder values. | Verify network ID and magic, genesis, ports, data directories, address prefixes, bootstrap peers, and cross-network rejection. Keep RPC on loopback for CI. |
 | Wallet, RPC, explorer and faucet | CI checks the WASM SDK and wallet components. Wallet history coverage is open. | Fund isolated test wallets, spend, restore and rescan against pruned and history-serving nodes. Compare wallet and explorer results against node commitments and issuance. |
 
+## Latest December 3 gates
+
+| Gate | Verified scope | Remaining |
+| --- | --- | --- |
+| Networking | [#128](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/128) 8/8, isolated namespace routing, offline bootstrap recovery, network mismatch rejection. | [#131](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/131) impairment successor and two approved physical test hosts. |
+| Signed native traffic | [#129 artifact](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47054187301/artifacts/15696775016) 9.921135 settled TPS, 11.045757 accepted TPS and 40 exact spends. | [#133](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/133) separately instruments submitted TPS and increases offered load. |
+| Recovery | [#130 artifact](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47054264252/artifacts/15695398505) 225 ordered native blocks over three historical restart cycles. | [#135](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/135) concurrent follower recovery with mining live. |
+| Operator package | [#134](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/134) local package structure and deterministic same-input archive validated. | Build/smoke in CI and perform independent physical rehearsal. |
+
 ## December 3 verified operational evidence
 
 | Gate | Verified scope and remaining work |

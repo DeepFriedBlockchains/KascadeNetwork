@@ -2,6 +2,25 @@
 
 Updated December 3, 2026.
 
+## December 3 isolated networking, signed load and repeated reopen
+
+| Draft | Exact commit and run | Verified scope |
+| --- | --- | --- |
+| [#128](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/128) | `bfe973b87cc3648a5ba3b62e977a95001460c174`, [47053733667](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47053733667) 8/8 | Twelve native blocks converged across isolated Linux links in 112–114 ms observed through RPC. Separate persisted-peer exercise recovered six exact hashes in 315 ms with original bootstrap offline, and relayed the next block. Bilateral Simnet/Testnet-10 isolation also passed. |
+| [#129](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/129) | `594ce616b54f14540f5dfa2ef3e1a58516b2c1f6`, [47054187301](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47054187301) 8/8 | 40 admitted and settled signed spends, 40 native workload blocks, 6,605,400 base units of fees and exact three-node UTXO agreement. |
+| [#130](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/130) | `d33df8d599cd12cf6a5fa6e5b91ab441083585e2`, [47054264252](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47054264252) 8/8 | Alternating C/B/C recovered 75 exact hashes per cycle. Reopen to RPC 313/312/414 ms, peer request to exact convergence 316/315/313 ms, final DAA 229. |
+| [#131](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/131) | `c70c6e720ce5637ee685496b677221f4196bdbb4`, [47113725826](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47113725826) pending | Impaired-link successor on exact #128. |
+| [#132](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/132) | `7f5e011d4c42e5ff9ceb2175053a1eba795c09f9`, [47113730441](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47113730441) pending | Operational successor adds signed reorganization, retarget history and bounded retention. |
+| [#133](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/133) | `d9e469354146f88c8850cf2fbbc616da8340ecee`, [47114144118](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47114144118) pending | 192 offered signed spends and 80 native blocks, distinct attempt/admission/settlement metrics, observed backlog, fees and state accounting. |
+| [#134](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/134) | `b28b51960de45ca4205a64cba52749a5b4b7c6fe`, [package 47114331577](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47114331577) and [matrix 47114331396](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47114331396) pending | Isolated Linux operator package, bundled miner, fixed loopback gRPC, native profile, archive checksums, and physical-host procedures. Stub packaging passed locally. Compiled binaries and startup smoke require CI. |
+| [#135](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/135) | `4c466d7df7f0d7478d073ba973ae0e285ca8f08c`, [47114354491](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47114354491) pending | Two followers reopen from the same persisted anchor and catch up during ongoing native mining. |
+
+Signed load [verified archive](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47054187301/artifacts/15696775016) SHA-256 `fd035db0d2197da59d8a0994112d5aad3a60a499541dcd2f693b1818d35097a1`. Observed 4.974174 native BPS and 9.921135 settled TPS over the 4.031796 s interval ending at last inclusion. RPC admission timestamps derive 11.045757 accepted TPS over 3.621300 s from the same workload start. The run did not trace attempt starts separately and recorded 40 successes. Admission-to-inclusion p50/p95/max 409.416/610.917/615.840 ms. Nine nonempty blocks carried 1–8 signed spends each. CPU/RSS observations shared one process and storage telemetry was unavailable.
+
+Repeated follower [verified archive](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47054264252/artifacts/15695398505) SHA-256 `d3baac0a21c310b82a25b204ba7d6ffced68143e41b588a64f4fd12a98d20b3b`. All 11 manifest files verified against synthetic checkout `9be729864ef4b51bda890b7d0b8a2fc6056b6baa`. Exact 225 unique ordered offline hashes matched the consecutive DAA block trace. Recovered hash-list SHA-256 `806031b15b4bb552dd92547bd23807ee1af214d2f6f6539134990a07aee0a371`. Constant difficulty. Focused test 53.491 s.
+
+Combined #131+#132 is staged as GitHub commit `a64625bff1c45cb7f6788f6b7196bd09b55a036c`, tree `01ccb3553dc45b50e92f38addd15d4866aa1cf81` with 16 preserved focused test/artifact steps. Publish that branch when both parents pass. The staged 5,000-block unified sibling remains at `45b74d86c7212d57588238e3d194bea179799809` for later exact combined qualification. Physical hosts, approved network/genesis/bootstrap and an agreed issuance trust basis remain independent gates. No public release or activation is authorized.
+
 ## December 3 verified unified candidate and native endurance
 
 | Draft | Exact head | CI | Scope |
