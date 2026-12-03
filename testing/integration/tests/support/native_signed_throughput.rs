@@ -1,6 +1,7 @@
 use super::*;
-use kaspa_consensus_core::config::params::BlockrateParams;
+use kaspa_consensus_core::{config::params::BlockrateParams, mass::MassCalculator};
 use std::collections::HashMap;
+use std::{fs, io};
 use tokio::time::{Instant, sleep_until};
 
 const MATURITY: u64 = 2;
@@ -14,6 +15,7 @@ struct Workload {
     spends: usize,
     spends_per_wave: usize,
     observe_mempools: bool,
+    measure_mass_and_disk: bool,
 }
 
 struct Spend {
@@ -134,16 +136,59 @@ async fn sample_resources(nodes: [&GrpcClient; 3], stage: &str) {
     }
 }
 
+fn logical_data_bytes(root: &Path) -> io::Result<u64> {
+    let mut bytes = 0_u64;
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        let metadata = match fs::symlink_metadata(entry.path()) {
+            Ok(metadata) => metadata,
+            // RocksDB and logging may remove temporary files while a node is running.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        if metadata.is_dir() {
+            match logical_data_bytes(&entry.path()) {
+                Ok(size) => bytes += size,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error),
+            }
+        } else if metadata.is_file() {
+            bytes += metadata.len();
+        }
+    }
+    Ok(bytes)
+}
+
+fn report_disk_usage(nodes: [&Daemon; 3], stage: &str) {
+    for (name, daemon) in NODE_NAMES.into_iter().zip(nodes) {
+        let args = daemon.args.read();
+        let appdir = Path::new(args.appdir.as_deref().expect("fixture data directory"));
+        let logical_bytes = logical_data_bytes(appdir).expect("sample fixture data directory");
+        assert!(logical_bytes > 0);
+        println!("phase6_native_signed_throughput_disk stage={stage} node={name} logical_bytes={logical_bytes}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "dedicated native signed workload and evidence gate"]
 async fn phase6_measures_pipelined_native_signed_settlement_throughput() {
-    run_workload(Workload { blocks: 40, spends: 40, spends_per_wave: 4, observe_mempools: false }).await;
+    run_workload(Workload { blocks: 40, spends: 40, spends_per_wave: 4, observe_mempools: false, measure_mass_and_disk: false }).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "dedicated progressive native signed workload and evidence gate"]
 async fn phase6_measures_progressive_native_signed_settlement_throughput() {
-    run_workload(Workload { blocks: 80, spends: 192, spends_per_wave: 16, observe_mempools: true }).await;
+    run_workload(Workload { blocks: 80, spends: 192, spends_per_wave: 16, observe_mempools: true, measure_mass_and_disk: false })
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "dedicated higher-rate native signed workload and evidence gate"]
+async fn phase6_measures_500_native_signed_spends_at_100_offered_tps() {
+    // Forty spends per 400 ms wave are a nominal 100 TPS offer. The observed
+    // submission, admission, inclusion and fee settlement rates are separate.
+    run_workload(Workload { blocks: 100, spends: 500, spends_per_wave: 40, observe_mempools: true, measure_mass_and_disk: true })
+        .await;
 }
 
 async fn run_workload(workload: Workload) {
@@ -204,6 +249,9 @@ async fn run_workload(workload: Workload) {
     let spends_by_id = spends.iter().map(|spend| (spend.transaction.id(), spend)).collect::<HashMap<_, _>>();
     assert_eq!(spends_by_id.len(), workload.spends);
     sample_resources(nodes, "before").await;
+    if workload.measure_mass_and_disk {
+        report_disk_usage([&leader, &submitter, &follower], "before");
+    }
 
     // Mining never waits for a wave to propagate. This is a real queued
     // workload; the existing idle-inventory qualification remains distinct.
@@ -301,13 +349,34 @@ async fn run_workload(workload: Workload) {
         }
         assert!(node.get_mempool_entries(false, false).await.unwrap().is_empty());
     }
-    for (source, &child_hash) in native.iter().zip(&selected[1..]) {
+    let mass_calculator = MassCalculator::new_with_consensus_params(params);
+    let mass_limits = params.block_mass_limits();
+    for (block, (source, &child_hash)) in native.iter().zip(&selected[1..]).enumerate() {
         let parent = leader_rpc.get_block(source.hash, true).await.unwrap();
         let child = leader_rpc.get_block(child_hash, true).await.unwrap();
         let subsidy = coinbase.deserialize_coinbase_payload(&parent.transactions[0].payload).unwrap().subsidy;
         assert!(subsidy > 0);
         let fees = u64::try_from(source.included.len()).unwrap() * fee_amount;
         assert_eq!(child.transactions[0].outputs.iter().map(|output| output.value).sum::<u64>(), subsidy + fees);
+        if workload.measure_mass_and_disk {
+            // Mirror the consensus body mass dimensions, using the accepted
+            // storage commitments that were checked against the UTXO context.
+            let mut compute = 0;
+            let mut transient = 0;
+            let mut storage = 0;
+            for tx in parent.transactions.into_iter().map(|tx| Transaction::try_from(tx).unwrap()) {
+                let mass = mass_calculator.calc_non_contextual_masses(&tx);
+                compute += mass.compute_mass;
+                transient += mass.transient_mass;
+                storage += tx.storage_mass();
+            }
+            let limits = mass_limits.get(parent.header.daa_score);
+            assert!(compute <= limits.compute && transient <= limits.transient && storage <= limits.storage);
+            println!(
+                "phase6_native_signed_throughput_mass block={block} hash={} compute={compute} compute_limit={} transient={transient} transient_limit={} storage={storage} storage_limit={}",
+                source.hash, limits.compute, limits.transient, limits.storage,
+            );
+        }
     }
     let last_inclusion = included_and_settled.values().map(|(included, _)| *included).max().unwrap().duration_since(start);
     let last_settlement = included_and_settled.values().map(|(_, settled)| *settled).max().unwrap().duration_since(start);
@@ -350,7 +419,13 @@ async fn run_workload(workload: Workload) {
     for node in nodes {
         node.disconnect().await.unwrap();
     }
+    if workload.measure_mass_and_disk {
+        report_disk_usage([&leader, &submitter, &follower], "converged");
+    }
     follower.shutdown();
     submitter.shutdown();
     leader.shutdown();
+    if workload.measure_mass_and_disk {
+        report_disk_usage([&leader, &submitter, &follower], "stopped");
+    }
 }
