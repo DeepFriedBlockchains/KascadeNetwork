@@ -115,3 +115,29 @@ fn retention_minimum_is_checked_before_startup_or_inspection() {
         assert_eq!(profile["network_id"], "simnet");
     }
 }
+
+#[test]
+fn retention_duration_must_fit_the_timestamp_representation() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    fs::write(root.join("retention.toml"), "simnet = true\nretention-period-days = inf\n").unwrap();
+
+    for arguments in [&["--simnet", "--retention-period-days=1e20"][..], &["--configfile", "retention.toml"][..]] {
+        for mode in [&[][..], &["--inspect-network-profile"][..]] {
+            let output = Command::new(env!("CARGO_BIN_EXE_kaspad"))
+                .current_dir(root)
+                .args(["--appdir=node", "--nologfiles"])
+                .args(arguments)
+                .args(mode)
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(1));
+            let diagnostic = String::from_utf8_lossy(if mode.is_empty() { &output.stdout } else { &output.stderr });
+            assert!(
+                diagnostic.contains("--retention-period-days must be finite and fit in a 64-bit millisecond duration"),
+                "{diagnostic}"
+            );
+            assert!(!root.join("node").exists());
+        }
+    }
+}

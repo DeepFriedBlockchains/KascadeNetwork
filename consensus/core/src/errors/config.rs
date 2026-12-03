@@ -17,6 +17,9 @@ pub enum ConfigError {
     #[error("Configuration: --retention-period-days must be at least {0} days on non-archival nodes")]
     RetentionPeriodTooShort(f64),
 
+    #[error("Configuration: --retention-period-days must be finite and fit in a 64-bit millisecond duration on non-archival nodes")]
+    RetentionPeriodOutOfRange,
+
     #[error("Configuration: --max-tracked-addresses cannot be set above {0}")]
     MaxTrackedAddressesTooHigh(usize),
 
