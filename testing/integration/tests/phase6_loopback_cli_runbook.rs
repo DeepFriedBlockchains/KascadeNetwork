@@ -30,6 +30,7 @@ use tokio::{
 struct NodeOptions<'a> {
     params: Option<&'a Path>,
     upstream_port: Option<u16>,
+    manual_peer: bool,
 }
 
 struct Node(Child);
@@ -53,10 +54,13 @@ impl Node {
             .arg(format!("--listen=127.0.0.1:{}", base_port + 11))
             .arg(format!("--rpclisten=127.0.0.1:{}", base_port + 10))
             .args(["--nodnsseed", "--disable-upnp"]);
-        if index == 1 {
+        if index == 1 || options.manual_peer {
             command.arg("--outpeers=0");
         } else {
             command.arg(format!("--connect=127.0.0.1:{}", options.upstream_port.unwrap_or(19111)));
+        }
+        if options.manual_peer {
+            command.arg("--unsaferpc");
         }
         if test_mining {
             command.arg("--enable-unsynced-mining");
@@ -650,6 +654,129 @@ async fn phase6_loopback_cli_sustained_native_pow() {
     });
     std::fs::write(logs.join("sustained.json"), serde_json::to_string_pretty(&result).unwrap()).unwrap();
     eprintln!("phase6_native_sustained,{result}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a built kaspad binary and isolated Linux runner"]
+async fn phase6_loopback_cli_repeated_native_follower_restarts() {
+    const OFFLINE_BLOCKS: u32 = 75;
+    let binary = std::env::var_os("KASCADE_CLI_KASPAD").unwrap();
+    let binary = Path::new(&binary);
+    let logs = std::env::var_os("KASCADE_CLI_LOGS").unwrap();
+    let logs = Path::new(&logs);
+    let data = tempfile::tempdir().unwrap();
+    let params = logs.join("native-pow-params.json");
+    let profile = serde_json::json!({
+        "skip_proof_of_work": false,
+        "shielded_coinbase": false,
+        "blockrate": BlockrateParams::new::<5>(),
+    });
+    std::fs::write(&params, serde_json::to_vec(&profile).unwrap()).unwrap();
+    let options = NodeOptions { params: Some(&params), ..Default::default() };
+
+    let mut a = Node::start(binary, data.path(), logs, 1, "a-restart", true, options);
+    let a_rpc = connect(19110).await;
+    let b = Node::start(binary, data.path(), logs, 2, "b-restart", false, options);
+    let c = Node::start(binary, data.path(), logs, 3, "c-restart", false, options);
+    let mut followers = [(b, connect(19210).await), (c, connect(19310).await)];
+    expect_peers(&a_rpc, 2).await;
+    for rpc in [&a_rpc, &followers[0].1, &followers[1].1] {
+        assert_eq!(rpc.get_current_network().await.unwrap(), NetworkType::Simnet);
+        expect_tip(rpc, SIMNET_GENESIS.hash).await;
+    }
+    let mut tip = submit_real_pow_block(&a_rpc, true).await;
+    let mut cycles = Vec::new();
+
+    for (cycle, index) in [1usize, 0, 1].into_iter().enumerate() {
+        let follower = ["b", "c"][index];
+        let rpc_port = [19210, 19310][index];
+        let survivor = 1 - index;
+        let before = expect_tip(&a_rpc, tip).await;
+        for (_, rpc) in &followers {
+            let info = expect_tip(rpc, tip).await;
+            assert_eq!(info.virtual_daa_score, before.virtual_daa_score);
+            assert_eq!(info.pruning_point_hash, before.pruning_point_hash);
+        }
+        let (node, rpc) = &mut followers[index];
+        rpc.disconnect().await.unwrap();
+        node.stop().await;
+        expect_peers(&a_rpc, 1).await;
+
+        let phase = format!("offline-{}", cycle + 1);
+        let offline_started = Instant::now();
+        let (missed, accepted_span, _) =
+            mine_paced_native_blocks(&a_rpc, &[&followers[survivor].1], &phase, OFFLINE_BLOCKS, tip, NativePace::FiveBps).await;
+        let offline_duration = offline_started.elapsed();
+        let last = *missed.last().unwrap();
+
+        // Enable the peer manually after checking persisted state. The RPC
+        // listener in this isolated fixture remains on loopback.
+        let label = format!("{follower}-reopen-{}", cycle + 1);
+        let reopen_started = Instant::now();
+        let reopened =
+            Node::start(binary, data.path(), logs, index as u16 + 2, &label, false, NodeOptions { manual_peer: true, ..options });
+        let reopened_rpc = connect(rpc_port).await;
+        let rpc_ready = reopen_started.elapsed();
+        let persisted = reopened_rpc.get_block_dag_info().await.unwrap();
+        assert_eq!(persisted.sink, tip);
+        assert_eq!(persisted.virtual_daa_score, before.virtual_daa_score);
+        assert_eq!(persisted.pruning_point_hash, before.pruning_point_hash);
+        assert!(reopened_rpc.get_connected_peer_info().await.unwrap().peer_info.is_empty());
+
+        let catchup_started = Instant::now();
+        reopened_rpc.add_peer("127.0.0.1:19111".try_into().unwrap(), true).await.unwrap();
+        expect_peers(&reopened_rpc, 1).await;
+        let recovered = expect_tip(&reopened_rpc, last).await;
+        let catchup = catchup_started.elapsed();
+        let authority = expect_tip(&a_rpc, last).await;
+        assert_eq!(recovered.pruning_point_hash, authority.pruning_point_hash);
+        assert_eq!(recovered.virtual_daa_score, before.virtual_daa_score + u64::from(OFFLINE_BLOCKS));
+        let chain = reopened_rpc.get_virtual_chain_from_block(tip, false, None).await.unwrap();
+        assert!(chain.removed_chain_block_hashes.is_empty());
+        assert_eq!(chain.added_chain_block_hashes, missed);
+        expect_peers(&a_rpc, 2).await;
+
+        followers[index] = (reopened, reopened_rpc);
+        let resumed = submit_real_pow_block(&a_rpc, false).await;
+        let authority = expect_tip(&a_rpc, resumed).await;
+        for (name, (_, rpc)) in ["b", "c"].into_iter().zip(&followers) {
+            let info = expect_tip(rpc, resumed).await;
+            assert_eq!(info.virtual_daa_score, authority.virtual_daa_score);
+            assert_eq!(info.pruning_point_hash, authority.pruning_point_hash);
+            record_node_metrics(rpc, name, &label).await;
+        }
+        record_node_metrics(&a_rpc, "a", &label).await;
+        cycles.push(serde_json::json!({
+            "cycle": cycle + 1,
+            "follower": follower,
+            "persisted_tip_before_peering": tip.to_string(),
+            "offline_tip": last.to_string(),
+            "recovered_hashes": chain.added_chain_block_hashes.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            "offline_workload_ms": offline_duration.as_millis(),
+            "offline_first_to_last_accept_ms": accepted_span.as_millis(),
+            "reopen_to_rpc_ms": rpc_ready.as_millis(),
+            "peer_request_to_convergence_ms": catchup.as_millis(),
+            "resumed_tip": resumed.to_string(),
+            "resumed_virtual_daa_score": authority.virtual_daa_score,
+        }));
+        tip = resumed;
+    }
+    let final_dag = expect_tip(&a_rpc, tip).await;
+    assert_eq!(final_dag.virtual_daa_score, 1 + 3 * (u64::from(OFFLINE_BLOCKS) + 1));
+    for (node, rpc) in &mut followers {
+        rpc.disconnect().await.unwrap();
+        node.stop().await;
+    }
+    a_rpc.disconnect().await.unwrap();
+    a.stop().await;
+    let result = serde_json::json!({
+        "cycles": cycles,
+        "offline_blocks_per_cycle": OFFLINE_BLOCKS,
+        "final_tip": tip.to_string(),
+        "final_virtual_daa_score": final_dag.virtual_daa_score,
+    });
+    std::fs::write(logs.join("repeated-restarts.json"), serde_json::to_string_pretty(&result).unwrap()).unwrap();
+    eprintln!("phase6_native_repeated_restarts,{result}");
 }
 
 async fn forward_peer(listener: Arc<TcpListener>) -> std::io::Result<()> {
