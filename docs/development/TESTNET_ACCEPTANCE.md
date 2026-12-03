@@ -25,6 +25,8 @@ The [protocol draft](../../KASCADE-SPEC.md#21-required-testnet-coverage) defines
 | Impaired links | [#123](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47013163782) 8/8. Namespace delay and temporary loss with 541 ms recovery after restoration. Physical multi-host infrastructure remains open. |
 | Bounded retention | [#126](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47013889922) 8/8. Finite duration bounds and startup disk estimate validated. |
 
+[Pipelined signed throughput #129](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/129) and [repeated longer follower restart #130](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/130) await exact runtime. Staged successors preserve signed/difficulty/retention, packet impairment, and native endurance for qualification after the namespace bridge.
+
 ## December 2 verified operational evidence
 
 | Gate | Verified scope | Next check |

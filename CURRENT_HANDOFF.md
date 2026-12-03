@@ -21,6 +21,21 @@ Updated December 3, 2026.
 
 Local successor `1abc4b5c08362be34509851d2357cb6981c718eb`, tree `da3740f7d5c7f15d66dd9b03d2a87c1603cd2e3f`, adds the exact green #124, #125 and #126 lineages to #128. Publish after #128 is green, then run the full combined matrix. Physical multi-host evidence and the owner-approved network, genesis, bootstrap and fresh-pruned issuance decisions remain activation gates.
 
+### December 3 successor qualification
+
+| Draft | Exact head and run | New gate |
+| --- | --- | --- |
+| [#129](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/129) | `594ce616b54f14540f5dfa2ef3e1a58516b2c1f6`, [47054187301](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47054187301) pending | Pipelined 40 signed spends and 40 native 200 ms starts, measured settlement TPS and BPS, exact fee and three-node UTXO checks. |
+| [#130](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/130) | `d33df8d599cd12cf6a5fa6e5b91ab441083585e2`, [47054264252](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47054264252) pending | Alternating followers restart three times with 75 offline blocks each, exact ordered 225-block recovery and new relay. |
+
+Prepared exact successor trees while [#128 CI](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47053733667) ran. GitHub commit objects preserve:
+
+- `7f5e011d4c42e5ff9ceb2175053a1eba795c09f9` with signed, retarget and bounded-retention lineages; tree `da3740f7d5c7f15d66dd9b03d2a87c1603cd2e3f`
+- `c70c6e720ce5637ee685496b677221f4196bdbb4` with scoped link delay and loss; tree `d6f96568db2320709ae7aadaf7b95220af5b9609`
+- `45b74d86c7212d57588238e3d194bea179799809` above the combined operational tree with the byte-identical #114 5,000-block test body and 17 branch-selected evidence and test steps; tree `ae27bb4613735d7e0b28f8886efbfc8090b3062b`
+
+Publish the operational and impairment successors only after #128 passes, and validate the endurance successor against its exact combined parent. Handle genuine failures before publishing dependent branches. The operator approval document and current 24-hour activation requirement need to reconcile precisely with the documented independent 72-hour qualification and the exclusion of an unapproved extra delay. This clarification does not change code, reward rules or activation.
+
 ## December 2 verified Phase 6 checkpoint
 
 GitHub Actions verified the exact active draft heads below. The primary branch remains at `f34a2f03e87c57b36ccdaf51072ee360e0fa3d15` as of this checkpoint. Combined evidence applies to the stated integration trees.
