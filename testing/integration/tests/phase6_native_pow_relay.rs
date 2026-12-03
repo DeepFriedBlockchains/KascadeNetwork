@@ -1,13 +1,25 @@
 #![cfg(feature = "phase6-staging-preview")]
 
 use kaspa_addresses::{Address, Version};
-use kaspa_consensus_core::{config::params::SIMNET_PARAMS, header::Header};
+use kaspa_consensus::processes::coinbase::CoinbaseManager;
+use kaspa_consensus_core::{
+    config::params::{SIMNET_GENESIS, SIMNET_PARAMS},
+    constants::TX_VERSION_TOCCATA,
+    header::Header,
+    sign::sign,
+    subnets::SUBNETWORK_ID_NATIVE,
+    tx::{MutableTransaction, Transaction, TransactionInput, TransactionOutpoint, TransactionOutput, UtxoEntry},
+};
 use kaspa_grpc_client::GrpcClient;
 use kaspa_hashes::Hash;
 use kaspa_math::{Uint256, Uint320};
 use kaspa_pow::State;
-use kaspa_rpc_core::{RpcRawBlock, SubmitBlockRejectReason, SubmitBlockReport, api::rpc::RpcApi};
-use kaspa_testing_integration::common::daemon::{ClientManager, Daemon};
+use kaspa_rpc_core::{RpcRawBlock, RpcUtxoEntry, SubmitBlockRejectReason, SubmitBlockReport, api::rpc::RpcApi};
+use kaspa_testing_integration::common::{
+    daemon::{ClientManager, Daemon},
+    fee, utils,
+};
+use kaspa_txscript::pay_to_address_script;
 use kaspa_utils::networking::ContextualNetAddress;
 use kaspa_wrpc_server::address::WrpcNetAddress;
 use kaspad_lib::args::Args;
@@ -65,20 +77,263 @@ async fn submit_solved_block(client: &GrpcClient, block: RpcRawBlock, expected: 
 }
 
 async fn submit_native_block(client: &GrpcClient, miner: &Address, reject_invalid_nonce: bool) -> Hash {
-    let mut block = client.get_block_template(miner.clone(), vec![]).await.unwrap().block;
+    let block = client.get_block_template(miner.clone(), vec![]).await.unwrap().block;
     if reject_invalid_nonce {
-        let candidate = Header::try_from(&block.header).unwrap();
-        let state = State::new(&candidate);
         let mut invalid = block.clone();
+        let state = State::new(&Header::try_from(&invalid.header).unwrap());
         invalid.header.nonce =
             (0..16_384).find(|nonce| !state.check_pow(*nonce).0).expect("fixture should have a nonce above its target");
         let response = client.submit_block(invalid, false).await.unwrap();
         assert!(matches!(response.report, SubmitBlockReport::Reject(SubmitBlockRejectReason::BlockInvalid)));
     }
 
+    submit_native_template(client, block).await
+}
+
+async fn submit_native_template(client: &GrpcClient, mut block: RpcRawBlock) -> Hash {
     let expected = solve_native_block(&mut block);
     submit_solved_block(client, block, expected).await;
     expected
+}
+
+fn signed_spend(
+    input: TransactionOutpoint,
+    entry: UtxoEntry,
+    destination: &Address,
+    key: secp256k1::Keypair,
+    fee: u64,
+) -> Transaction {
+    assert!(entry.is_coinbase);
+    let amount = entry.amount.checked_sub(fee).unwrap();
+    let tx = Transaction::new(
+        TX_VERSION_TOCCATA,
+        vec![TransactionInput::new_with_compute_budget(input, vec![], 0, 0)],
+        vec![TransactionOutput::new(amount, pay_to_address_script(destination))],
+        0,
+        SUBNETWORK_ID_NATIVE,
+        0,
+        vec![],
+    );
+    let mut signed = sign(MutableTransaction::with_entries(tx, vec![entry]), key).tx;
+    signed.finalize();
+    signed
+}
+
+async fn settled_output(
+    client: &GrpcClient,
+    miner: &Address,
+    destination: &Address,
+    input: TransactionOutpoint,
+    output: TransactionOutpoint,
+) -> RpcUtxoEntry {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let utxos = client.get_utxos_by_addresses(vec![miner.clone(), destination.clone()]).await.unwrap();
+            if let Some(settled) = utxos.iter().find(|item| item.outpoint == output.into()) {
+                assert_eq!(settled.address.as_ref(), Some(destination));
+                assert!(!utxos.iter().any(|item| item.outpoint == input.into()));
+                return settled.utxo_entry.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("peer did not settle the signed spend")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn phase6_native_signed_fee_settles_and_reopens_across_peers() {
+    verify_native_signed_settlements(1, 1).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn phase6_native_signed_batches_settle_and_reopen_across_peers() {
+    verify_native_signed_settlements(4, 2).await;
+}
+
+async fn verify_native_signed_settlements(settlement_blocks: usize, spends_per_block: usize) {
+    kaspa_alloc::init_allocator_with_default_settings();
+    const MATURITY: u64 = 2;
+    const WARMUP_INTERVAL: Duration = Duration::from_secs(1);
+    let temp = tempfile::tempdir().unwrap();
+    let params = temp.path().join("native-signed-fee.json");
+    let mut blockrate = SIMNET_PARAMS.blockrate.clone();
+    blockrate.coinbase_maturity = MATURITY;
+    std::fs::write(
+        &params,
+        serde_json::json!({"skip_proof_of_work": false, "shielded_coinbase": false, "blockrate": blockrate}).to_string(),
+    )
+    .unwrap();
+    let args = Args {
+        simnet: true,
+        enable_unsynced_mining: true,
+        unsafe_rpc: true,
+        disable_upnp: true,
+        disable_dns_seeding: true,
+        outbound_target: 0,
+        override_params_file: Some(params.to_string_lossy().into_owned()),
+        utxoindex: true,
+        ..Default::default()
+    };
+    let mut first = loopback_daemon(args.clone());
+    let mut second = loopback_daemon(args.clone());
+    let mut third = loopback_daemon(args);
+    let first_client = first.start().await;
+    let second_client = second.start().await;
+    let third_client = third.start().await;
+    let clients = [&first_client, &second_client, &third_client];
+    let seed: ContextualNetAddress = format!("127.0.0.1:{}", first.p2p_port).parse().unwrap();
+    second_client.add_peer(seed, true).await.unwrap();
+    third_client.add_peer(seed, true).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(15), async {
+        while first_client.get_connected_peer_info().await.unwrap().peer_info.len() != 2 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("signed-fee peers did not connect");
+    for client in clients {
+        wait_for_sink(client, SIMNET_GENESIS.hash).await;
+    }
+
+    let key = secp256k1::Keypair::from_seckey_slice(secp256k1::SECP256K1, &[9; 32]).unwrap();
+    let receiver = secp256k1::Keypair::from_seckey_slice(secp256k1::SECP256K1, &[12; 32]).unwrap();
+    let miner = Address::new(first.network.into(), Version::PubKey, &key.x_only_public_key().0.serialize());
+    let destination = Address::new(first.network.into(), Version::PubKey, &receiver.x_only_public_key().0.serialize());
+    for _ in 0..MATURITY + 3 {
+        let tip = submit_native_block(&first_client, &miner, false).await;
+        for client in clients {
+            wait_for_sink(client, tip).await;
+        }
+        // Establish a recent, synchronized sink at the cadence used by the
+        // sustained native relay rehearsal.
+        tokio::time::sleep(WARMUP_INTERVAL).await;
+    }
+    for client in clients {
+        assert!(client.get_server_info().await.unwrap().is_synced, "transaction relay requires a recent sink");
+    }
+
+    let fee_amount = fee::calc_for_plain_standard_tx(1, 1);
+    let batch_fee = fee_amount * u64::try_from(spends_per_block).unwrap();
+    let params = &SIMNET_PARAMS;
+    let coinbase = CoinbaseManager::new(
+        params.coinbase_payload_script_public_key_max_len,
+        params.max_coinbase_payload_len,
+        params.deflationary_phase_daa_score,
+        params.pre_deflationary_phase_base_subsidy,
+        params.bps_history(),
+        params.toccata_activation,
+        params.dev_fee_permille,
+        params.dev_fee_recipient,
+        params.dev_fee_accrual_activation,
+        params.dev_fee_payout_interval,
+    );
+    let mut settled_outputs = Vec::with_capacity(settlement_blocks * spends_per_block);
+    let mut tip = first_client.get_block_dag_info().await.unwrap().sink;
+    let workload_started = tokio::time::Instant::now();
+    for wave in 1..=settlement_blocks {
+        let inputs = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let inputs = utils::fetch_spendable_utxos(&second_client, miner.clone(), MATURITY).await;
+                if inputs.len() >= spends_per_block {
+                    return inputs.into_iter().take(spends_per_block);
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("fixture did not produce enough mature native coinbases");
+        let mut spends = Vec::with_capacity(spends_per_block);
+        for (input, entry) in inputs {
+            assert!(!settled_outputs.iter().any(|(spent, _, _)| *spent == input));
+            let output_amount = entry.amount.checked_sub(fee_amount).unwrap();
+            let signed = signed_spend(input, entry.clone(), &destination, key, fee_amount);
+            let conflict = signed_spend(input, entry, &destination, key, fee_amount + 1);
+            assert_ne!(signed.id(), conflict.id());
+            assert_eq!(second_client.submit_transaction((&signed).into(), false).await.unwrap(), signed.id());
+            spends.push((input, output_amount, signed, conflict));
+        }
+
+        // Leave the chain idle until every signed spend has reached both hops.
+        // Mining meanwhile could mask a missing idle inventory flush.
+        for (node, client) in ["miner", "submitter", "follower"].into_iter().zip(clients) {
+            for (_, _, signed, _) in &spends {
+                let mempool = tokio::time::timeout(Duration::from_secs(15), async {
+                    loop {
+                        if let Ok(tx) = client.get_mempool_entry(signed.id(), false, false).await {
+                            return tx;
+                        }
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
+                })
+                .await
+                .unwrap_or_else(|_| panic!("wave {wave}: {node} did not receive signed spend {}", signed.id()));
+                assert!(!mempool.is_orphan);
+                assert_eq!(mempool.fee, fee_amount);
+                assert_eq!(Transaction::try_from(mempool.transaction).unwrap().id(), signed.id());
+            }
+        }
+
+        let template = first_client.get_block_template(miner.clone(), vec![]).await.unwrap().block;
+        assert_eq!(template.transactions.len(), spends_per_block + 1);
+        let included = template.transactions[1..].iter().cloned().map(|tx| Transaction::try_from(tx).unwrap()).collect::<Vec<_>>();
+        for (_, _, signed, _) in &spends {
+            let included = included.iter().find(|tx| tx.id() == signed.id()).expect("template omitted a signed spend");
+            assert_eq!(included.inputs[0].signature_script, signed.inputs[0].signature_script);
+        }
+        let source_hash = submit_native_template(&first_client, template).await;
+        for client in clients {
+            wait_for_sink(client, source_hash).await;
+        }
+
+        // The child pays the selected parent's subsidy and validated fees.
+        let source = first_client.get_block(source_hash, true).await.unwrap();
+        let subsidy = coinbase.deserialize_coinbase_payload(&source.transactions[0].payload).unwrap().subsidy;
+        assert!(subsidy > 0);
+        tip = submit_native_block(&first_client, &miner, false).await;
+        for client in clients {
+            wait_for_sink(client, tip).await;
+            let child = client.get_block(tip, true).await.unwrap();
+            assert_eq!(child.transactions[0].outputs.iter().map(|output| output.value).sum::<u64>(), subsidy + batch_fee);
+        }
+        for (input, output_amount, signed, conflict) in spends {
+            let output = TransactionOutpoint::new(signed.id(), 0);
+            let expected = settled_output(&first_client, &miner, &destination, input, output).await;
+            assert_eq!(expected.amount, output_amount);
+            assert!(!expected.is_coinbase);
+            for client in clients {
+                assert_eq!(settled_output(client, &miner, &destination, input, output).await, expected);
+            }
+            assert!(third_client.submit_transaction((&conflict).into(), false).await.is_err());
+            assert!(third_client.get_mempool_entry(conflict.id(), true, false).await.is_err());
+            settled_outputs.push((input, output, expected));
+        }
+        println!("phase6_native_signed_wave wave={wave} spends={spends_per_block} fee={batch_fee} source={source_hash} tip={tip}");
+    }
+    let workload_elapsed = workload_started.elapsed();
+
+    third_client.disconnect().await.unwrap();
+    drop(third_client);
+    let mut third = third.restart(10);
+    let third_client = third.start().await;
+    assert!(third_client.get_connected_peer_info().await.unwrap().peer_info.is_empty());
+    wait_for_sink(&third_client, tip).await;
+    for (input, output, expected) in &settled_outputs {
+        assert_eq!(settled_output(&third_client, &miner, &destination, *input, *output).await, *expected);
+    }
+    println!(
+        "phase6_native_signed_summary waves={settlement_blocks} spends={} native_workload_blocks={} total_fees={} elapsed_ms={} offline_reopened_tip={tip}",
+        settled_outputs.len(),
+        settlement_blocks * 2,
+        fee_amount * u64::try_from(settled_outputs.len()).unwrap(),
+        workload_elapsed.as_millis()
+    );
+    first_client.disconnect().await.unwrap();
+    second_client.disconnect().await.unwrap();
+    third_client.disconnect().await.unwrap();
+    third.shutdown();
+    second.shutdown();
+    first.shutdown();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
@@ -212,6 +467,98 @@ async fn authority_integration_native_pow_reopens_after_difficulty_retarget() {
     wait_for_sink(&first_client, returned).await;
     assert_eq!(first_client.get_block(returned, false).await.unwrap().header.bits, next_bits);
 
+    first_client.disconnect().await.unwrap();
+    second_client.disconnect().await.unwrap();
+    first.shutdown();
+    second.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn authority_integration_native_pow_reverses_adjustment_after_reopen() {
+    kaspa_alloc::init_allocator_with_default_settings();
+    const WINDOW: usize = 8;
+    const FAST_BLOCKS: usize = WINDOW + 2;
+    let directory = tempfile::tempdir().unwrap();
+    let params = directory.path().join("native-pow-rate-reversal.json");
+    let mut blockrate = SIMNET_PARAMS.blockrate.clone();
+    blockrate.difficulty_sample_rate = 1;
+    let target_interval = blockrate.target_time_per_block;
+    let fast_interval = target_interval * 3 / 4;
+    let slow_interval = target_interval * 5 / 4;
+    let profile = serde_json::json!({
+        "skip_proof_of_work": false,
+        "shielded_coinbase": false,
+        "difficulty_window_size": WINDOW,
+        "min_difficulty_window_size": WINDOW,
+        "blockrate": blockrate
+    });
+    std::fs::write(&params, serde_json::to_vec(&profile).unwrap()).unwrap();
+
+    let args = native_simnet_args(&params);
+    let mut first = loopback_daemon(args.clone());
+    let mut second = loopback_daemon(args);
+    let first_client = first.start().await;
+    let mut second_client = second.start().await;
+    let miner = Address::new(first.network.into(), Version::PubKey, &[0; 32]);
+    connect(&first, &second_client).await;
+
+    let genesis = &SIMNET_PARAMS.genesis;
+    let template = first_client.get_block_template(miner.clone(), vec![]).await.unwrap().block;
+    let mut timestamp = template.header.timestamp.checked_sub(10_000).unwrap();
+    assert!(timestamp > genesis.timestamp);
+    let mut previous = genesis.hash;
+    let mut samples: Vec<(u64, u32)> = Vec::new();
+
+    for index in 0..FAST_BLOCKS + WINDOW + 1 {
+        let expected_bits = if index < WINDOW {
+            genesis.bits
+        } else {
+            // This fixture is linear, every block is sampled, and all timestamps are increasing.
+            // The timestamps span the full window, but the oldest sample is omitted from the target average.
+            let window = &samples[index - WINDOW..];
+            let span = window[WINDOW - 1].0 - window[0].0;
+            let total: Uint320 = window[1..].iter().map(|(_, bits)| Uint320::from(Uint256::from_compact_target_bits(*bits))).sum();
+            let count = (WINDOW - 1) as u64;
+            let target = (total / count) * span / (target_interval * count);
+            Uint256::try_from(target.min(Uint320::from(SIMNET_PARAMS.max_difficulty_target))).unwrap().compact_target_bits()
+        };
+
+        if index == FAST_BLOCKS {
+            second_client.disconnect().await.unwrap();
+            drop(second_client);
+            second = second.restart(10);
+            second_client = second.start().await;
+            assert!(second_client.get_connected_peer_info().await.unwrap().peer_info.is_empty());
+            assert_eq!(second_client.get_block_dag_info().await.unwrap().sink, previous);
+            let reopened = second_client.get_block_template(miner.clone(), vec![]).await.unwrap().block;
+            assert_eq!(reopened.header.bits, expected_bits);
+            connect(&first, &second_client).await;
+        }
+
+        let mut block = first_client.get_block_template(miner.clone(), vec![]).await.unwrap().block;
+        let peer = second_client.get_block_template(miner.clone(), vec![]).await.unwrap().block;
+        assert_eq!(block.header.parents_by_level[0], [previous]);
+        assert_eq!(peer.header.parents_by_level[0], [previous]);
+        assert_eq!(block.header.bits, expected_bits, "incorrect target at sample {index}");
+        assert_eq!(peer.header.bits, expected_bits, "peer disagreed at sample {index}");
+        assert_eq!(peer.header.daa_score, block.header.daa_score);
+        if index > 0 {
+            timestamp += if index < FAST_BLOCKS { fast_interval } else { slow_interval };
+        }
+        block.header.timestamp = timestamp;
+        let hash = solve_native_block(&mut block);
+        submit_solved_block(&first_client, block, hash).await;
+        wait_for_sink(&second_client, hash).await;
+        assert_eq!(second_client.get_block(hash, false).await.unwrap().header.bits, expected_bits);
+        samples.push((timestamp, expected_bits));
+        previous = hash;
+    }
+
+    let genesis_target = Uint256::from_compact_target_bits(genesis.bits);
+    let fast_target = Uint256::from_compact_target_bits(samples[FAST_BLOCKS - 1].1);
+    let last_target = Uint256::from_compact_target_bits(samples.last().unwrap().1);
+    assert!(fast_target < genesis_target, "the faster window must increase work difficulty");
+    assert!(last_target > fast_target, "the slower window must decrease work difficulty");
     first_client.disconnect().await.unwrap();
     second_client.disconnect().await.unwrap();
     first.shutdown();
