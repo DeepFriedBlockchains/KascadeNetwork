@@ -414,7 +414,7 @@ impl NativePace {
 fn sustained_connected_blocks(pace: NativePace) -> u32 {
     let max_blocks = match pace {
         NativePace::OneSecond => 1_000,
-        NativePace::FiveBps => 5_000,
+        NativePace::FiveBps => 10_000,
     };
     match std::env::var("KASCADE_CLI_CONNECTED_BLOCKS") {
         Ok(value) => {
@@ -477,6 +477,8 @@ async fn mine_paced_native_blocks(
     let mut first_mining_start = accepted;
     let mut max_tip_wait = Duration::ZERO;
     for sequence in 1..=count {
+        let scheduled_start = next_start;
+        let ready_to_sleep = Instant::now();
         sleep_until(next_start).await;
         let mine_started = Instant::now();
         let verify_pow_gate = matches!(pace, NativePace::FiveBps) && phase == "connected" && sequence == 1;
@@ -497,8 +499,11 @@ async fn mine_paced_native_blocks(
             first_mining_start = mine_started;
         }
         let leader_dag = expect_tip(leader, tip).await;
+        let leader_selection = accepted.elapsed().as_micros();
+        let mut follower_selections = Vec::with_capacity(followers.len());
         for client in followers.iter().copied() {
             expect_tip(client, tip).await;
+            follower_selections.push(accepted.elapsed().as_micros());
         }
         let tip_wait = accepted.elapsed();
         max_tip_wait = max_tip_wait.max(tip_wait);
@@ -509,6 +514,11 @@ async fn mine_paced_native_blocks(
             "accepted_since_phase_start_ms": accepted.duration_since(first_accepted).as_millis(),
             "mining_started_since_phase_start_ms": mine_started.duration_since(first_mining_start).as_millis(),
             "mine_and_submit_ms": accepted.duration_since(mine_started).as_millis(),
+            "start_deadline_lateness_us": mine_started.saturating_duration_since(scheduled_start).as_micros(),
+            "ready_before_deadline_us": scheduled_start.saturating_duration_since(ready_to_sleep).as_micros(),
+            "ready_after_deadline_us": ready_to_sleep.saturating_duration_since(scheduled_start).as_micros(),
+            "leader_rpc_selected_us": leader_selection,
+            "follower_rpc_selected_in_poll_order_us": follower_selections,
             "all_expected_nodes_selected_ms": tip_wait.as_millis(),
             "leader_rpc_difficulty": leader_dag.difficulty,
             "virtual_daa_score": leader_dag.virtual_daa_score,
