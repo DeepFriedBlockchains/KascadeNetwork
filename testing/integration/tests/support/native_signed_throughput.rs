@@ -7,6 +7,7 @@ const MATURITY: u64 = 2;
 const BLOCK_INTERVAL: Duration = Duration::from_millis(200);
 const WAVE_INTERVAL: Duration = Duration::from_millis(400);
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(50);
+const EARLY_WAKE_GUARD: Duration = Duration::from_millis(2);
 const NODE_NAMES: [&str; 3] = ["miner", "submitter", "follower"];
 
 struct Workload {
@@ -14,6 +15,7 @@ struct Workload {
     spends: usize,
     spends_per_wave: usize,
     observe_mempools: bool,
+    early_wake_guard: bool,
 }
 
 struct Spend {
@@ -27,6 +29,8 @@ struct NativeBlockSample {
     included: Vec<Hash>,
     started: Instant,
     accepted: Instant,
+    deadline_lateness: Duration,
+    active_wait: Duration,
 }
 
 struct SubmissionSample {
@@ -66,12 +70,26 @@ async fn mine_workload(
     miner: &Address,
     spends_by_id: &HashMap<Hash, &Spend>,
     block_count: usize,
+    early_wake_guard: bool,
 ) -> Vec<NativeBlockSample> {
     let mut native_blocks = Vec::with_capacity(block_count);
     let mut deadline = Instant::now();
     for _ in 0..block_count {
-        sleep_until(deadline).await;
-        let started = Instant::now();
+        let wake = if early_wake_guard { deadline - EARLY_WAKE_GUARD } else { deadline };
+        sleep_until(wake).await;
+        let woke_at = Instant::now();
+        let mut started = woke_at;
+        while started < deadline {
+            std::hint::spin_loop();
+            started = Instant::now();
+        }
+        let deadline_lateness = started - deadline;
+        let active_wait = started - woke_at;
+        assert!(started >= deadline);
+        if let Some(previous) = native_blocks.last() {
+            let previous: &NativeBlockSample = previous;
+            assert!(started.duration_since(previous.started) >= BLOCK_INTERVAL);
+        }
         deadline = started + BLOCK_INTERVAL;
         let template = client.get_block_template(miner.clone(), vec![]).await.unwrap().block;
         let included = template.transactions[1..]
@@ -85,7 +103,7 @@ async fn mine_workload(
             })
             .collect::<Vec<_>>();
         let hash = submit_native_template(client, template).await;
-        native_blocks.push(NativeBlockSample { hash, included, started, accepted: Instant::now() });
+        native_blocks.push(NativeBlockSample { hash, included, started, accepted: Instant::now(), deadline_lateness, active_wait });
     }
     native_blocks
 }
@@ -137,13 +155,14 @@ async fn sample_resources(nodes: [&GrpcClient; 3], stage: &str) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "dedicated native signed workload and evidence gate"]
 async fn phase6_measures_pipelined_native_signed_settlement_throughput() {
-    run_workload(Workload { blocks: 40, spends: 40, spends_per_wave: 4, observe_mempools: false }).await;
+    run_workload(Workload { blocks: 40, spends: 40, spends_per_wave: 4, observe_mempools: false, early_wake_guard: false }).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "dedicated progressive native signed workload and evidence gate"]
 async fn phase6_measures_progressive_native_signed_settlement_throughput() {
-    run_workload(Workload { blocks: 80, spends: 192, spends_per_wave: 16, observe_mempools: true }).await;
+    let early_wake_guard = std::env::var_os("KASCADE_SIMNET_TEST_EARLY_WAKE").is_some();
+    run_workload(Workload { blocks: 80, spends: 192, spends_per_wave: 16, observe_mempools: true, early_wake_guard }).await;
 }
 
 async fn run_workload(workload: Workload) {
@@ -211,7 +230,7 @@ async fn run_workload(workload: Workload) {
     let paced_work = async {
         tokio::join!(
             submit_waves(&submitter_rpc, &spends, workload.spends_per_wave),
-            mine_workload(&leader_rpc, &miner, &spends_by_id, workload.blocks)
+            mine_workload(&leader_rpc, &miner, &spends_by_id, workload.blocks, workload.early_wake_guard)
         )
     };
     let mut mempools: [MempoolSamples; 3] = std::array::from_fn(|_| MempoolSamples::default());
@@ -228,7 +247,13 @@ async fn run_workload(workload: Workload) {
     assert!(native.windows(2).all(|pair| pair[1].started.duration_since(pair[0].started) >= BLOCK_INTERVAL));
 
     for (block, sample) in native.iter().enumerate() {
-        println!("phase6_native_signed_throughput_block block={block} hash={} included={}", sample.hash, sample.included.len());
+        println!(
+            "phase6_native_signed_throughput_block block={block} hash={} included={} deadline_lateness_us={} active_wait_us={}",
+            sample.hash,
+            sample.included.len(),
+            sample.deadline_lateness.as_micros(),
+            sample.active_wait.as_micros()
+        );
     }
     if workload.observe_mempools {
         for (name, sample) in NODE_NAMES.into_iter().zip(mempools) {
