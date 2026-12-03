@@ -14,6 +14,9 @@ pub enum ConfigError {
     #[error("Configuration: --ram-scale cannot be set above 10.0")]
     RamScaleTooHigh,
 
+    #[error("Configuration: --retention-period-days must be at least {0} days on non-archival nodes")]
+    RetentionPeriodTooShort(f64),
+
     #[error("Configuration: --max-tracked-addresses cannot be set above {0}")]
     MaxTrackedAddressesTooHigh(usize),
 
