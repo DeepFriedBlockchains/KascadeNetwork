@@ -155,9 +155,7 @@ async fn connect_endpoint(endpoint: SocketAddr) -> GrpcClient {
     .unwrap_or_else(|_| panic!("gRPC did not start at {endpoint}"))
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires three isolated namespace-linked Simnet daemons"]
-async fn phase6_native_blocks_converge_over_distinct_namespace_links() {
+async fn connect_routed_peers() -> (GrpcClient, GrpcClient, GrpcClient) {
     let namespace = std::env::var_os("KASCADE_CLI_ROUTED_NAMESPACE").expect("start via the routed-links namespace script");
     assert_eq!(std::fs::read_link("/proc/self/ns/net").unwrap().as_os_str(), namespace);
     let (leader, first, second) = tokio::join!(
@@ -172,6 +170,13 @@ async fn phase6_native_blocks_converge_over_distinct_namespace_links() {
         assert_eq!(client.get_current_network().await.unwrap(), NetworkType::Simnet);
         expect_tip(client, SIMNET_GENESIS.hash).await;
     }
+    (leader, first, second)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires three isolated namespace-linked Simnet daemons"]
+async fn phase6_native_blocks_converge_over_distinct_namespace_links() {
+    let (leader, first, second) = connect_routed_peers().await;
     for sequence in 1..=12 {
         let started = Instant::now();
         let hash = submit_real_pow_block(&leader, false).await;
@@ -190,6 +195,62 @@ async fn phase6_native_blocks_converge_over_distinct_namespace_links() {
     expect_peers(&leader, 2).await;
     expect_outbound_peers(&first, &["10.203.11.1:19111".parse().unwrap()]).await;
     expect_outbound_peers(&second, &["10.203.12.1:19111".parse().unwrap()]).await;
+}
+
+async fn set_routed_impairment(control: &Path, request: &str, confirmation: &str) {
+    std::fs::write(control.join(request), []).unwrap();
+    let ready = control.join(confirmation);
+    timeout(Duration::from_secs(15), async {
+        while !ready.exists() {
+            sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("network namespace did not acknowledge {request}"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires the isolated namespace impairment driver"]
+async fn phase6_native_blocks_recover_over_impaired_namespace_link() {
+    let control = std::env::var_os("KASCADE_CLI_IMPAIRMENT_CONTROL").expect("start via the routed-links impairment driver");
+    let control = Path::new(&control);
+    let (leader, impaired, unaffected) = connect_routed_peers().await;
+    let anchor = submit_real_pow_block(&leader, false).await;
+    for client in [&leader, &impaired, &unaffected] {
+        assert_eq!(expect_tip(client, anchor).await.virtual_daa_score, 1);
+    }
+
+    set_routed_impairment(control, "pause-requested", "paused").await;
+    let mut missed = Vec::new();
+    for sequence in 2..=4 {
+        let hash = submit_real_pow_block(&leader, false).await;
+        assert_eq!(expect_tip(&unaffected, hash).await.virtual_daa_score, sequence);
+        let follower = impaired.get_block_dag_info().await.unwrap();
+        assert_eq!(follower.sink, anchor, "the impaired peer advanced with P2P traffic blocked");
+        assert_eq!(follower.virtual_daa_score, 1);
+        missed.push(hash);
+    }
+    let start = Instant::now();
+    set_routed_impairment(control, "resume-requested", "resumed").await;
+    let tip = *missed.last().unwrap();
+    let recovered = expect_tip(&impaired, tip).await;
+    assert_eq!(recovered.virtual_daa_score, 4);
+    let recovery_ms = start.elapsed().as_millis();
+    for client in [&leader, &impaired, &unaffected] {
+        let chain = client.get_virtual_chain_from_block(anchor, false, None).await.unwrap();
+        assert!(chain.removed_chain_block_hashes.is_empty());
+        assert_eq!(chain.added_chain_block_hashes, missed);
+    }
+    let post_recovery = submit_real_pow_block(&leader, false).await;
+    for client in [&leader, &impaired, &unaffected] {
+        let state = expect_tip(client, post_recovery).await;
+        assert_eq!(state.virtual_daa_score, 5);
+        assert_eq!(state.pruning_point_hash, SIMNET_GENESIS.hash);
+    }
+    expect_outbound_peers(&impaired, &["10.203.11.1:19111".parse().unwrap()]).await;
+    eprintln!(
+        "phase6_impaired_native_link: anchor={anchor} recovered_hashes={missed:?} observed_recovery_ms={recovery_ms} relayed={post_recovery}"
+    );
 }
 
 async fn expect_peers(client: &GrpcClient, count: usize) {
