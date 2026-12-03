@@ -64,6 +64,14 @@ async fn submit_solved_block(client: &GrpcClient, block: RpcRawBlock, expected: 
     wait_for_sink(client, expected).await;
 }
 
+async fn submit_native_block_at(client: &GrpcClient, miner: &Address, timestamp: u64) -> Hash {
+    let mut block = client.get_block_template(miner.clone(), vec![]).await.unwrap().block;
+    block.header.timestamp = timestamp;
+    let hash = solve_native_block(&mut block);
+    submit_solved_block(client, block, hash).await;
+    hash
+}
+
 async fn submit_native_block(client: &GrpcClient, miner: &Address, reject_invalid_nonce: bool) -> Hash {
     let mut block = client.get_block_template(miner.clone(), vec![]).await.unwrap().block;
     if reject_invalid_nonce {
@@ -396,4 +404,110 @@ async fn authority_integration_native_pow_competing_branches_rejoin() {
     first_client.disconnect().await.unwrap();
     second_client.disconnect().await.unwrap();
     isolated_client.disconnect().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn authority_integration_native_pow_reorgs_between_retargeted_branches() {
+    kaspa_alloc::init_allocator_with_default_settings();
+    let directory = tempfile::tempdir().unwrap();
+    let params = directory.path().join("native-pow-retarget-fork.json");
+    let mut blockrate = SIMNET_PARAMS.blockrate.clone();
+    blockrate.difficulty_sample_rate = 1;
+    let interval = blockrate.target_time_per_block;
+    let fast_interval = interval * 3 / 4;
+    let slow_interval = interval * 7 / 8;
+    let profile = serde_json::json!({
+        "skip_proof_of_work": false,
+        "shielded_coinbase": false,
+        "difficulty_window_size": 8,
+        "min_difficulty_window_size": 8,
+        "blockrate": blockrate
+    });
+    std::fs::write(&params, serde_json::to_vec(&profile).unwrap()).unwrap();
+
+    let args = native_simnet_args(&params);
+    let mut leader = loopback_daemon(args.clone());
+    let mut follower = loopback_daemon(args);
+    let leader_rpc = leader.start().await;
+    let mut follower_rpc = follower.start().await;
+    let leader_reward = Address::new(leader.network.into(), Version::PubKey, &[0; 32]);
+    let follower_reward = Address::new(follower.network.into(), Version::PubKey, &[1; 32]);
+    let leader_address = format!("127.0.0.1:{}", leader.p2p_port).try_into().unwrap();
+    follower_rpc.add_peer(leader_address, false).await.unwrap();
+    wait_for_peer_count(&leader_rpc, 1).await;
+
+    let initial_template = leader_rpc.get_block_template(leader_reward.clone(), vec![]).await.unwrap().block;
+    let common_time = initial_template.header.timestamp.checked_sub(40 * interval).unwrap();
+    assert!(common_time > SIMNET_PARAMS.genesis.timestamp);
+    let common = submit_native_block_at(&leader_rpc, &leader_reward, common_time).await;
+    wait_for_sink(&follower_rpc, common).await;
+
+    let loopback_ip = "127.0.0.1".parse().unwrap();
+    follower_rpc.ban(loopback_ip).await.unwrap();
+    wait_for_peer_count(&follower_rpc, 0).await;
+    wait_for_peer_count(&leader_rpc, 0).await;
+
+    let mut winning_history = Vec::with_capacity(18);
+    for index in 1..=18 {
+        winning_history.push(submit_native_block_at(&leader_rpc, &leader_reward, common_time + index * fast_interval).await);
+    }
+    let mut former_history = Vec::with_capacity(12);
+    for index in 1..=12 {
+        former_history.push(submit_native_block_at(&follower_rpc, &follower_reward, common_time + index * slow_interval).await);
+    }
+    let winning_tip = *winning_history.last().unwrap();
+    let old_tip = *former_history.last().unwrap();
+    let winning_header = leader_rpc.get_block(winning_tip, false).await.unwrap().header;
+    let old_header = follower_rpc.get_block(old_tip, false).await.unwrap().header;
+    let target = |bits| Uint256::from_compact_target_bits(bits);
+    assert!(target(winning_header.bits) < target(old_header.bits));
+    assert!(target(old_header.bits) < target(SIMNET_PARAMS.genesis.bits));
+    assert!(winning_header.blue_work > old_header.blue_work);
+    assert!(leader_rpc.get_block(old_tip, false).await.is_err());
+    assert!(follower_rpc.get_block(winning_tip, false).await.is_err());
+
+    follower_rpc.unban(loopback_ip).await.unwrap();
+    follower_rpc.add_peer(leader_address, false).await.unwrap();
+    wait_for_peer_count(&follower_rpc, 1).await;
+    wait_for_sink(&follower_rpc, winning_tip).await;
+    let rollback = follower_rpc.get_virtual_chain_from_block(old_tip, false, None).await.unwrap();
+    former_history.reverse();
+    assert_eq!(rollback.removed_chain_block_hashes, former_history);
+    assert_eq!(rollback.added_chain_block_hashes, winning_history);
+    assert_eq!(follower_rpc.get_block(winning_tip, false).await.unwrap().header.bits, winning_header.bits);
+
+    // Mine a common descendant before checking the next target. During rejoin
+    // the nodes may temporarily know a different set of side tips.
+    let merged_tip = submit_native_block_at(&follower_rpc, &follower_reward, common_time + 24 * interval).await;
+    wait_for_sink(&leader_rpc, merged_tip).await;
+    let leader_next = leader_rpc.get_block_template(leader_reward, vec![]).await.unwrap().block.header;
+    let follower_next = follower_rpc.get_block_template(follower_reward.clone(), vec![]).await.unwrap().block.header;
+    assert_eq!(leader_next.bits, follower_next.bits);
+    assert_eq!(leader_next.daa_score, follower_next.daa_score);
+    assert_eq!(leader_next.parents_by_level[0], [merged_tip]);
+    assert_eq!(follower_next.parents_by_level[0], [merged_tip]);
+
+    follower_rpc.disconnect().await.unwrap();
+    drop(follower_rpc);
+    follower = follower.restart(10);
+    follower_rpc = follower.start().await;
+    wait_for_peer_count(&follower_rpc, 0).await;
+    assert_eq!(follower_rpc.get_block_dag_info().await.unwrap().sink, merged_tip);
+    let reopened_next = follower_rpc.get_block_template(follower_reward, vec![]).await.unwrap().block.header;
+    assert_eq!(leader_next.bits, reopened_next.bits);
+    assert_eq!(leader_next.daa_score, reopened_next.daa_score);
+    assert_eq!(reopened_next.parents_by_level[0], [merged_tip]);
+    eprintln!(
+        "native retarget fork: old_bits={:#010x} winning_bits={:#010x} reopened_next_bits={:#010x} removed={} added={}",
+        old_header.bits,
+        winning_header.bits,
+        reopened_next.bits,
+        rollback.removed_chain_block_hashes.len(),
+        rollback.added_chain_block_hashes.len()
+    );
+
+    leader_rpc.disconnect().await.unwrap();
+    follower_rpc.disconnect().await.unwrap();
+    leader.shutdown();
+    follower.shutdown();
 }
