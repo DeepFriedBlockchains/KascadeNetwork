@@ -779,6 +779,129 @@ async fn phase6_loopback_cli_repeated_native_follower_restarts() {
     eprintln!("phase6_native_repeated_restarts,{result}");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a built kaspad binary and isolated Linux runner"]
+async fn phase6_loopback_cli_dual_native_recovery_during_mining() {
+    const OFFLINE_BLOCKS: u32 = 80;
+    const LIVE_BLOCKS: u32 = 16;
+    let binary = std::env::var_os("KASCADE_CLI_KASPAD").unwrap();
+    let binary = Path::new(&binary);
+    let logs = std::env::var_os("KASCADE_CLI_LOGS").unwrap();
+    let logs = Path::new(&logs);
+    let data = tempfile::tempdir().unwrap();
+    let params = logs.join("native-pow-params.json");
+    let profile = serde_json::json!({
+        "skip_proof_of_work": false,
+        "shielded_coinbase": false,
+        "blockrate": BlockrateParams::new::<5>(),
+    });
+    std::fs::write(&params, serde_json::to_vec(&profile).unwrap()).unwrap();
+    let options = NodeOptions { params: Some(&params), ..Default::default() };
+
+    let mut a = Node::start(binary, data.path(), logs, 1, "a-dual", true, options);
+    let a_rpc = connect(19110).await;
+    let mut b = Node::start(binary, data.path(), logs, 2, "b-dual", false, options);
+    let mut c = Node::start(binary, data.path(), logs, 3, "c-dual", false, options);
+    let (b_rpc, c_rpc) = tokio::join!(connect(19210), connect(19310));
+    expect_peers(&a_rpc, 2).await;
+    for rpc in [&a_rpc, &b_rpc, &c_rpc] {
+        assert_eq!(rpc.get_current_network().await.unwrap(), NetworkType::Simnet);
+        expect_tip(rpc, SIMNET_GENESIS.hash).await;
+    }
+    let anchor = submit_real_pow_block(&a_rpc, true).await;
+    let before = expect_tip(&a_rpc, anchor).await;
+    for rpc in [&b_rpc, &c_rpc] {
+        let info = expect_tip(rpc, anchor).await;
+        assert_eq!(info.virtual_daa_score, before.virtual_daa_score);
+        assert_eq!(info.pruning_point_hash, before.pruning_point_hash);
+        rpc.disconnect().await.unwrap();
+    }
+    tokio::join!(b.stop(), c.stop());
+    expect_peers(&a_rpc, 0).await;
+
+    let (offline, offline_span, _) =
+        mine_paced_native_blocks(&a_rpc, &[], "both-offline", OFFLINE_BLOCKS, anchor, NativePace::FiveBps).await;
+    let offline_tip = *offline.last().unwrap();
+    let before_restart = expect_tip(&a_rpc, offline_tip).await;
+    assert_eq!(before_restart.virtual_daa_score, before.virtual_daa_score + u64::from(OFFLINE_BLOCKS));
+    expect_peers(&a_rpc, 0).await;
+
+    let reopen = NodeOptions { manual_peer: true, ..options };
+    let reopening = Instant::now();
+    let mut b = Node::start(binary, data.path(), logs, 2, "b-dual-reopen", false, reopen);
+    let mut c = Node::start(binary, data.path(), logs, 3, "c-dual-reopen", false, reopen);
+    let (b_rpc, c_rpc) = tokio::join!(connect(19210), connect(19310));
+    let both_rpc_ready = reopening.elapsed();
+    for rpc in [&b_rpc, &c_rpc] {
+        let persisted = rpc.get_block_dag_info().await.unwrap();
+        assert_eq!(persisted.sink, anchor);
+        assert_eq!(persisted.virtual_daa_score, before.virtual_daa_score);
+        assert_eq!(persisted.pruning_point_hash, before.pruning_point_hash);
+        assert!(rpc.get_connected_peer_info().await.unwrap().peer_info.is_empty());
+    }
+    let recovery_started = Instant::now();
+    let peering = async {
+        let upstream = "127.0.0.1:19111".parse().unwrap();
+        let (b_peer, c_peer) = tokio::join!(b_rpc.add_peer(upstream, true), c_rpc.add_peer(upstream, true));
+        b_peer.unwrap();
+        c_peer.unwrap();
+        tokio::join!(expect_peers(&b_rpc, 1), expect_peers(&c_rpc, 1));
+        let daa_score = a_rpc.get_block_dag_info().await.unwrap().virtual_daa_score;
+        (recovery_started.elapsed(), daa_score)
+    };
+    let mining = mine_paced_native_blocks(&a_rpc, &[], "during-rejoin", LIVE_BLOCKS, offline_tip, NativePace::FiveBps);
+    let ((both_peered, daa_when_peered), (live, live_span, _)) = tokio::join!(peering, mining);
+    let target = *live.last().unwrap();
+    let authority = expect_tip(&a_rpc, target).await;
+    assert_eq!(authority.virtual_daa_score, before.virtual_daa_score + u64::from(OFFLINE_BLOCKS + LIVE_BLOCKS));
+    assert!(daa_when_peered < authority.virtual_daa_score, "both followers must reconnect before the live mining segment ends");
+    let expected = [offline.as_slice(), live.as_slice()].concat();
+    let assess = async |rpc: &GrpcClient| {
+        let recovered = expect_tip(rpc, target).await;
+        let elapsed = recovery_started.elapsed();
+        assert_eq!(recovered.virtual_daa_score, authority.virtual_daa_score);
+        assert_eq!(recovered.pruning_point_hash, authority.pruning_point_hash);
+        let chain = rpc.get_virtual_chain_from_block(anchor, false, None).await.unwrap();
+        assert!(chain.removed_chain_block_hashes.is_empty());
+        (elapsed, chain.added_chain_block_hashes)
+    };
+    let ((b_converged, b_chain), (c_converged, c_chain)) = tokio::join!(assess(&b_rpc), assess(&c_rpc));
+    assert_eq!(b_chain, expected);
+    assert_eq!(c_chain, expected);
+
+    let resumed = submit_real_pow_block(&a_rpc, false).await;
+    let final_dag = expect_tip(&a_rpc, resumed).await;
+    assert_eq!(final_dag.virtual_daa_score, authority.virtual_daa_score + 1);
+    expect_peers(&a_rpc, 2).await;
+    for (name, rpc) in [("a", &a_rpc), ("b", &b_rpc), ("c", &c_rpc)] {
+        let info = expect_tip(rpc, resumed).await;
+        assert_eq!(info.virtual_daa_score, final_dag.virtual_daa_score);
+        assert_eq!(info.pruning_point_hash, final_dag.pruning_point_hash);
+        record_node_metrics(rpc, name, "dual-recovered").await;
+        rpc.disconnect().await.unwrap();
+    }
+    tokio::join!(b.stop(), c.stop(), a.stop());
+    let result = serde_json::json!({
+        "anchor": anchor.to_string(),
+        "offline_tip": offline_tip.to_string(),
+        "mine_while_rejoining_tip": target.to_string(),
+        "final_tip": resumed.to_string(),
+        "final_virtual_daa_score": final_dag.virtual_daa_score,
+        "final_pruning_point": final_dag.pruning_point_hash.to_string(),
+        "offline_blocks": OFFLINE_BLOCKS,
+        "live_blocks": LIVE_BLOCKS,
+        "offline_first_to_last_accept_ms": offline_span.as_millis(),
+        "live_first_to_last_accept_ms": live_span.as_millis(),
+        "both_reopens_to_rpc_ready_ms": both_rpc_ready.as_millis(),
+        "peer_requests_to_both_peered_ms": both_peered.as_millis(),
+        "leader_virtual_daa_at_both_peered": daa_when_peered,
+        "peer_requests_to_final_target_observed_ms": { "b": b_converged.as_millis(), "c": c_converged.as_millis() },
+        "b_recovered_hashes": b_chain.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        "c_recovered_hashes": c_chain.iter().map(ToString::to_string).collect::<Vec<_>>(),
+    });
+    std::fs::write(logs.join("dual-recovery.json"), serde_json::to_string_pretty(&result).unwrap()).unwrap();
+}
+
 async fn forward_peer(listener: Arc<TcpListener>) -> std::io::Result<()> {
     loop {
         let (mut downstream, _) = listener.accept().await?;

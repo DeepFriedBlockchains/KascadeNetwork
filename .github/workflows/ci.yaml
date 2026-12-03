@@ -418,6 +418,59 @@ jobs:
           name: phase6-repeated-native-restarts
           path: ${{ runner.temp }}/phase6-repeated-native-restarts
 
+      - name: Qualify both native followers recovering during mining
+        if: github.head_ref == 'test/phase6-dual-recovery-during-mining-20261203' || github.ref_name == 'test/phase6-dual-recovery-during-mining-20261203'
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          export KASCADE_CLI_KASPAD="$PWD/target/debug/kaspad"
+          export KASCADE_CLI_LOGS="$RUNNER_TEMP/phase6-dual-native-recovery"
+          mkdir -p "$KASCADE_CLI_LOGS"
+          cargo build --locked -p kaspad
+          cargo nextest run --locked -p kaspa-testing-integration --test phase6_loopback_cli_runbook --run-ignored all --test-threads=1 --success-output immediate -E 'test(=phase6_loopback_cli_dual_native_recovery_during_mining)' 2>&1 | tee "$KASCADE_CLI_LOGS/driver.log"
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          from pathlib import Path
+
+          folder = Path(os.environ["KASCADE_CLI_LOGS"])
+          report = json.loads((folder / "dual-recovery.json").read_text())
+          plain = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", (folder / "driver.log").read_text())
+
+          def write_rows(prefix, name):
+              rows = [json.loads(line.removeprefix(prefix)) for line in map(str.lstrip, plain.splitlines())
+                      if line.startswith(prefix)]
+              (folder / name).write_text("".join(json.dumps(row) + "\n" for row in rows))
+              return rows
+
+          rows = write_rows("phase6_native_paced_block,", "blocks.jsonl")
+          metrics = write_rows("phase6_node_metrics,", "metrics.jsonl")
+          assert report["offline_blocks"] == 80 and report["live_blocks"] == 16
+          assert [row["phase"] for row in rows] == ["both-offline"] * 80 + ["during-rejoin"] * 16
+          assert [row["sequence"] for row in rows] == list(range(1, 81)) + list(range(1, 17))
+          hashes = [row["tip"] for row in rows]
+          assert len(set(hashes)) == 96
+          assert hashes == report["b_recovered_hashes"] == report["c_recovered_hashes"]
+          assert hashes[79] == report["offline_tip"] and hashes[-1] == report["mine_while_rejoining_tip"]
+          assert report["anchor"] not in hashes and report["final_tip"] not in hashes
+          daa = [row["virtual_daa_score"] for row in rows]
+          assert daa == list(range(2, 98))
+          assert 81 <= report["leader_virtual_daa_at_both_peered"] < daa[-1]
+          assert report["final_virtual_daa_score"] == 98
+          assert len(metrics) == 3
+          assert {(row["node"], row["stage"]) for row in metrics} == {(node, "dual-recovered") for node in "abc"}
+          PY
+          python3 scripts/phase6-native-pow-evidence.py record "$KASCADE_CLI_LOGS" \
+            --scenario dual-recovery-5bps --binary "$KASCADE_CLI_KASPAD"
+
+      - name: Upload dual native follower recovery evidence
+        if: always() && (github.head_ref == 'test/phase6-dual-recovery-during-mining-20261203' || github.ref_name == 'test/phase6-dual-recovery-during-mining-20261203')
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase6-dual-native-recovery
+          path: ${{ runner.temp }}/phase6-dual-native-recovery
+
       - name: Run bounded shielded persistent reopen regression
         env:
           RUST_BACKTRACE: '1'
