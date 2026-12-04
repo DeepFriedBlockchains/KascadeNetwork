@@ -791,6 +791,16 @@ async fn phase6_loopback_cli_repeated_native_follower_restarts() {
     eprintln!("phase6_native_repeated_restarts,{result}");
 }
 
+async fn expect_p2p_listener(port: u16) {
+    timeout(Duration::from_secs(60), async {
+        while TcpStream::connect(("127.0.0.1", port)).await.is_err() {
+            sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("loopback P2P listener did not start on port {port}"));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires a built kaspad binary and isolated Linux runner"]
 async fn phase6_loopback_cli_native_relay_recovers_after_sigkill() {
@@ -812,8 +822,14 @@ async fn phase6_loopback_cli_native_relay_recovers_after_sigkill() {
 
     let mut a = Node::start(binary, data.path(), logs, 1, "a-crash", true, options);
     let a_rpc = connect(19110).await;
-    let mut b = Node::start(binary, data.path(), logs, 2, "b-crash", false, options);
+    expect_p2p_listener(19111).await;
+    // The relay needs an inbound listener for C. The ordinary follower's
+    // --connect flag disables inbound peers, even with --listen set.
+    let mut b = Node::start(binary, data.path(), logs, 2, "b-crash", false, manual);
     let b_rpc = connect(19210).await;
+    expect_p2p_listener(19211).await;
+    b_rpc.add_peer("127.0.0.1:19111".parse().unwrap(), true).await.unwrap();
+    // The initial C → B request is one-shot so C stays isolated after B is killed.
     let mut c = Node::start(binary, data.path(), logs, 3, "c-crash", false, manual);
     let c_rpc = connect(19310).await;
     c_rpc.add_peer("127.0.0.1:19211".parse().unwrap(), false).await.unwrap();
