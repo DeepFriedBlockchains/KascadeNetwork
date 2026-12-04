@@ -191,6 +191,13 @@ async fn phase6_measures_500_native_signed_spends_at_100_offered_tps() {
         .await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "dedicated longer native signed workload and evidence gate"]
+async fn phase6_measures_1000_native_signed_spends_at_100_offered_tps() {
+    run_workload(Workload { blocks: 100, spends: 1_000, spends_per_wave: 40, observe_mempools: true, measure_mass_and_disk: true })
+        .await;
+}
+
 async fn run_workload(workload: Workload) {
     kaspa_alloc::init_allocator_with_default_settings();
     let temp = tempfile::tempdir().unwrap();
