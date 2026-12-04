@@ -1,6 +1,19 @@
 # KASCADE public development handoff
 
-Updated December 3, 2026.
+Updated December 4, 2026.
+
+## December 4 qualification checkpoint
+
+| Gate | Exact evidence |
+| --- | --- |
+| Signed settlement | [#142](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/142) passed 8/8 in [47253254897](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47253254897). All 1,000 spends settled, zero rejected, at 103.258053 RPC-accepted, 99.300154 included and 97.433749 settled TPS. [#152](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/152) passed 8/8 in [47256670907](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47256670907). All 5,000 spends settled, zero rejected, at 100.409368 accepted, 99.359177 included and 98.995702 settled TPS. |
+| Native pacing | [#146](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/146) passed 8/8 in [47253425747](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47253425747). Four short paired workloads measured 4.970573–4.972503 control and 5.000753–5.001397 guarded accepted-span BPS, preserving 200 ms minimum mining starts. Sustained mixed 5-BPS qualification remains open. |
+| Operational isolation | [#143](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/143) passed 8/8 in [47253302382](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47253302382). [#151](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/151) passed 8/8 in [47254348153](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47254348153) and recovered all 20 missed blocks in 3.029 s under 64 kbit/s P2P egress shaping. Namespace evidence represents a single host. [#144](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/144) is rerunning the hard-exit rehearsal after a startup listener configuration fix. |
+| Operator archive | [#148](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/148) passed 8/8 in [47253656511](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47253656511) and actual packaged-binary smoke in [47253656454](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47253656454). The [archive](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47253656454/artifacts/15803444316) carries checksum and identical reopen state evidence. |
+| Historical issuance | [#145](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/145) passed 8/8 in [47253396304](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47253396304). A fresh genesis database replayed the winning signed fork and independently derived its nonzero issuance checkpoint. Fresh pruned authentication and approval of the trust basis and carrier remain open. |
+| Combined candidate | [#155](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/155) at `b79f5dd25b09e694919f4418a7043a8dfa8a097f` combines signed load, pacing, impairment, constrained recovery, genesis replay and operator packaging. Exact matrix [47406265986](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47406265986) and package [47406265858](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47406265858) are pending. |
+
+Activation gates include physical multi-host qualification, fresh-pruned historical authentication, and owner approval of network identity, genesis and bootstrap.
 
 ## December 3 verified evidence and active drafts
 
