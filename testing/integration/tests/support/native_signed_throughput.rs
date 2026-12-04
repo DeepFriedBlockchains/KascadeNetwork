@@ -319,6 +319,11 @@ async fn run_workload(workload: Workload) {
         }
     }
 
+    // The child that settles the final measured block must also respect the
+    // minimum mining-start interval, even though it is outside the BPS window.
+    let closing_deadline = native.last().unwrap().started + BLOCK_INTERVAL;
+    sleep_until(closing_deadline).await;
+    assert!(Instant::now() >= closing_deadline);
     let tip = submit_native_block(&leader_rpc, &miner, false).await;
     let fanout_started = Instant::now();
     // Use the accepted next block as the fee-settlement observation, then
