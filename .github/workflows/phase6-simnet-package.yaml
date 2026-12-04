@@ -1,0 +1,52 @@
+name: Native Simnet lab package
+
+on:
+  pull_request:
+    paths:
+      - scripts/phase6-simnet/**
+      - docs/development/PHASE6_SIMNET_OPERATOR_PACKAGE.md
+      - .github/workflows/phase6-simnet-package.yaml
+
+permissions:
+  contents: read
+
+jobs:
+  package-and-smoke:
+    if: github.head_ref == 'test/phase6-package-miner-reopen-20261203' || github.head_ref == 'validation/phase6-unified-operator-package-20261203'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: arduino/setup-protoc@v3
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Build daemon and bundled miner
+        run: cargo build --locked --release -p kaspad -p kaspa-miner
+      - name: Package and verify native Simnet
+        shell: bash
+        run: |
+          archive="$RUNNER_TEMP/kascade-simnet.tar.gz"
+          bash scripts/phase6-simnet/package.sh target/release "$archive"
+          bash scripts/phase6-simnet/package.sh target/release "$RUNNER_TEMP/compare.tar.gz"
+          cmp "$archive" "$RUNNER_TEMP/compare.tar.gz"
+          cd "$RUNNER_TEMP"
+          sha256sum -c kascade-simnet.tar.gz.sha256
+          tar -xf kascade-simnet.tar.gz
+          cd kascade-simnet
+          sha256sum -c SHA256SUMS
+          ./bin/zkas-miner --help
+          python3 lab.py profile --data "$RUNNER_TEMP/smoke-node" | tee "$RUNNER_TEMP/simnet-profile.json"
+          test ! -e "$RUNNER_TEMP/smoke-node"
+          python3 "$GITHUB_WORKSPACE/scripts/phase6-simnet/smoke-miner-reopen.py" \
+            "$PWD" "$GITHUB_WORKSPACE/rpc/grpc/core/proto" "$RUNNER_TEMP/simnet-evidence"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kascade-native-simnet-linux
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/kascade-simnet.tar.gz
+            ${{ runner.temp }}/kascade-simnet.tar.gz.sha256
+            ${{ runner.temp }}/simnet-profile.json
+            ${{ runner.temp }}/simnet-evidence/
