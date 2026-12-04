@@ -191,6 +191,15 @@ async fn phase6_measures_500_native_signed_spends_at_100_offered_tps() {
         .await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "dedicated comparative 250 TPS native signed offer"]
+async fn phase6_measures_500_native_signed_spends_at_250_offered_tps() {
+    // One hundred spends per 400 ms wave, with the 500-spend inventory and
+    // native mining window held constant for comparison with the 100 TPS offer.
+    run_workload(Workload { blocks: 100, spends: 500, spends_per_wave: 100, observe_mempools: true, measure_mass_and_disk: true })
+        .await;
+}
+
 async fn run_workload(workload: Workload) {
     kaspa_alloc::init_allocator_with_default_settings();
     let temp = tempfile::tempdir().unwrap();
