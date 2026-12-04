@@ -823,11 +823,13 @@ async fn phase6_loopback_cli_native_relay_recovers_after_sigkill() {
     let mut a = Node::start(binary, data.path(), logs, 1, "a-crash", true, options);
     let a_rpc = connect(19110).await;
     expect_p2p_listener(19111).await;
-    let mut b = Node::start(binary, data.path(), logs, 2, "b-crash", false, options);
+    // The relay needs an inbound listener for C. The ordinary follower's
+    // --connect flag disables inbound peers, even with --listen set.
+    let mut b = Node::start(binary, data.path(), logs, 2, "b-crash", false, manual);
     let b_rpc = connect(19210).await;
-    // The initial C → B request is one-shot so C stays isolated after B is killed.
-    // Wait for the P2P listener independently of gRPC before submitting it.
     expect_p2p_listener(19211).await;
+    b_rpc.add_peer("127.0.0.1:19111".parse().unwrap(), true).await.unwrap();
+    // The initial C → B request is one-shot so C stays isolated after B is killed.
     let mut c = Node::start(binary, data.path(), logs, 3, "c-crash", false, manual);
     let c_rpc = connect(19310).await;
     c_rpc.add_peer("127.0.0.1:19211".parse().unwrap(), false).await.unwrap();
