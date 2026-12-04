@@ -1,6 +1,25 @@
 # KASCADE public development handoff
 
-Updated November 13, 2026.
+Updated December 3, 2026.
+
+## December 3 combined Simnet qualification
+
+This branch combines the previously staged operational and impaired-link test tree with the routed listener fix from [#137](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/137). The unrelated older handoff history follows. The [profile-audit handoff](https://github.com/DeepFriedBlockchains/KascadeNetwork/blob/503f14d6246e8d693055126dcef75ba2d31323ba/CURRENT_HANDOFF.md) records the wider checkpoint.
+
+| Draft | Exact head | Actions evidence |
+| --- | --- | --- |
+| #131 | `c70c6e720ce5637ee685496b677221f4196bdbb4` | [47113725826](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47113725826) 8/8 impaired-link |
+| #132 | `7f5e011d4c42e5ff9ceb2175053a1eba795c09f9` | [47113730441](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47113730441) Failed, superseded by #137 for routed readiness |
+| #133 | `735807ffb055eef4729657a2403cef04dbaffe66` | [47114448481](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47114448481) 8/8, 192 spends settled at 39.692353 TPS |
+| #135 | `4c466d7df7f0d7478d073ba973ae0e285ca8f08c` | [47114354491](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47114354491) Passed dual-follower recovery |
+| #136 | `f66b545c53dd994fd151546d9424a71202be2bd5` | [47193667942](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47193667942) 8/8, guarded pacing comparison |
+| #137 | `2f6d8ab697e7b12606386c3ee102559b21d76046` | [47193674222](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47193674222) 8/8, routed listener readiness |
+| #138 | `7cecaeb8603bb70c3a9048467ce452ef64c30359` | [47193739336](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47193739336) 8/8, 500 spends settled at 95.255045 TPS |
+| #139 | `ab7dbcc122055595add56e038ea7e52f205fdd13` | [47193770858](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47193770858) Failed during initial peer convergence |
+| #140 | `7b3573797b301615b062ed6d9f7d5f9bcefe0ce2` | [47193771005](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47193771005) Passed owner-gate documentation CI |
+| #141 | `b3859c4e70cccba8bf96e1d4d92e1c9da8e95de5` | [47193858915](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47193858915) 8/8, packaged mining and same-state reopen |
+
+The combined tree requires its own focused operational and impaired-link steps and full matrix. Physical multi-host qualification, fresh-pruned historical issuance authentication and owner approval of network identity, genesis and bootstrap remain open.
 
 ## Validation stack
 
