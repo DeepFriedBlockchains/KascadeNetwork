@@ -539,6 +539,72 @@ jobs:
           path: ${{ runner.temp }}/phase6-native-pacing-guard
           if-no-files-found: error
 
+      - name: Compare sustained native mixed-load pacing and accepted block rates
+        if: github.head_ref == 'test/phase6-sustained-mixed-pacing-20261204' || github.ref_name == 'test/phase6-sustained-mixed-pacing-20261204'
+        timeout-minutes: 25
+        shell: bash
+        run: |
+          out="$RUNNER_TEMP/phase6-sustained-mixed-pacing"
+          mkdir -p "$out"
+          for mode in control guard; do
+            unset KASCADE_SIMNET_TEST_EARLY_WAKE
+            if [[ "$mode" == guard ]]; then export KASCADE_SIMNET_TEST_EARLY_WAKE=1; fi
+            cargo nextest run --locked -p kaspa-testing-integration --test phase6_native_pow_relay --features phase6-staging-preview --run-ignored only --success-output immediate -E 'test(=native_signed_throughput::phase6_compares_sustained_native_mixed_pacing)' 2>&1 | tee "$out/$mode.txt"
+          done
+          python3 - "$out" <<'PY' | tee "$out/pacing.json"
+          import json
+          from pathlib import Path
+          import re
+          import sys
+
+          def one_record(pattern, log):
+              records = re.findall(pattern, log)
+              assert len(records) == 1, (pattern, len(records))
+              return records[0]
+
+          results = {}
+          for mode in ("control", "guard"):
+              log = (Path(sys.argv[1]) / f"{mode}.txt").read_text()
+              gap, span, submission_span, occupied = map(int, one_record(
+                  r"phase6_native_signed_throughput_cadence min_start_gap_us=(\d+) start_span_us=(\d+) "
+                  r"submission_span_us=(\d+) blocks_with_spends=(\d+)", log,
+              ))
+              assert gap >= 200000 and span >= 399 * 200000
+              assert 60_000_000 <= submission_span < span and occupied >= 100
+              accepted_bps, settled_tps = map(float, one_record(
+                  r"phase6_native_signed_throughput_summary blocks=400 submitted=160 accepted=160 settled=160 rejected=0 .*"
+                  r"measured_bps=(\d+\.\d+).*measured_fee_settlement_tps=(\d+\.\d+)", log,
+              ))
+              rows = re.findall(
+                  r"phase6_native_signed_throughput_block block=(\d+) .*deadline_lateness_us=(\d+) active_wait_us=(\d+)", log,
+              )
+              starts, lateness, active = zip(*(tuple(map(int, row)) for row in rows))
+              assert list(starts) == list(range(400))
+              assert mode != "control" or max(active) == 0
+              results[mode] = {
+                  "min_start_gap_us": gap,
+                  "mining_start_bps": 399 * 1_000_000 / span,
+                  "accepted_bps": accepted_bps,
+                  "fee_settlement_tps": settled_tps,
+                  "submission_span_us": submission_span,
+                  "blocks_with_spends": occupied,
+                  "total_deadline_lateness_us": sum(lateness),
+                  "max_deadline_lateness_us": max(lateness),
+                  "total_active_wait_wall_us": sum(active),
+              }
+          print(json.dumps(results, indent=2))
+          PY
+          git rev-parse HEAD > "$out/checkout-commit.txt"
+          (cd "$out" && sha256sum control.txt guard.txt pacing.json checkout-commit.txt > SHA256SUMS)
+
+      - name: Preserve sustained mixed-load pacing evidence
+        if: always() && (github.head_ref == 'test/phase6-sustained-mixed-pacing-20261204' || github.ref_name == 'test/phase6-sustained-mixed-pacing-20261204')
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase6-sustained-mixed-pacing
+          path: ${{ runner.temp }}/phase6-sustained-mixed-pacing
+          if-no-files-found: error
+
       - name: Run 35-year emission candidate regressions
         if: github.head_ref == 'design/29b-emission-validation-20261122' || github.ref_name == 'design/29b-emission-validation-20261122'
         run: cargo nextest run -p kaspa-consensus --lib --features phase6-staging-preview -E 'test(emission_candidate_)'

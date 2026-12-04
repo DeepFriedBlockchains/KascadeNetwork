@@ -232,6 +232,21 @@ async fn phase6_measures_500_native_signed_spends_at_100_offered_tps() {
     .await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "dedicated sustained native mixed pacing comparison"]
+async fn phase6_compares_sustained_native_mixed_pacing() {
+    let early_wake_guard = std::env::var_os("KASCADE_SIMNET_TEST_EARLY_WAKE").is_some();
+    run_workload(Workload {
+        blocks: 400,
+        spends: 160,
+        spends_per_wave: 1,
+        observe_mempools: true,
+        measure_mass_and_disk: true,
+        early_wake_guard,
+    })
+    .await;
+}
+
 async fn run_workload(workload: Workload) {
     kaspa_alloc::init_allocator_with_default_settings();
     let temp = tempfile::tempdir().unwrap();
@@ -314,7 +329,17 @@ async fn run_workload(workload: Workload) {
     };
     assert_eq!(submissions.len(), workload.spends);
     assert_eq!(native.len(), workload.blocks);
-    assert!(native.windows(2).all(|pair| pair[1].started.duration_since(pair[0].started) >= BLOCK_INTERVAL));
+    let min_start_gap = native.windows(2).map(|pair| pair[1].started.duration_since(pair[0].started)).min().unwrap();
+    assert!(min_start_gap >= BLOCK_INTERVAL);
+    let start_span = native.last().unwrap().started.duration_since(native[0].started);
+    let submission_span = submissions.last().unwrap().started.duration_since(submissions[0].started);
+    let blocks_with_spends = native.iter().filter(|block| !block.included.is_empty()).count();
+    println!(
+        "phase6_native_signed_throughput_cadence min_start_gap_us={} start_span_us={} submission_span_us={} blocks_with_spends={blocks_with_spends}",
+        min_start_gap.as_micros(),
+        start_span.as_micros(),
+        submission_span.as_micros(),
+    );
 
     for (block, sample) in native.iter().enumerate() {
         println!(
@@ -357,7 +382,7 @@ async fn run_workload(workload: Workload) {
         }
     }
     assert_eq!(included_and_settled.len(), workload.spends, "all offered spends must settle within the bounded native block workload");
-    assert!(native.iter().filter(|block| !block.included.is_empty()).count() >= 3, "workload must settle across distinct blocks");
+    assert!(blocks_with_spends >= 3, "workload must settle across distinct blocks");
     for node in nodes {
         wait_for_sink(node, tip).await;
     }
