@@ -139,6 +139,7 @@ jobs:
 
       - name: Verify locally attributed issuance replay after a signed spend fork
         if: >-
+          github.head_ref == 'test/phase6-fresh-history-replay' || github.ref_name == 'test/phase6-fresh-history-replay' ||
           github.head_ref == 'validation/phase6-unified-consensus-network-20261202' || github.ref_name == 'validation/phase6-unified-consensus-network-20261202' ||
           github.head_ref == 'test/phase6-live-attributed-issuance-replay-20261127' || github.ref_name == 'test/phase6-live-attributed-issuance-replay-20261127' ||
           github.head_ref == 'validation/phase6-attributed-replay-crash-20261127' || github.ref_name == 'validation/phase6-attributed-replay-crash-20261127' ||
