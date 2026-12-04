@@ -300,46 +300,70 @@ jobs:
           path: ${{ runner.temp }}/phase6-native-signed-progressive-load
           if-no-files-found: error
 
-      - name: Compare relative Tokio pacing and bounded early wake under signed load
-        if: github.head_ref == 'test/phase6-native-pacing-wake-guard-20261203' || github.ref_name == 'test/phase6-native-pacing-wake-guard-20261203'
+      - name: Compare Tokio pacing and bounded early wake under signed load
+        if: github.head_ref == 'test/phase6-native-pacing-wake-guard-20261203' || github.ref_name == 'test/phase6-native-pacing-wake-guard-20261203' || github.head_ref == 'test/phase6-native-pacing-repeatability-20261203' || github.ref_name == 'test/phase6-native-pacing-repeatability-20261203'
         timeout-minutes: 25
         shell: bash
+        env:
+          PACING_REPEATABILITY: ${{ github.head_ref == 'test/phase6-native-pacing-repeatability-20261203' || github.ref_name == 'test/phase6-native-pacing-repeatability-20261203' }}
         run: |
           out="$RUNNER_TEMP/phase6-native-pacing-guard"
           mkdir -p "$out"
-          for mode in control guard; do
-            unset KASCADE_SIMNET_TEST_EARLY_WAKE
-            if [[ "$mode" == guard ]]; then export KASCADE_SIMNET_TEST_EARLY_WAKE=1; fi
-            cargo nextest run --locked -p kaspa-testing-integration --test phase6_native_pow_relay --features phase6-staging-preview --run-ignored only --success-output immediate -E 'test(=native_signed_throughput::phase6_measures_progressive_native_signed_settlement_throughput)' 2>&1 | tee "$out/$mode.txt"
-            grep -F 'blocks=80 submitted=192 accepted=192 settled=192 rejected=0' "$out/$mode.txt"
+          repetitions=1
+          if [[ "$PACING_REPEATABILITY" == true ]]; then repetitions=4; fi
+          for ((pair=1; pair<=repetitions; pair++)); do
+            modes=(control guard)
+            if ((pair % 2 == 0)); then modes=(guard control); fi
+            for mode in "${modes[@]}"; do
+              unset KASCADE_SIMNET_TEST_EARLY_WAKE
+              if [[ "$mode" == guard ]]; then export KASCADE_SIMNET_TEST_EARLY_WAKE=1; fi
+              cargo nextest run --locked -p kaspa-testing-integration --test phase6_native_pow_relay --features phase6-staging-preview --run-ignored only --success-output immediate -E 'test(=native_signed_throughput::phase6_measures_progressive_native_signed_settlement_throughput)' 2>&1 | tee "$out/$pair-$mode.txt"
+              grep -F 'blocks=80 submitted=192 accepted=192 settled=192 rejected=0' "$out/$pair-$mode.txt"
+            done
           done
-          python3 - "$out" <<'PY' | tee "$out/pacing.json"
+          python3 - "$out" "$repetitions" <<'PY' | tee "$out/pacing.json"
           import json
           from pathlib import Path
           import re
           import statistics
           import sys
 
-          results = {}
-          for mode in ("control", "guard"):
-              log = (Path(sys.argv[1]) / f"{mode}.txt").read_text()
-              rows = re.findall(r"phase6_native_signed_throughput_block .*deadline_lateness_us=(\d+) active_wait_us=(\d+)", log)
-              assert len(rows) == 80, (mode, len(rows))
-              lateness, active = zip(*(tuple(map(int, row)) for row in rows))
-              assert mode != "control" or max(active) == 0
-              results[mode] = {
-                  "median_lateness_us": statistics.median(lateness),
-                  "max_lateness_us": max(lateness),
-                  "total_lateness_us": sum(lateness),
-                  "total_active_wait_wall_us": sum(active),
+          results = []
+          for pair in range(1, int(sys.argv[2]) + 1):
+              order = ("control", "guard") if pair % 2 else ("guard", "control")
+              result = {"pair": pair, "order": order}
+              for mode in order:
+                  log = (Path(sys.argv[1]) / f"{pair}-{mode}.txt").read_text()
+                  rows = re.findall(r"phase6_native_signed_throughput_block .*deadline_lateness_us=(\d+) active_wait_us=(\d+)", log)
+                  assert len(rows) == 80, (pair, mode, len(rows))
+                  lateness, active = zip(*(tuple(map(int, row)) for row in rows))
+                  assert mode != "control" or max(active) == 0
+                  rates = re.findall(
+                      r"phase6_native_signed_throughput_summary blocks=80 submitted=192 accepted=192 settled=192 rejected=0 .*"
+                      r"measured_bps=(\d+\.\d+).*measured_fee_settlement_tps=(\d+\.\d+)", log,
+                  )
+                  assert len(rates) == 1, (pair, mode, rates)
+                  measured_bps, settled_tps = map(float, rates[0])
+                  result[mode] = {
+                      "median_lateness_us": statistics.median(lateness),
+                      "max_lateness_us": max(lateness),
+                      "total_lateness_us": sum(lateness),
+                      "total_active_wait_wall_us": sum(active),
+                      "accepted_bps": measured_bps,
+                      "fee_settlement_tps": settled_tps,
+                  }
+              result["guard_minus_control"] = {
+                  metric: result["guard"][metric] - result["control"][metric]
+                  for metric in result["control"]
               }
+              results.append(result)
           print(json.dumps(results, indent=2))
           PY
           git rev-parse HEAD > "$out/checkout-commit.txt"
-          (cd "$out" && sha256sum control.txt guard.txt pacing.json checkout-commit.txt > SHA256SUMS)
+          (cd "$out" && sha256sum *-control.txt *-guard.txt pacing.json checkout-commit.txt > SHA256SUMS)
 
       - name: Preserve the native pacing comparison
-        if: always() && (github.head_ref == 'test/phase6-native-pacing-wake-guard-20261203' || github.ref_name == 'test/phase6-native-pacing-wake-guard-20261203')
+        if: always() && (github.head_ref == 'test/phase6-native-pacing-wake-guard-20261203' || github.ref_name == 'test/phase6-native-pacing-wake-guard-20261203' || github.head_ref == 'test/phase6-native-pacing-repeatability-20261203' || github.ref_name == 'test/phase6-native-pacing-repeatability-20261203')
         uses: actions/upload-artifact@v4
         with:
           name: phase6-native-pacing-guard
