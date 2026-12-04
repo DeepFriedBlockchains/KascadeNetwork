@@ -356,6 +356,34 @@ jobs:
           path: ${{ runner.temp }}/phase6-native-signed-1000-load
           if-no-files-found: error
 
+      - name: Measure 5,000 signed spends with native block mass and disk growth
+        if: github.head_ref == 'test/phase6-native-signed-5000-load-20261203' || github.ref_name == 'test/phase6-native-signed-5000-load-20261203'
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          out="$RUNNER_TEMP/phase6-native-signed-5000-load"
+          mkdir -p "$out"
+          cargo nextest run --locked -p kaspa-testing-integration --test phase6_native_pow_relay \
+            --features phase6-staging-preview --run-ignored only --success-output immediate \
+            -E 'test(=native_signed_throughput::phase6_measures_5000_native_signed_spends_at_100_offered_tps)' \
+            2>&1 | tee "$out/driver.log"
+          sed -n 's/^ *\(phase6_native_signed_throughput_summary .*\)$/\1/p' "$out/driver.log" > "$out/summary.txt"
+          test "$(wc -l < "$out/summary.txt")" -eq 1
+          grep -F 'blocks=300 submitted=5000 accepted=5000 settled=5000 rejected=0' "$out/summary.txt"
+          test "$(grep -c '^ *phase6_native_signed_throughput_spend ' "$out/driver.log")" -eq 5000
+          test "$(grep -c '^ *phase6_native_signed_throughput_mass ' "$out/driver.log")" -eq 300
+          test "$(grep -c '^ *phase6_native_signed_throughput_disk ' "$out/driver.log")" -eq 9
+          git rev-parse HEAD > "$out/checkout-commit.txt"
+          (cd "$out" && sha256sum driver.log summary.txt checkout-commit.txt > SHA256SUMS)
+
+      - name: Preserve 5,000 native signed spends, mass and disk evidence
+        if: always() && (github.head_ref == 'test/phase6-native-signed-5000-load-20261203' || github.ref_name == 'test/phase6-native-signed-5000-load-20261203')
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase6-native-signed-5000-load
+          path: ${{ runner.temp }}/phase6-native-signed-5000-load
+          if-no-files-found: error
+
       - name: Run 35-year emission candidate regressions
         if: github.head_ref == 'design/29b-emission-validation-20261122' || github.ref_name == 'design/29b-emission-validation-20261122'
         run: cargo nextest run -p kaspa-consensus --lib --features phase6-staging-preview -E 'test(emission_candidate_)'

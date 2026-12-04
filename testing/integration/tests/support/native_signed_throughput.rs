@@ -198,6 +198,13 @@ async fn phase6_measures_1000_native_signed_spends_at_100_offered_tps() {
         .await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "dedicated longer native signed workload and evidence gate"]
+async fn phase6_measures_5000_native_signed_spends_at_100_offered_tps() {
+    run_workload(Workload { blocks: 300, spends: 5_000, spends_per_wave: 40, observe_mempools: true, measure_mass_and_disk: true })
+        .await;
+}
+
 async fn run_workload(workload: Workload) {
     kaspa_alloc::init_allocator_with_default_settings();
     let temp = tempfile::tempdir().unwrap();
@@ -346,13 +353,16 @@ async fn run_workload(workload: Workload) {
         assert!(history.removed_chain_block_hashes.is_empty());
         assert_eq!(history.added_chain_block_hashes, selected);
         let utxos = node.get_utxos_by_addresses(vec![miner.clone(), destination.clone()]).await.unwrap();
+        let utxos_by_outpoint =
+            utxos.iter().map(|entry| (TransactionOutpoint::from(entry.outpoint), entry)).collect::<HashMap<_, _>>();
+        assert_eq!(utxos_by_outpoint.len(), utxos.len(), "UTXO response contains duplicate outpoints");
         for spend in &spends {
             let output = TransactionOutpoint::new(spend.transaction.id(), 0);
-            let entry = utxos.iter().find(|item| item.outpoint == output.into()).expect("spend must settle on all three nodes");
+            let entry = utxos_by_outpoint.get(&output).expect("spend must settle on all three nodes");
             assert_eq!(entry.address.as_ref(), Some(&destination));
             assert_eq!(entry.utxo_entry.amount, spend.amount);
             assert!(!entry.utxo_entry.is_coinbase);
-            assert!(!utxos.iter().any(|item| item.outpoint == spend.input.into()));
+            assert!(!utxos_by_outpoint.contains_key(&spend.input));
         }
         assert!(node.get_mempool_entries(false, false).await.unwrap().is_empty());
     }
