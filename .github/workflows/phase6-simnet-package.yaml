@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   package-and-smoke:
-    if: github.head_ref == 'test/phase6-package-miner-reopen-20261203'
+    if: github.head_ref == 'test/phase6-package-miner-reopen-20261203' || github.head_ref == 'docs/phase6-physical-lab-dag-snapshot-20261203'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
