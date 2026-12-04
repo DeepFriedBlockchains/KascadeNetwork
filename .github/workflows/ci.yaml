@@ -112,7 +112,7 @@ jobs:
 
       - name: Verify idle transaction relay flushes on schedule
         if: >-
-          github.head_ref == 'validation/phase6-unified-consensus-network-20261202' || github.ref_name == 'validation/phase6-unified-consensus-network-20261202' || github.head_ref == 'test/phase6-unified-network-links-20261202' || github.ref_name == 'test/phase6-unified-network-links-20261202' || github.head_ref == 'test/phase6-unified-operational-gates-20261203' || github.ref_name == 'test/phase6-unified-operational-gates-20261203' || github.head_ref == 'fix/phase6-routed-hub-readiness-20261203' || github.ref_name == 'fix/phase6-routed-hub-readiness-20261203' || github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203' ||
+          github.head_ref == 'validation/phase6-unified-consensus-network-20261202' || github.ref_name == 'validation/phase6-unified-consensus-network-20261202' || github.head_ref == 'test/phase6-unified-network-links-20261202' || github.ref_name == 'test/phase6-unified-network-links-20261202' || github.head_ref == 'test/phase6-unified-operational-gates-20261203' || github.ref_name == 'test/phase6-unified-operational-gates-20261203' || github.head_ref == 'fix/phase6-routed-hub-readiness-20261203' || github.ref_name == 'fix/phase6-routed-hub-readiness-20261203' || github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204' ||
           github.head_ref == 'fix/phase6-idle-tx-relay-20261127' || github.ref_name == 'fix/phase6-idle-tx-relay-20261127' ||
           github.head_ref == 'validation/phase6-native-signed-relay-combined-20261127' || github.ref_name == 'validation/phase6-native-signed-relay-combined-20261127'
         run: cargo nextest run --locked -p kaspa-p2p-flows --lib -E 'test(=flowcontext::transactions::tests::idle_transaction_relay_flushes_without_more_inventory)'
@@ -139,7 +139,7 @@ jobs:
 
       - name: Verify locally attributed issuance replay after a signed spend fork
         if: >-
-          github.head_ref == 'validation/phase6-unified-consensus-network-20261202' || github.ref_name == 'validation/phase6-unified-consensus-network-20261202' || github.head_ref == 'test/phase6-unified-network-links-20261202' || github.ref_name == 'test/phase6-unified-network-links-20261202' || github.head_ref == 'test/phase6-unified-operational-gates-20261203' || github.ref_name == 'test/phase6-unified-operational-gates-20261203' || github.head_ref == 'fix/phase6-routed-hub-readiness-20261203' || github.ref_name == 'fix/phase6-routed-hub-readiness-20261203' || github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203' ||
+          github.head_ref == 'validation/phase6-unified-consensus-network-20261202' || github.ref_name == 'validation/phase6-unified-consensus-network-20261202' || github.head_ref == 'test/phase6-unified-network-links-20261202' || github.ref_name == 'test/phase6-unified-network-links-20261202' || github.head_ref == 'test/phase6-unified-operational-gates-20261203' || github.ref_name == 'test/phase6-unified-operational-gates-20261203' || github.head_ref == 'fix/phase6-routed-hub-readiness-20261203' || github.ref_name == 'fix/phase6-routed-hub-readiness-20261203' || github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204' ||
           github.head_ref == 'test/phase6-live-attributed-issuance-replay-20261127' || github.ref_name == 'test/phase6-live-attributed-issuance-replay-20261127' ||
           github.head_ref == 'validation/phase6-attributed-replay-crash-20261127' || github.ref_name == 'validation/phase6-attributed-replay-crash-20261127' ||
           github.head_ref == 'validation/phase6-unified-core-ops-20261128' || github.ref_name == 'validation/phase6-unified-core-ops-20261128'
@@ -202,7 +202,7 @@ jobs:
 
       - name: Verify durable staging cleanup and restart recovery
         if: >-
-          github.head_ref == 'validation/phase6-unified-consensus-network-20261202' || github.ref_name == 'validation/phase6-unified-consensus-network-20261202' || github.head_ref == 'test/phase6-unified-network-links-20261202' || github.ref_name == 'test/phase6-unified-network-links-20261202' || github.head_ref == 'test/phase6-unified-operational-gates-20261203' || github.ref_name == 'test/phase6-unified-operational-gates-20261203' || github.head_ref == 'fix/phase6-routed-hub-readiness-20261203' || github.ref_name == 'fix/phase6-routed-hub-readiness-20261203' || github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203' ||
+          github.head_ref == 'validation/phase6-unified-consensus-network-20261202' || github.ref_name == 'validation/phase6-unified-consensus-network-20261202' || github.head_ref == 'test/phase6-unified-network-links-20261202' || github.ref_name == 'test/phase6-unified-network-links-20261202' || github.head_ref == 'test/phase6-unified-operational-gates-20261203' || github.ref_name == 'test/phase6-unified-operational-gates-20261203' || github.head_ref == 'fix/phase6-routed-hub-readiness-20261203' || github.ref_name == 'fix/phase6-routed-hub-readiness-20261203' || github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204' ||
           github.head_ref == 'fix/phase6-atomic-staging-cleanup-20261125' ||
           github.ref_name == 'fix/phase6-atomic-staging-cleanup-20261125' ||
           github.head_ref == 'validation/phase6-operational-integration-20261125' ||
@@ -211,7 +211,7 @@ jobs:
 
       - name: Verify staging cleanup recovery after process exit
         if: >-
-          github.head_ref == 'validation/phase6-unified-consensus-network-20261202' || github.ref_name == 'validation/phase6-unified-consensus-network-20261202' || github.head_ref == 'test/phase6-unified-network-links-20261202' || github.ref_name == 'test/phase6-unified-network-links-20261202' || github.head_ref == 'test/phase6-unified-operational-gates-20261203' || github.ref_name == 'test/phase6-unified-operational-gates-20261203' || github.head_ref == 'fix/phase6-routed-hub-readiness-20261203' || github.ref_name == 'fix/phase6-routed-hub-readiness-20261203' || github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203' ||
+          github.head_ref == 'validation/phase6-unified-consensus-network-20261202' || github.ref_name == 'validation/phase6-unified-consensus-network-20261202' || github.head_ref == 'test/phase6-unified-network-links-20261202' || github.ref_name == 'test/phase6-unified-network-links-20261202' || github.head_ref == 'test/phase6-unified-operational-gates-20261203' || github.ref_name == 'test/phase6-unified-operational-gates-20261203' || github.head_ref == 'fix/phase6-routed-hub-readiness-20261203' || github.ref_name == 'fix/phase6-routed-hub-readiness-20261203' || github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204' ||
           github.head_ref == 'test/phase6-staging-cleanup-process-exit-20261125' ||
           github.ref_name == 'test/phase6-staging-cleanup-process-exit-20261125' ||
           github.head_ref == 'validation/phase6-crash-and-preflight-20261125' ||
@@ -235,7 +235,7 @@ jobs:
 
       - name: Recover after process exit during multi-page pruning transfer
         if: >-
-          github.head_ref == 'validation/phase6-unified-consensus-network-20261202' || github.ref_name == 'validation/phase6-unified-consensus-network-20261202' || github.head_ref == 'test/phase6-unified-network-links-20261202' || github.ref_name == 'test/phase6-unified-network-links-20261202' || github.head_ref == 'test/phase6-unified-operational-gates-20261203' || github.ref_name == 'test/phase6-unified-operational-gates-20261203' || github.head_ref == 'fix/phase6-routed-hub-readiness-20261203' || github.ref_name == 'fix/phase6-routed-hub-readiness-20261203' || github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203' ||
+          github.head_ref == 'validation/phase6-unified-consensus-network-20261202' || github.ref_name == 'validation/phase6-unified-consensus-network-20261202' || github.head_ref == 'test/phase6-unified-network-links-20261202' || github.ref_name == 'test/phase6-unified-network-links-20261202' || github.head_ref == 'test/phase6-unified-operational-gates-20261203' || github.ref_name == 'test/phase6-unified-operational-gates-20261203' || github.head_ref == 'fix/phase6-routed-hub-readiness-20261203' || github.ref_name == 'fix/phase6-routed-hub-readiness-20261203' || github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204' ||
           github.head_ref == 'test/phase6-multipage-pruning-process-exit-20261127' || github.ref_name == 'test/phase6-multipage-pruning-process-exit-20261127' ||
           github.head_ref == 'validation/phase6-multipage-crash-combined-20261127' || github.ref_name == 'validation/phase6-multipage-crash-combined-20261127' ||
           github.head_ref == 'validation/phase6-attributed-replay-crash-20261127' || github.ref_name == 'validation/phase6-attributed-replay-crash-20261127' ||
@@ -247,7 +247,7 @@ jobs:
 
       - name: Inspect effective network profiles without starting the daemon
         if: >-
-          github.head_ref == 'validation/phase6-unified-consensus-network-20261202' || github.ref_name == 'validation/phase6-unified-consensus-network-20261202' || github.head_ref == 'test/phase6-unified-network-links-20261202' || github.ref_name == 'test/phase6-unified-network-links-20261202' || github.head_ref == 'test/phase6-unified-operational-gates-20261203' || github.ref_name == 'test/phase6-unified-operational-gates-20261203' || github.head_ref == 'fix/phase6-routed-hub-readiness-20261203' || github.ref_name == 'fix/phase6-routed-hub-readiness-20261203' || github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203' ||
+          github.head_ref == 'validation/phase6-unified-consensus-network-20261202' || github.ref_name == 'validation/phase6-unified-consensus-network-20261202' || github.head_ref == 'test/phase6-unified-network-links-20261202' || github.ref_name == 'test/phase6-unified-network-links-20261202' || github.head_ref == 'test/phase6-unified-operational-gates-20261203' || github.ref_name == 'test/phase6-unified-operational-gates-20261203' || github.head_ref == 'fix/phase6-routed-hub-readiness-20261203' || github.ref_name == 'fix/phase6-routed-hub-readiness-20261203' || github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204' ||
           github.head_ref == 'ops/phase6-network-profile-inspection-20261127' || github.ref_name == 'ops/phase6-network-profile-inspection-20261127' ||
           github.head_ref == 'validation/phase6-unified-core-ops-20261128' || github.ref_name == 'validation/phase6-unified-core-ops-20261128'
         run: cargo nextest run -p kaspad --test network_profile_inspection
@@ -281,7 +281,7 @@ jobs:
         run: cargo nextest run --locked -p kaspad --test network_profile_inspection -E 'test(=retention_duration_must_fit_the_timestamp_representation)'
 
       - name: Verify bilateral daemon network isolation
-        if: github.head_ref == 'validation/phase6-unified-consensus-network-20261202' || github.ref_name == 'validation/phase6-unified-consensus-network-20261202' || github.head_ref == 'test/phase6-unified-network-links-20261202' || github.ref_name == 'test/phase6-unified-network-links-20261202' || github.head_ref == 'test/phase6-unified-operational-gates-20261203' || github.ref_name == 'test/phase6-unified-operational-gates-20261203' || github.head_ref == 'fix/phase6-routed-hub-readiness-20261203' || github.ref_name == 'fix/phase6-routed-hub-readiness-20261203' || github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203'
+        if: github.head_ref == 'validation/phase6-unified-consensus-network-20261202' || github.ref_name == 'validation/phase6-unified-consensus-network-20261202' || github.head_ref == 'test/phase6-unified-network-links-20261202' || github.ref_name == 'test/phase6-unified-network-links-20261202' || github.head_ref == 'test/phase6-unified-operational-gates-20261203' || github.ref_name == 'test/phase6-unified-operational-gates-20261203' || github.head_ref == 'fix/phase6-routed-hub-readiness-20261203' || github.ref_name == 'fix/phase6-routed-hub-readiness-20261203' || github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204'
         timeout-minutes: 30
         shell: bash
         run: |
@@ -292,14 +292,14 @@ jobs:
           cargo nextest run --locked -p kaspa-testing-integration --test phase6_loopback_cli_runbook --run-ignored all --test-threads=1 --success-output immediate -E 'test(=phase6_loopback_rejects_cross_network_handshakes_in_both_directions)' 2>&1 | tee "$KASCADE_CLI_LOGS/driver.log"
 
       - name: Save bilateral daemon network isolation evidence
-        if: always() && (github.head_ref == 'validation/phase6-unified-consensus-network-20261202' || github.ref_name == 'validation/phase6-unified-consensus-network-20261202' || github.head_ref == 'test/phase6-unified-network-links-20261202' || github.ref_name == 'test/phase6-unified-network-links-20261202' || github.head_ref == 'test/phase6-unified-operational-gates-20261203' || github.ref_name == 'test/phase6-unified-operational-gates-20261203' || github.head_ref == 'fix/phase6-routed-hub-readiness-20261203' || github.ref_name == 'fix/phase6-routed-hub-readiness-20261203' || github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203')
+        if: always() && (github.head_ref == 'validation/phase6-unified-consensus-network-20261202' || github.ref_name == 'validation/phase6-unified-consensus-network-20261202' || github.head_ref == 'test/phase6-unified-network-links-20261202' || github.ref_name == 'test/phase6-unified-network-links-20261202' || github.head_ref == 'test/phase6-unified-operational-gates-20261203' || github.ref_name == 'test/phase6-unified-operational-gates-20261203' || github.head_ref == 'fix/phase6-routed-hub-readiness-20261203' || github.ref_name == 'fix/phase6-routed-hub-readiness-20261203' || github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204')
         uses: actions/upload-artifact@v4
         with:
           name: phase6-cross-network-handshake
           path: ${{ runner.temp }}/phase6-cross-network/*.log
 
       - name: Verify native catch-up with the bootstrap offline
-        if: github.head_ref == 'test/phase6-unified-network-links-20261202' || github.ref_name == 'test/phase6-unified-network-links-20261202' || github.head_ref == 'test/phase6-unified-operational-gates-20261203' || github.ref_name == 'test/phase6-unified-operational-gates-20261203' || github.head_ref == 'fix/phase6-routed-hub-readiness-20261203' || github.ref_name == 'fix/phase6-routed-hub-readiness-20261203' || github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203'
+        if: github.head_ref == 'test/phase6-unified-network-links-20261202' || github.ref_name == 'test/phase6-unified-network-links-20261202' || github.head_ref == 'test/phase6-unified-operational-gates-20261203' || github.ref_name == 'test/phase6-unified-operational-gates-20261203' || github.head_ref == 'fix/phase6-routed-hub-readiness-20261203' || github.ref_name == 'fix/phase6-routed-hub-readiness-20261203' || github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204'
         timeout-minutes: 30
         shell: bash
         run: |
@@ -331,14 +331,14 @@ jobs:
           grep -Fx 'running 1 test' "$evidence/driver.log"
 
       - name: Save bootstrap-offline native recovery evidence
-        if: always() && (github.head_ref == 'test/phase6-unified-network-links-20261202' || github.ref_name == 'test/phase6-unified-network-links-20261202' || github.head_ref == 'test/phase6-unified-operational-gates-20261203' || github.ref_name == 'test/phase6-unified-operational-gates-20261203' || github.head_ref == 'fix/phase6-routed-hub-readiness-20261203' || github.ref_name == 'fix/phase6-routed-hub-readiness-20261203' || github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203')
+        if: always() && (github.head_ref == 'test/phase6-unified-network-links-20261202' || github.ref_name == 'test/phase6-unified-network-links-20261202' || github.head_ref == 'test/phase6-unified-operational-gates-20261203' || github.ref_name == 'test/phase6-unified-operational-gates-20261203' || github.head_ref == 'fix/phase6-routed-hub-readiness-20261203' || github.ref_name == 'fix/phase6-routed-hub-readiness-20261203' || github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204')
         uses: actions/upload-artifact@v4
         with:
           name: phase6-private-peer-discovery
           path: ${{ runner.temp }}/phase6-private-peer-discovery/*.log
 
       - name: Verify native blocks converge over three isolated namespace links
-        if: github.head_ref == 'test/phase6-unified-network-links-20261202' || github.ref_name == 'test/phase6-unified-network-links-20261202' || github.head_ref == 'test/phase6-unified-operational-gates-20261203' || github.ref_name == 'test/phase6-unified-operational-gates-20261203' || github.head_ref == 'fix/phase6-routed-hub-readiness-20261203' || github.ref_name == 'fix/phase6-routed-hub-readiness-20261203' || github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203'
+        if: github.head_ref == 'test/phase6-unified-network-links-20261202' || github.ref_name == 'test/phase6-unified-network-links-20261202' || github.head_ref == 'test/phase6-unified-operational-gates-20261203' || github.ref_name == 'test/phase6-unified-operational-gates-20261203' || github.head_ref == 'fix/phase6-routed-hub-readiness-20261203' || github.ref_name == 'fix/phase6-routed-hub-readiness-20261203' || github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204'
         timeout-minutes: 30
         shell: bash
         run: |
@@ -354,7 +354,7 @@ jobs:
           grep -Fx 'running 1 test' "$evidence/driver.log"
 
       - name: Save isolated namespace link evidence
-        if: always() && (github.head_ref == 'test/phase6-unified-network-links-20261202' || github.ref_name == 'test/phase6-unified-network-links-20261202' || github.head_ref == 'test/phase6-unified-operational-gates-20261203' || github.ref_name == 'test/phase6-unified-operational-gates-20261203' || github.head_ref == 'fix/phase6-routed-hub-readiness-20261203' || github.ref_name == 'fix/phase6-routed-hub-readiness-20261203' || github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203')
+        if: always() && (github.head_ref == 'test/phase6-unified-network-links-20261202' || github.ref_name == 'test/phase6-unified-network-links-20261202' || github.head_ref == 'test/phase6-unified-operational-gates-20261203' || github.ref_name == 'test/phase6-unified-operational-gates-20261203' || github.head_ref == 'fix/phase6-routed-hub-readiness-20261203' || github.ref_name == 'fix/phase6-routed-hub-readiness-20261203' || github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204')
         uses: actions/upload-artifact@v4
         with:
           name: phase6-routed-peer-links
@@ -363,7 +363,7 @@ jobs:
             ${{ runner.temp }}/phase6-routed-peer-links/native-params.json
 
       - name: Verify native catch-up after isolated peer link loss
-        if: github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203'
+        if: github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204'
         timeout-minutes: 10
         shell: bash
         run: |
@@ -377,13 +377,38 @@ jobs:
           grep -Fx 'running 1 test' "$evidence/driver.log"
 
       - name: Save isolated peer link loss and recovery evidence
-        if: always() && (github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203')
+        if: always() && (github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204')
         uses: actions/upload-artifact@v4
         with:
           name: phase6-impaired-peer-link
           path: |
             ${{ runner.temp }}/phase6-impaired-peer-link/*.log
             ${{ runner.temp }}/phase6-impaired-peer-link/native-params.json
+
+      - name: Verify native catch-up under constrained peer egress
+        if: github.head_ref == 'test/phase6-constrained-peer-recovery-20261203' || github.ref_name == 'test/phase6-constrained-peer-recovery-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204'
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          evidence="$RUNNER_TEMP/phase6-constrained-peer-recovery"
+          mkdir -p "$evidence"
+          cargo build --locked -p kaspad
+          cargo test --locked -p kaspa-testing-integration --test phase6_loopback_cli_runbook \
+            --no-run --message-format=json | jq -r 'select(.reason == "compiler-artifact" and .target.name == "phase6_loopback_cli_runbook" and .executable != null) | .executable' > "$evidence/test-binary"
+          test -x "$(cat "$evidence/test-binary")"
+          sudo timeout --kill-after=10s 300s unshare --net --fork --kill-child \
+            bash scripts/phase6-routed-peer-links.sh "$(readlink /proc/self/ns/net)" "$PWD/target/debug/kaspad" \
+            "$(cat "$evidence/test-binary")" "$evidence" "$(id -u)" "$(id -g)" constrained-recovery 2>&1 | tee "$evidence/driver.log"
+          grep -Fx 'running 1 test' "$evidence/driver.log"
+
+      - name: Save constrained peer egress and recovery evidence
+        if: always() && (github.head_ref == 'test/phase6-constrained-peer-recovery-20261203' || github.ref_name == 'test/phase6-constrained-peer-recovery-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204')
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase6-constrained-peer-recovery
+          path: |
+            ${{ runner.temp }}/phase6-constrained-peer-recovery/*.log
+            ${{ runner.temp }}/phase6-constrained-peer-recovery/native-params.json
 
       - name: Run bounded shielded persistent reopen regression
         env:
@@ -408,18 +433,18 @@ jobs:
       - name: Run isolated Simnet native proof-of-work regression
         run: >-
           cargo nextest run -p kaspa-testing-integration --test phase6_native_pow_relay --features phase6-staging-preview
-          ${{ (github.head_ref == 'test/phase6-native-signed-reorg-20261202' || github.ref_name == 'test/phase6-native-signed-reorg-20261202' || github.head_ref == 'test/phase6-unified-operational-gates-20261203' || github.ref_name == 'test/phase6-unified-operational-gates-20261203' || github.head_ref == 'fix/phase6-routed-hub-readiness-20261203' || github.ref_name == 'fix/phase6-routed-hub-readiness-20261203' || github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203') && '--success-output immediate' || '' }}
+          ${{ (github.head_ref == 'test/phase6-native-signed-reorg-20261202' || github.ref_name == 'test/phase6-native-signed-reorg-20261202' || github.head_ref == 'test/phase6-unified-operational-gates-20261203' || github.ref_name == 'test/phase6-unified-operational-gates-20261203' || github.head_ref == 'fix/phase6-routed-hub-readiness-20261203' || github.ref_name == 'fix/phase6-routed-hub-readiness-20261203' || github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204') && '--success-output immediate' || '' }}
 
       - name: Record native signed settlement batch evidence
         if: >-
-          github.head_ref == 'validation/phase6-unified-consensus-network-20261202' || github.ref_name == 'validation/phase6-unified-consensus-network-20261202' || github.head_ref == 'test/phase6-unified-network-links-20261202' || github.ref_name == 'test/phase6-unified-network-links-20261202' || github.head_ref == 'test/phase6-unified-operational-gates-20261203' || github.ref_name == 'test/phase6-unified-operational-gates-20261203' || github.head_ref == 'fix/phase6-routed-hub-readiness-20261203' || github.ref_name == 'fix/phase6-routed-hub-readiness-20261203' || github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203' ||
+          github.head_ref == 'validation/phase6-unified-consensus-network-20261202' || github.ref_name == 'validation/phase6-unified-consensus-network-20261202' || github.head_ref == 'test/phase6-unified-network-links-20261202' || github.ref_name == 'test/phase6-unified-network-links-20261202' || github.head_ref == 'test/phase6-unified-operational-gates-20261203' || github.ref_name == 'test/phase6-unified-operational-gates-20261203' || github.head_ref == 'fix/phase6-routed-hub-readiness-20261203' || github.ref_name == 'fix/phase6-routed-hub-readiness-20261203' || github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204' ||
           github.head_ref == 'test/phase6-native-mixed-settlement-workload-20261129' || github.ref_name == 'test/phase6-native-mixed-settlement-workload-20261129'
         run: >-
           cargo nextest run --locked -p kaspa-testing-integration --test phase6_native_pow_relay --features phase6-staging-preview
           --success-output immediate -E 'test(=phase6_native_signed_batches_settle_and_reopen_across_peers)'
 
       - name: Measure pipelined signed settlement during native mining
-        if: github.head_ref == 'test/phase6-native-signed-throughput-20261203' || github.ref_name == 'test/phase6-native-signed-throughput-20261203' || github.head_ref == 'validation/phase6-unified-signed-pacing-20261203' || github.ref_name == 'validation/phase6-unified-signed-pacing-20261203'
+        if: github.head_ref == 'test/phase6-native-signed-throughput-20261203' || github.ref_name == 'test/phase6-native-signed-throughput-20261203' || github.head_ref == 'validation/phase6-unified-signed-pacing-20261203' || github.ref_name == 'validation/phase6-unified-signed-pacing-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204'
         timeout-minutes: 20
         shell: bash
         run: |
@@ -433,7 +458,7 @@ jobs:
           test -s "$out/summary.txt"
 
       - name: Preserve pipelined native signed throughput evidence
-        if: always() && (github.head_ref == 'test/phase6-native-signed-throughput-20261203' || github.ref_name == 'test/phase6-native-signed-throughput-20261203' || github.head_ref == 'validation/phase6-unified-signed-pacing-20261203' || github.ref_name == 'validation/phase6-unified-signed-pacing-20261203')
+        if: always() && (github.head_ref == 'test/phase6-native-signed-throughput-20261203' || github.ref_name == 'test/phase6-native-signed-throughput-20261203' || github.head_ref == 'validation/phase6-unified-signed-pacing-20261203' || github.ref_name == 'validation/phase6-unified-signed-pacing-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204')
         uses: actions/upload-artifact@v4
         with:
           name: phase6-native-signed-throughput
@@ -441,7 +466,7 @@ jobs:
           if-no-files-found: error
 
       - name: Measure progressive instrumented native signed settlement workload
-        if: github.head_ref == 'test/phase6-native-signed-progressive-load-20261203' || github.ref_name == 'test/phase6-native-signed-progressive-load-20261203' || github.head_ref == 'validation/phase6-unified-signed-pacing-20261203' || github.ref_name == 'validation/phase6-unified-signed-pacing-20261203'
+        if: github.head_ref == 'test/phase6-native-signed-progressive-load-20261203' || github.ref_name == 'test/phase6-native-signed-progressive-load-20261203' || github.head_ref == 'validation/phase6-unified-signed-pacing-20261203' || github.ref_name == 'validation/phase6-unified-signed-pacing-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204'
         timeout-minutes: 22
         shell: bash
         run: |
@@ -458,7 +483,7 @@ jobs:
           (cd "$out" && sha256sum driver.log summary.txt checkout-commit.txt > SHA256SUMS)
 
       - name: Preserve progressive native signed throughput evidence
-        if: always() && (github.head_ref == 'test/phase6-native-signed-progressive-load-20261203' || github.ref_name == 'test/phase6-native-signed-progressive-load-20261203' || github.head_ref == 'validation/phase6-unified-signed-pacing-20261203' || github.ref_name == 'validation/phase6-unified-signed-pacing-20261203')
+        if: always() && (github.head_ref == 'test/phase6-native-signed-progressive-load-20261203' || github.ref_name == 'test/phase6-native-signed-progressive-load-20261203' || github.head_ref == 'validation/phase6-unified-signed-pacing-20261203' || github.ref_name == 'validation/phase6-unified-signed-pacing-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204')
         uses: actions/upload-artifact@v4
         with:
           name: phase6-native-signed-progressive-load
@@ -466,7 +491,7 @@ jobs:
           if-no-files-found: error
 
       - name: Measure 500 signed spends with native block mass and disk growth
-        if: github.head_ref == 'test/phase6-native-signed-500-load-20261203' || github.ref_name == 'test/phase6-native-signed-500-load-20261203' || github.head_ref == 'validation/phase6-unified-signed-pacing-20261203' || github.ref_name == 'validation/phase6-unified-signed-pacing-20261203'
+        if: github.head_ref == 'test/phase6-native-signed-500-load-20261203' || github.ref_name == 'test/phase6-native-signed-500-load-20261203' || github.head_ref == 'validation/phase6-unified-signed-pacing-20261203' || github.ref_name == 'validation/phase6-unified-signed-pacing-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204'
         timeout-minutes: 24
         shell: bash
         run: |
@@ -486,7 +511,7 @@ jobs:
           (cd "$out" && sha256sum driver.log summary.txt checkout-commit.txt > SHA256SUMS)
 
       - name: Preserve 500 native signed spends, mass and disk evidence
-        if: always() && (github.head_ref == 'test/phase6-native-signed-500-load-20261203' || github.ref_name == 'test/phase6-native-signed-500-load-20261203' || github.head_ref == 'validation/phase6-unified-signed-pacing-20261203' || github.ref_name == 'validation/phase6-unified-signed-pacing-20261203')
+        if: always() && (github.head_ref == 'test/phase6-native-signed-500-load-20261203' || github.ref_name == 'test/phase6-native-signed-500-load-20261203' || github.head_ref == 'validation/phase6-unified-signed-pacing-20261203' || github.ref_name == 'validation/phase6-unified-signed-pacing-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204')
         uses: actions/upload-artifact@v4
         with:
           name: phase6-native-signed-500-load
@@ -494,7 +519,7 @@ jobs:
           if-no-files-found: error
 
       - name: Compare relative Tokio pacing and bounded early wake under signed load
-        if: github.head_ref == 'test/phase6-native-pacing-wake-guard-20261203' || github.ref_name == 'test/phase6-native-pacing-wake-guard-20261203' || github.head_ref == 'validation/phase6-unified-signed-pacing-20261203' || github.ref_name == 'validation/phase6-unified-signed-pacing-20261203'
+        if: github.head_ref == 'test/phase6-native-pacing-wake-guard-20261203' || github.ref_name == 'test/phase6-native-pacing-wake-guard-20261203' || github.head_ref == 'validation/phase6-unified-signed-pacing-20261203' || github.ref_name == 'validation/phase6-unified-signed-pacing-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204'
         timeout-minutes: 25
         shell: bash
         run: |
@@ -532,7 +557,7 @@ jobs:
           (cd "$out" && sha256sum control.txt guard.txt pacing.json checkout-commit.txt > SHA256SUMS)
 
       - name: Preserve the native pacing comparison
-        if: always() && (github.head_ref == 'test/phase6-native-pacing-wake-guard-20261203' || github.ref_name == 'test/phase6-native-pacing-wake-guard-20261203' || github.head_ref == 'validation/phase6-unified-signed-pacing-20261203' || github.ref_name == 'validation/phase6-unified-signed-pacing-20261203')
+        if: always() && (github.head_ref == 'test/phase6-native-pacing-wake-guard-20261203' || github.ref_name == 'test/phase6-native-pacing-wake-guard-20261203' || github.head_ref == 'validation/phase6-unified-signed-pacing-20261203' || github.ref_name == 'validation/phase6-unified-signed-pacing-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204')
         uses: actions/upload-artifact@v4
         with:
           name: phase6-native-pacing-guard
@@ -561,7 +586,7 @@ jobs:
 
       - name: Verify native difficulty reverses after clean follower reopen
         if: >-
-          github.head_ref == 'validation/phase6-unified-consensus-network-20261202' || github.ref_name == 'validation/phase6-unified-consensus-network-20261202' || github.head_ref == 'test/phase6-unified-network-links-20261202' || github.ref_name == 'test/phase6-unified-network-links-20261202' || github.head_ref == 'test/phase6-unified-operational-gates-20261203' || github.ref_name == 'test/phase6-unified-operational-gates-20261203' || github.head_ref == 'fix/phase6-routed-hub-readiness-20261203' || github.ref_name == 'fix/phase6-routed-hub-readiness-20261203' || github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203' ||
+          github.head_ref == 'validation/phase6-unified-consensus-network-20261202' || github.ref_name == 'validation/phase6-unified-consensus-network-20261202' || github.head_ref == 'test/phase6-unified-network-links-20261202' || github.ref_name == 'test/phase6-unified-network-links-20261202' || github.head_ref == 'test/phase6-unified-operational-gates-20261203' || github.ref_name == 'test/phase6-unified-operational-gates-20261203' || github.head_ref == 'fix/phase6-routed-hub-readiness-20261203' || github.ref_name == 'fix/phase6-routed-hub-readiness-20261203' || github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204' ||
           github.head_ref == 'test/phase6-native-rate-reversal-20261128' || github.ref_name == 'test/phase6-native-rate-reversal-20261128'
         run: cargo nextest run -p kaspa-testing-integration --test phase6_native_pow_relay --features phase6-staging-preview -E 'test(=authority_integration_native_pow_reverses_adjustment_after_reopen)'
 
