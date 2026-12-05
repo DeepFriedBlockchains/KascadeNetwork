@@ -350,6 +350,39 @@ async fn locally_attributed_issuance_replay_replaces_a_selected_spend_fork() {
     let reopened_processor = &reopened_receiver.virtual_processor;
     reopened_processor.verify_preview_selected_parent_issuance(&persisted_carrier, tip_b.hash(), CAP, &retained).unwrap();
 
+    // A longer valid branch changes the selected child and its parent accounting.
+    let mut alternate_path = receiver_path;
+    let (replacement_parent, replacement_settlement) = append_selected_block(&main, &miner, &mut alternate_path, vec![]).await;
+    claims_b.extend(replacement_settlement.claims);
+    let parent_hash = replacement_parent.hash();
+    let branch_checkpoint = IssuanceCheckpoint::derive_from_claims(genesis, parent_hash, CAP, &alternate_path, &claims_b).unwrap();
+    let replacement_field = IssuanceCommitmentField::from_checkpoint(&branch_checkpoint).encode().to_vec();
+    let replacement_miner = MinerData::new(miner.script_public_key.clone(), replacement_field);
+    let (replacement_child, _) = append_selected_block(&main, &replacement_miner, &mut alternate_path, vec![]).await;
+
+    let reopened_workers = reopened_receiver.init();
+    for block in [&replacement_parent, &replacement_child] {
+        assert_eq!(reopened_receiver.validate_and_insert_block(block.clone()).virtual_state_task.await.unwrap(), StatusUTXOValid);
+    }
+    assert_eq!(reopened_receiver.get_sink(), replacement_child.hash());
+    assert!(reopened_processor.verify_preview_selected_parent_issuance(&persisted_carrier, tip_b.hash(), CAP, &retained).is_err());
+    assert!(reopened_processor.verify_preview_selected_parent_issuance(&replacement_child, parent_hash, CAP, &retained).is_err());
+
+    let replay_receiver = TestConsensus::new(&config);
+    let replay_workers = replay_receiver.init();
+    let mut replay_path = vec![genesis];
+    let mut replay_claims = Vec::new();
+    history.push(replacement_parent);
+    for block in &history {
+        let attributed = validate_and_attribute_selected_block(&replay_receiver, &mut replay_path, block).await;
+        replay_claims.extend(attributed.claims);
+    }
+    let replayed = IssuanceCheckpoint::derive_from_claims(genesis, parent_hash, CAP, &replay_path, &replay_claims).unwrap();
+    assert_eq!(replayed, branch_checkpoint);
+    reopened_processor.verify_preview_selected_parent_issuance(&replacement_child, parent_hash, CAP, &replayed).unwrap();
+    replay_receiver.shutdown(replay_workers);
+    reopened_receiver.shutdown(reopened_workers);
+
     main.shutdown(main_workers);
     fork.shutdown(fork_workers);
     drop(main);
