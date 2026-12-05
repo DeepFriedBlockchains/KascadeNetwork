@@ -18,6 +18,19 @@ sha256sum -c SHA256SUMS
 
 The package normalizes archive ordering, timestamp and ownership. Running packaging twice with identical binaries, tracked assets and toolchain metadata produces the same archive. Compare binary digests separately when qualifying independent builds. The package includes the node, miner, native JSON profile, launcher, license and selected build provenance.
 
+## Select the physical rehearsal archive
+
+Use one verified archive and its checksum on all three hosts. Actions run 47464239809 built the daemon and miner once and packaged both variants. Its build provenance records checkout `fa3b2a0edcca6a8c3a60eed765a5710a76a933ae`, the merge of PR #161 head `9584e1c140cf874d4a0d6cb102bdd68bfb606a56` into the approved candidate base.
+
+| Isolated Simnet profile | Actions artifact | Configured interval | Loopback smoke |
+| --- | --- | --- | --- |
+| Native 10 BPS inherited profile | [15909316048](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47464239809/artifacts/15909316048) | 100 ms | Native acceptance and identical selected tip, pruning point and DAA 44 after clean reopen |
+| Native 5 BPS operator fixture | [15909575452](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47464239809/artifacts/15909575452) | 200 ms | Native acceptance and identical selected tip, pruning point and DAA 41 after clean reopen |
+
+Extract the archives into separate directories and use fresh data for each profile. Both share the Simnet identity and genesis. Use separate lab networks or separate rehearsal windows and stop all processes from the prior profile before changing profiles.
+
+The 5 BPS profile also changes the inherited block-derived sampling, coinbase maturity and pruning settings. It retains the inherited Simnet reward settings outside the blockrate structure. Its single-process smoke checks archive operation and startup. Report physical continuity, observed accepted BPS, and issuance qualification as separate results.
+
 ## Loopback and physical rehearsal
 
 Run each node in a dedicated foreground service on a sandbox host. Retain each data directory through clean shutdowns.
@@ -77,7 +90,7 @@ python3 scripts/phase6-simnet/smoke-miner-reopen.py \
 
 ### Host and archive preflight
 
-The verified Linux x86-64 archive in Actions run 47406265858 contains dynamically linked ELF binaries. Its daemon references GLIBC_2.38 and GLIBCXX_3.4.30, and its miner references GLIBC_2.34. Check those requirements for the actual archive on every host. ARM hardware requires a separately built and qualified archive.
+The verified Linux x86-64 archives in Actions run 47464239809 contain the same dynamically linked ELF binaries. Its daemon references GLIBC_2.38 and GLIBCXX_3.4.30, and its miner references GLIBC_2.34. Check those requirements for the actual archive on every host. ARM hardware requires a separately built and qualified archive.
 
 After verifying the outer archive checksum and inner `SHA256SUMS`, retain `BUILD-PROVENANCE.txt` and record each host's CPU model, RAM, kernel and distribution, storage device and free space, link interface and negotiated speed. For a pull-request build, the provenance commit can be the CI-generated merge checkout. Record both that commit and the approved PR head, with the workflow run that ties them together. Use the trusted extracted binaries for loader checks.
 
@@ -92,7 +105,7 @@ A missing runtime library, mismatched architecture or failed local daemon profil
 
 ### Startup, outage and recovery
 
-Before the window, record the three physical hosts, assigned lab interfaces and P2P IPs, package checksums, pinned source commit and effective profile outputs. Confirm the host clocks agree before comparing logs. Keep RPC local to each host. Use the profile's P2P bind address and target interval in the report. The native package inherits the Simnet block rate. The 10 BPS inherited profile covers physical operator and recovery checks, while the separate native 5 BPS gate requires an explicitly qualified 5 BPS profile.
+Before the window, record the three physical hosts, assigned lab interfaces and P2P IPs, package checksums, pinned source commit and effective profile outputs. Confirm the host clocks agree before comparing logs. Keep RPC local to each host. Use the profile's P2P bind address and target interval in the report. Record `target_time_per_block_ms` on every host and check it matches the selected archive before joining the test segment. Use the 200 ms archive for the physical 5 BPS experiment and record measured acceptance over a defined workload window.
 
 The packaged followers use `--connect`, which disables their inbound P2P listeners. Confirm the seed is listening on its lab interface before starting either follower. In the seed's local `ss -lnt` output, look for its configured P2P address and port. The followers are leaves and both dial the seed. Keep the seed's peer set limited to the two approved hosts through the lab network policy. Avoid reusing a database concurrently when moving the seed between the loopback bootstrap and its private interface.
 
