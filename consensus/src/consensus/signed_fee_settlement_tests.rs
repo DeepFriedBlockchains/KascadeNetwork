@@ -12,7 +12,7 @@ use kaspa_consensus_core::{
     coinbase::{CoinbaseTransactionTemplate, MinerData},
     config::{ConfigBuilder, params::SIMNET_PARAMS},
     constants::TX_VERSION_TOCCATA,
-    issuance_checkpoint::{IssuanceCheckpoint, IssuanceClaim},
+    issuance_checkpoint::{IssuanceCheckpoint, IssuanceClaim, IssuanceCommitmentField},
     sign::sign,
     subnets::SUBNETWORK_ID_NATIVE,
     tx::{MutableTransaction, Transaction, TransactionInput, TransactionOutpoint, TransactionOutput},
@@ -297,6 +297,23 @@ async fn locally_attributed_issuance_replay_replaces_a_selected_spend_fork() {
         IssuanceCheckpoint::derive_from_claims(genesis, tip_b.hash(), CAP, &receiver_path, &receiver_claims).unwrap();
     assert_eq!(receiver_checkpoint, checkpoint_b);
     assert_eq!(receiver_checkpoint.commitment(), checkpoint_b.commitment());
+
+    // The producer places the field after the payout script and before its own data.
+    // The receiver validates the child and checks it against independent parent replay.
+    let miner_suffix = [0x51, 0x52];
+    let mut preview_extra_data = IssuanceCommitmentField::from_checkpoint(&checkpoint_b).encode().to_vec();
+    preview_extra_data.extend_from_slice(&miner_suffix);
+    let carrier_miner = MinerData::new(miner.script_public_key.clone(), preview_extra_data);
+    let (carrier, _) = append_selected_block(&fork, &carrier_miner, &mut path_b, vec![]).await;
+    assert_eq!(receiver.validate_and_insert_block(carrier.clone()).virtual_state_task.await.unwrap(), StatusUTXOValid);
+    receiver.virtual_processor.verify_preview_selected_parent_issuance(&carrier, tip_b.hash(), CAP, &receiver_checkpoint).unwrap();
+    let header_only = Block::from_header_arc(carrier.header.clone());
+    assert!(
+        receiver
+            .virtual_processor
+            .verify_preview_selected_parent_issuance(&header_only, tip_b.hash(), CAP, &receiver_checkpoint)
+            .is_err()
+    );
     receiver.shutdown(receiver_workers);
 
     main.shutdown(main_workers);
