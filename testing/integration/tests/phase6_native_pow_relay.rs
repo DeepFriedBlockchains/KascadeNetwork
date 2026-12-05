@@ -707,7 +707,10 @@ async fn phase6_native_signed_spends_settle_across_difficulty_transitions() {
     blockrate.difficulty_sample_rate = 1;
     blockrate.coinbase_maturity = MATURITY;
     let target_interval = blockrate.target_time_per_block;
-    let fast_interval = target_interval * 3 / 4;
+    // The RPC sync rule allows only a quarter of this shortened DAA window
+    // as sink age. Keep the hardening phase close to the wall-clock floor and
+    // pace the easing phase at its longer header interval.
+    let fast_interval = target_interval * 39 / 40;
     let slow_interval = target_interval * 5 / 4;
     let overrides = serde_json::json!({
         "skip_proof_of_work": false,
@@ -749,9 +752,7 @@ async fn phase6_native_signed_spends_settle_across_difficulty_transitions() {
         params.dev_fee_payout_interval,
     );
     let genesis = &params.genesis;
-    let probe = leader_rpc.get_block_template(miner.clone(), vec![]).await.unwrap().block;
-    let mut timestamp = probe.header.timestamp.checked_sub(2_000).unwrap();
-    assert!(timestamp > genesis.timestamp);
+    let mut timestamp = genesis.timestamp;
     let mut previous = genesis.hash;
     let mut samples: Vec<(u64, u32)> = Vec::new();
     let mut hashes = Vec::new();
@@ -775,7 +776,6 @@ async fn phase6_native_signed_spends_settle_across_difficulty_transitions() {
         };
 
         if index == WINDOW {
-            assert!(leader_rpc.get_server_info().await.unwrap().is_synced);
             funding = utils::fetch_spendable_utxos(&leader_rpc, miner.clone(), MATURITY)
                 .await
                 .into_iter()
@@ -785,6 +785,10 @@ async fn phase6_native_signed_spends_settle_across_difficulty_transitions() {
             assert_eq!(funding.len(), 4);
         }
         let signed = if [WINDOW, FAST_BLOCKS - 1, FAST_BLOCKS, LAST_SIGNED].contains(&index) {
+            assert!(
+                leader_rpc.get_server_info().await.unwrap().is_synced,
+                "signed submission requires a recent sink at sample {index}, previous timestamp {timestamp}"
+            );
             let (input, entry) = funding.pop().unwrap();
             let tx = signed_spend(input, entry, &destination, key, fee);
             assert_eq!(leader_rpc.submit_transaction((&tx).into(), false).await.unwrap(), tx.id());
@@ -796,8 +800,10 @@ async fn phase6_native_signed_spends_settle_across_difficulty_transitions() {
             None
         };
 
+        let header_interval = if index < FAST_BLOCKS { fast_interval } else { slow_interval };
+        let start_gap = MIN_START_GAP.max(Duration::from_millis(header_interval));
         if let Some(start) = previous_start {
-            sleep_until(start + MIN_START_GAP).await;
+            sleep_until(start + start_gap).await;
         }
         let started = Instant::now();
         if let Some(start) = previous_start {
@@ -820,8 +826,11 @@ async fn phase6_native_signed_spends_settle_across_difficulty_transitions() {
         } else {
             assert_eq!(block.transactions.len(), 1);
         }
-        if index > 0 {
-            timestamp += if index < FAST_BLOCKS { fast_interval } else { slow_interval };
+        if index == 0 {
+            timestamp = block.header.timestamp;
+            assert!(timestamp > genesis.timestamp);
+        } else {
+            timestamp += header_interval;
         }
         block.header.timestamp = timestamp;
         let hash = solve_native_block(&mut block);
