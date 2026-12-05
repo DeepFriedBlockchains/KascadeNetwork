@@ -2699,8 +2699,7 @@ impl VirtualStateProcessor {
         if child.hash() != tip {
             return Err(StoreError::DataInconsistency("issuance preview child is not the selected tip".into()));
         }
-        let coinbase =
-            super::import_shielded_readiness::authenticated_selected_child_coinbase(&self.db, selected_parent, child, tip)?;
+        let coinbase = super::import_shielded_readiness::authenticated_selected_child_coinbase(&self.db, selected_parent, child, tip)?;
         let data = self
             .coinbase_manager
             .deserialize_coinbase_payload(&coinbase.payload)

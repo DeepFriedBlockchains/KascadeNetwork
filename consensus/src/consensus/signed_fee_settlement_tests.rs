@@ -306,10 +306,7 @@ async fn locally_attributed_issuance_replay_replaces_a_selected_spend_fork() {
     let carrier_miner = MinerData::new(miner.script_public_key.clone(), preview_extra_data);
     let (carrier, _) = append_selected_block(&fork, &carrier_miner, &mut path_b, vec![]).await;
     assert_eq!(receiver.validate_and_insert_block(carrier.clone()).virtual_state_task.await.unwrap(), StatusUTXOValid);
-    receiver
-        .virtual_processor
-        .verify_preview_selected_parent_issuance(&carrier, tip_b.hash(), CAP, &receiver_checkpoint)
-        .unwrap();
+    receiver.virtual_processor.verify_preview_selected_parent_issuance(&carrier, tip_b.hash(), CAP, &receiver_checkpoint).unwrap();
     let header_only = Block::from_header_arc(carrier.header.clone());
     assert!(
         receiver
