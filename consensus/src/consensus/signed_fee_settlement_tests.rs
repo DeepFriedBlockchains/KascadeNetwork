@@ -279,7 +279,12 @@ async fn locally_attributed_issuance_replay_replaces_a_selected_spend_fork() {
 
     // Replay from genesis on a new database using only the winning block bodies and headers.
     history.extend(winning_branch);
-    let receiver = TestConsensus::new(&config);
+    let receiver_directory = kaspa_database::utils::get_kaspa_tempdir();
+    let open_receiver_db =
+        || ConnBuilder::default().with_files_limit(10).with_db_path(receiver_directory.path().to_owned()).build().unwrap();
+    let receiver_db = open_receiver_db();
+    let (sender, _receiver) = async_channel::unbounded();
+    let receiver = TestConsensus::with_db(receiver_db.clone(), &config, sender);
     let receiver_workers = receiver.init();
     assert_eq!(receiver.get_sink(), genesis);
     let mut receiver_path = vec![genesis];
@@ -297,6 +302,20 @@ async fn locally_attributed_issuance_replay_replaces_a_selected_spend_fork() {
         IssuanceCheckpoint::derive_from_claims(genesis, tip_b.hash(), CAP, &receiver_path, &receiver_claims).unwrap();
     assert_eq!(receiver_checkpoint, checkpoint_b);
     assert_eq!(receiver_checkpoint.commitment(), checkpoint_b.commitment());
+    {
+        let selected = receiver.storage.selected_chain_store.read();
+        let replay = LocalIssuanceReplay {
+            network_genesis: genesis,
+            supply_cap: CAP,
+            selected_path: &receiver_path,
+            claims: &receiver_claims,
+            releases: &[],
+        };
+        let store = DbIssuanceCheckpoint::new(receiver_db.clone());
+        let mut batch = DeferredDbBatch::new(receiver_db.clone());
+        store.stage_retained_replay_checkpoint(&mut batch, &selected, replay, &receiver_checkpoint).unwrap();
+        batch.commit().unwrap();
+    }
 
     // The producer places the field after the payout script and before its own data.
     // The receiver validates the child and checks it against independent parent replay.
@@ -315,6 +334,21 @@ async fn locally_attributed_issuance_replay_replaces_a_selected_spend_fork() {
             .is_err()
     );
     receiver.shutdown(receiver_workers);
+    drop(receiver);
+    drop(receiver_db);
+
+    let receiver_db = open_receiver_db();
+    let (sender, _receiver) = async_channel::unbounded();
+    let reopened_config = config.to_builder().skip_adding_genesis().build();
+    let reopened_receiver = TestConsensus::with_db(receiver_db.clone(), &reopened_config, sender);
+    let retained = {
+        let selected = reopened_receiver.storage.selected_chain_store.read();
+        DbIssuanceCheckpoint::new(receiver_db).load_retained_replay_checkpoint(&selected, genesis, tip_b.hash(), CAP).unwrap()
+    };
+    assert_eq!(retained, receiver_checkpoint);
+    let persisted_carrier = reopened_receiver.get_block(carrier.hash()).unwrap();
+    let reopened_processor = &reopened_receiver.virtual_processor;
+    reopened_processor.verify_preview_selected_parent_issuance(&persisted_carrier, tip_b.hash(), CAP, &retained).unwrap();
 
     main.shutdown(main_workers);
     fork.shutdown(fork_workers);
