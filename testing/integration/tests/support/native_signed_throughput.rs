@@ -287,6 +287,7 @@ struct FollowerRecovery {
 async fn restart_during_workload(
     leader: &Daemon,
     leader_rpc: &GrpcClient,
+    control_rpc: &GrpcClient,
     mut follower: Daemon,
     follower_rpc: GrpcClient,
     mut progress: watch::Receiver<(usize, Hash)>,
@@ -298,6 +299,7 @@ async fn restart_during_workload(
             .expect("signed workload did not reach the restart point")
             .unwrap(),
     );
+    let pre_stop = follower_rpc.get_block_dag_info().await.unwrap();
     let stopping = Instant::now();
     follower_rpc.disconnect().await.unwrap();
     drop(follower_rpc);
@@ -309,7 +311,12 @@ async fn restart_during_workload(
     let follower_rpc = follower.start().await;
     let reopen_time = stopping.elapsed();
     assert!(follower_rpc.get_connected_peer_info().await.unwrap().peer_info.is_empty());
-    let reopened_sink = follower_rpc.get_block_dag_info().await.unwrap().sink;
+    let reopened = follower_rpc.get_block_dag_info().await.unwrap();
+    assert!(reopened.virtual_daa_score >= pre_stop.virtual_daa_score, "reopen lost the last observed follower state");
+    let reopened_sink = reopened.sink;
+    let persisted = follower_rpc.get_virtual_chain_from_block(pre_stop.sink, false, None).await.unwrap();
+    assert!(persisted.removed_chain_block_hashes.is_empty());
+    assert_eq!(persisted.added_chain_block_hashes.last().copied().unwrap_or(pre_stop.sink), reopened_sink);
     let (last_offline, target) =
         *tokio::time::timeout(Duration::from_secs(30), progress.wait_for(|(count, _)| *count >= first_offline + UNAVAILABLE_BLOCKS))
             .await
@@ -319,21 +326,12 @@ async fn restart_during_workload(
     let expected = leader_rpc.get_virtual_chain_from_block(reopened_sink, false, None).await.unwrap();
     assert!(expected.removed_chain_block_hashes.is_empty());
     let expected_end = expected.added_chain_block_hashes.iter().position(|hash| *hash == target).unwrap();
+    let expected_prefix = &expected.added_chain_block_hashes[..=expected_end];
+    wait_for_selected_prefix(control_rpc, reopened_sink, expected_prefix).await;
+    assert_eq!(leader_rpc.get_connected_peer_info().await.unwrap().peer_info.len(), 1);
     let reconnecting = Instant::now();
     connect(leader, &follower_rpc).await;
-    tokio::time::timeout(Duration::from_secs(30), async {
-        loop {
-            let chain = follower_rpc.get_virtual_chain_from_block(reopened_sink, false, None).await.unwrap();
-            assert!(chain.removed_chain_block_hashes.is_empty());
-            if let Some(end) = chain.added_chain_block_hashes.iter().position(|hash| *hash == target) {
-                assert_eq!(chain.added_chain_block_hashes[..=end], expected.added_chain_block_hashes[..=expected_end]);
-                return;
-            }
-            tokio::time::sleep(SAMPLE_INTERVAL).await;
-        }
-    })
-    .await
-    .expect("restarted follower did not recover the exact signed-load prefix while mining");
+    wait_for_selected_prefix(&follower_rpc, reopened_sink, expected_prefix).await;
     let observed_at = progress.borrow().0;
     let recovery_time = reconnecting.elapsed();
     (
@@ -341,6 +339,22 @@ async fn restart_during_workload(
         follower_rpc,
         FollowerRecovery { first_offline, last_offline, observed_at, reopened_sink, target, reopen_time, recovery_time },
     )
+}
+
+async fn wait_for_selected_prefix(client: &GrpcClient, anchor: Hash, expected: &[Hash]) {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let chain = client.get_virtual_chain_from_block(anchor, false, None).await.unwrap();
+            assert!(chain.removed_chain_block_hashes.is_empty());
+            if chain.added_chain_block_hashes.len() >= expected.len() {
+                assert_eq!(&chain.added_chain_block_hashes[..expected.len()], expected);
+                return;
+            }
+            tokio::time::sleep(SAMPLE_INTERVAL).await;
+        }
+    })
+    .await
+    .expect("peer did not select the expected signed-load prefix while mining");
 }
 
 async fn run_workload(workload: Workload) {
@@ -427,7 +441,7 @@ async fn run_workload(workload: Workload) {
         assert!(!workload.observe_mempools, "normal sampler assumes a live follower RPC");
         let (work, (follower, follower_rpc, recovery)) = tokio::join!(
             paced_work,
-            restart_during_workload(&leader, &leader_rpc, follower, follower_rpc, progress_rx)
+            restart_during_workload(&leader, &leader_rpc, &submitter_rpc, follower, follower_rpc, progress_rx)
         );
         (work, follower, follower_rpc, Some(recovery))
     } else {
