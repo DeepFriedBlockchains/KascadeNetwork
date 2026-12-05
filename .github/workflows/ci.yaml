@@ -156,7 +156,7 @@ jobs:
             2>&1 | tee fresh-issuance-replay.log
           {
             printf 'source_sha=%s\n' "$GITHUB_SHA"
-            grep -m 1 '^fresh_issuance_replay ' fresh-issuance-replay.log
+            grep -m 1 '^[[:space:]]*fresh_issuance_replay ' fresh-issuance-replay.log | sed 's/^[[:space:]]*//'
           } > fresh-issuance-replay.txt
 
       - name: Upload fresh history replay evidence
