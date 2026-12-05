@@ -39,6 +39,7 @@ struct SubmissionSample {
 #[derive(Default)]
 struct MempoolSamples {
     first_seen: HashMap<Hash, Instant>,
+    depth: Vec<(Instant, usize)>,
     peak: usize,
     samples: usize,
 }
@@ -103,6 +104,7 @@ async fn observe_mempools(nodes: [&GrpcClient; 3], samples: &mut [MempoolSamples
         for (sample, entries) in samples.iter_mut().zip([entries.0, entries.1, entries.2]) {
             let entries = entries.unwrap();
             sample.peak = sample.peak.max(entries.len());
+            sample.depth.push((observed, entries.len()));
             sample.samples += 1;
             for entry in entries {
                 let transaction = Transaction::try_from(entry.transaction).unwrap();
@@ -212,6 +214,13 @@ async fn phase6_measures_10000_native_signed_spends_at_100_offered_tps() {
         .await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "dedicated sustained 250 TPS native signed offer and evidence gate"]
+async fn phase6_measures_5000_native_signed_spends_at_250_offered_tps() {
+    run_workload(Workload { blocks: 300, spends: 5_000, spends_per_wave: 100, observe_mempools: true, measure_mass_and_disk: true })
+        .await;
+}
+
 async fn run_workload(workload: Workload) {
     kaspa_alloc::init_allocator_with_default_settings();
     let temp = tempfile::tempdir().unwrap();
@@ -316,9 +325,18 @@ async fn run_workload(workload: Workload) {
                 propagation.len(),
                 latency_us(propagation),
             );
+            for (observed, depth) in sample.depth {
+                let elapsed_us = observed.duration_since(start).as_micros();
+                println!("phase6_native_signed_throughput_backlog node={name} elapsed_us={elapsed_us} depth={depth}");
+            }
         }
     }
 
+    // The child that settles the final measured block must also respect the
+    // minimum mining-start interval, even though it is outside the BPS window.
+    let closing_deadline = native.last().unwrap().started + BLOCK_INTERVAL;
+    sleep_until(closing_deadline).await;
+    assert!(Instant::now() >= closing_deadline);
     let tip = submit_native_block(&leader_rpc, &miner, false).await;
     let fanout_started = Instant::now();
     // Use the accepted next block as the fee-settlement observation, then
