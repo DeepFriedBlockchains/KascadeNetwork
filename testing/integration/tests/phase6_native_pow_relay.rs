@@ -689,6 +689,199 @@ async fn authority_integration_native_pow_reverses_adjustment_after_reopen() {
     second.shutdown();
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "dedicated signed native difficulty transition gate"]
+async fn phase6_native_signed_spends_settle_across_difficulty_transitions() {
+    use kaspa_consensus_core::config::params::BlockrateParams;
+    use tokio::time::{Instant, sleep_until};
+
+    kaspa_alloc::init_allocator_with_default_settings();
+    const WINDOW: usize = 8;
+    const FAST_BLOCKS: usize = WINDOW + 2;
+    const LAST_SIGNED: usize = FAST_BLOCKS + WINDOW;
+    const MATURITY: u64 = 2;
+    const MIN_START_GAP: Duration = Duration::from_millis(200);
+    let directory = tempfile::tempdir().unwrap();
+    let profile = directory.path().join("native-signed-retarget.json");
+    let mut blockrate = BlockrateParams::new::<5>();
+    blockrate.difficulty_sample_rate = 1;
+    blockrate.coinbase_maturity = MATURITY;
+    let target_interval = blockrate.target_time_per_block;
+    // The RPC sync rule allows only a quarter of this shortened DAA window
+    // as sink age. Keep the hardening phase close to the wall-clock floor and
+    // pace the easing phase at its longer header interval.
+    let fast_interval = target_interval * 39 / 40;
+    let slow_interval = target_interval * 5 / 4;
+    let overrides = serde_json::json!({
+        "skip_proof_of_work": false,
+        "shielded_coinbase": false,
+        "difficulty_window_size": WINDOW,
+        "min_difficulty_window_size": WINDOW,
+        "blockrate": blockrate,
+    });
+    std::fs::write(&profile, serde_json::to_vec(&overrides).unwrap()).unwrap();
+
+    let args = Args { utxoindex: true, ..native_simnet_args(&profile) };
+    let mut leader = loopback_daemon(args.clone());
+    let mut first = loopback_daemon(args.clone());
+    let mut second = loopback_daemon(args);
+    let leader_rpc = leader.start().await;
+    let first_rpc = first.start().await;
+    let second_rpc = second.start().await;
+    let nodes = [&leader_rpc, &first_rpc, &second_rpc];
+    connect(&leader, &first_rpc).await;
+    connect(&leader, &second_rpc).await;
+    wait_for_peer_count(&leader_rpc, 2).await;
+
+    let key = secp256k1::Keypair::from_seckey_slice(secp256k1::SECP256K1, &[9; 32]).unwrap();
+    let recipient = secp256k1::Keypair::from_seckey_slice(secp256k1::SECP256K1, &[12; 32]).unwrap();
+    let miner = Address::new(leader.network.into(), Version::PubKey, &key.x_only_public_key().0.serialize());
+    let destination = Address::new(leader.network.into(), Version::PubKey, &recipient.x_only_public_key().0.serialize());
+    let fee = fee::calc_for_plain_standard_tx(1, 1);
+    let params = &SIMNET_PARAMS;
+    let coinbase = CoinbaseManager::new(
+        params.coinbase_payload_script_public_key_max_len,
+        params.max_coinbase_payload_len,
+        params.deflationary_phase_daa_score,
+        params.pre_deflationary_phase_base_subsidy,
+        params.bps_history(),
+        params.toccata_activation,
+        params.dev_fee_permille,
+        params.dev_fee_recipient,
+        params.dev_fee_accrual_activation,
+        params.dev_fee_payout_interval,
+    );
+    let genesis = &params.genesis;
+    let mut timestamp = genesis.timestamp;
+    let mut previous = genesis.hash;
+    let mut samples: Vec<(u64, u32)> = Vec::new();
+    let mut hashes = Vec::new();
+    let mut funding = Vec::new();
+    let mut spends = Vec::new();
+    let mut last_signed_subsidy = None;
+    let mut previous_start = None;
+
+    for index in 0..=LAST_SIGNED + 1 {
+        let expected_bits = if index < WINDOW {
+            genesis.bits
+        } else {
+            // Linear ancestry with every header sampled. The oldest sample
+            // contributes to the time span, but not the average target.
+            let window = &samples[index - WINDOW..index];
+            let span = window[WINDOW - 1].0 - window[0].0;
+            let total: Uint320 = window[1..].iter().map(|(_, bits)| Uint320::from(Uint256::from_compact_target_bits(*bits))).sum();
+            let count = (WINDOW - 1) as u64;
+            let target = (total / count) * span / (target_interval * count);
+            Uint256::try_from(target.min(Uint320::from(params.max_difficulty_target))).unwrap().compact_target_bits()
+        };
+
+        if index == WINDOW {
+            funding = utils::fetch_spendable_utxos(&leader_rpc, miner.clone(), MATURITY)
+                .await
+                .into_iter()
+                .filter(|(_, entry)| entry.is_coinbase)
+                .take(4)
+                .collect();
+            assert_eq!(funding.len(), 4);
+        }
+        let signed = if [WINDOW, FAST_BLOCKS - 1, FAST_BLOCKS, LAST_SIGNED].contains(&index) {
+            assert!(
+                leader_rpc.get_server_info().await.unwrap().is_synced,
+                "signed submission requires a recent sink at sample {index}, previous timestamp {timestamp}"
+            );
+            let (input, entry) = funding.pop().unwrap();
+            let tx = signed_spend(input, entry, &destination, key, fee);
+            assert_eq!(leader_rpc.submit_transaction((&tx).into(), false).await.unwrap(), tx.id());
+            let entry = leader_rpc.get_mempool_entry(tx.id(), false, false).await.unwrap();
+            assert!(!entry.is_orphan);
+            assert_eq!(entry.fee, fee);
+            Some((input, tx))
+        } else {
+            None
+        };
+
+        let header_interval = if index < FAST_BLOCKS { fast_interval } else { slow_interval };
+        let start_gap = MIN_START_GAP.max(Duration::from_millis(header_interval));
+        if let Some(start) = previous_start {
+            sleep_until(start + start_gap).await;
+        }
+        let started = Instant::now();
+        if let Some(start) = previous_start {
+            assert!(started.duration_since(start) >= MIN_START_GAP);
+        }
+        previous_start = Some(started);
+        let mut block = leader_rpc.get_block_template(miner.clone(), vec![]).await.unwrap().block;
+        assert_eq!(block.header.parents_by_level[0], [previous]);
+        assert_eq!(block.header.bits, expected_bits, "incorrect target at sample {index}");
+        if let Some(subsidy) = last_signed_subsidy.take() {
+            assert_eq!(block.transactions[0].outputs.iter().map(|output| output.value).sum::<u64>(), subsidy + fee);
+        }
+        if let Some((input, tx)) = signed {
+            assert_eq!(block.transactions.len(), 2);
+            let included = Transaction::try_from(block.transactions[1].clone()).unwrap();
+            assert_eq!(included.id(), tx.id());
+            assert_eq!(included.inputs[0].signature_script, tx.inputs[0].signature_script);
+            last_signed_subsidy = Some(coinbase.deserialize_coinbase_payload(&block.transactions[0].payload).unwrap().subsidy);
+            spends.push((input, TransactionOutpoint::new(tx.id(), 0), tx.outputs[0].value));
+        } else {
+            assert_eq!(block.transactions.len(), 1);
+        }
+        if index == 0 {
+            timestamp = block.header.timestamp;
+            assert!(timestamp > genesis.timestamp);
+        } else {
+            timestamp += header_interval;
+        }
+        block.header.timestamp = timestamp;
+        let hash = solve_native_block(&mut block);
+        submit_solved_block(&leader_rpc, block, hash).await;
+        for node in [&first_rpc, &second_rpc] {
+            wait_for_sink(node, hash).await;
+            let accepted = node.get_block(hash, false).await.unwrap();
+            assert_eq!(accepted.header.bits, expected_bits);
+            assert_eq!(accepted.header.timestamp, timestamp);
+        }
+        samples.push((timestamp, expected_bits));
+        hashes.push(hash);
+        previous = hash;
+    }
+
+    let fast_target = Uint256::from_compact_target_bits(samples[FAST_BLOCKS - 1].1);
+    let eased_target = Uint256::from_compact_target_bits(samples[LAST_SIGNED].1);
+    assert!(fast_target < Uint256::from_compact_target_bits(genesis.bits));
+    assert!(eased_target > fast_target, "the slower header window must ease difficulty");
+    assert_eq!(spends.len(), 4);
+    assert!(funding.is_empty() && last_signed_subsidy.is_none());
+    let reference = leader_rpc.get_block_dag_info().await.unwrap();
+    for node in nodes {
+        let dag = node.get_block_dag_info().await.unwrap();
+        assert_eq!(dag.virtual_daa_score, reference.virtual_daa_score);
+        assert_eq!(dag.pruning_point_hash, reference.pruning_point_hash);
+        let chain = node.get_virtual_chain_from_block(genesis.hash, false, None).await.unwrap();
+        assert!(chain.removed_chain_block_hashes.is_empty());
+        assert_eq!(chain.added_chain_block_hashes, hashes);
+        for &(input, output, amount) in &spends {
+            let settled = settled_output(node, &miner, &destination, input, output).await;
+            assert_eq!(settled.amount, amount);
+            assert!(!settled.is_coinbase);
+        }
+        assert!(node.get_mempool_entries(false, false).await.unwrap().is_empty());
+        node.disconnect().await.unwrap();
+    }
+    println!(
+        "phase6_native_mixed_retarget blocks={} settled={} genesis_bits={:08x} hard_bits={:08x} eased_bits={:08x} mining_start_floor_ms={} tip={previous}",
+        hashes.len(),
+        spends.len(),
+        genesis.bits,
+        samples[FAST_BLOCKS - 1].1,
+        samples[LAST_SIGNED].1,
+        MIN_START_GAP.as_millis(),
+    );
+    second.shutdown();
+    first.shutdown();
+    leader.shutdown();
+}
+
 fn loopback_daemon(mut args: Args) -> Daemon {
     Daemon::fill_args_with_random_ports(&mut args);
     let loopback = |address: ContextualNetAddress| ContextualNetAddress::loopback().with_port(address.normalize(0).port);
