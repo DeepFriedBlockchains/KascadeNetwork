@@ -1,5 +1,17 @@
 # KASCADE public development handoff
 
+## December 4 continued qualification
+
+| Gate | Exact result |
+| --- | --- |
+| Combined operational candidate | [#155](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/155) at `b79f5dd25b09e694919f4418a7043a8dfa8a097f` passed [8/8](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47406265986). The [package](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47406265858/artifacts/15881730680) passed actual native mining and same-directory reopen. It reports inherited Simnet at a 100 ms target. |
+| Hard-exit relay | [#144](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/144) at `e7a42dc2d7b2e5a9ebe3599079a66de5a445cf94` passed [8/8](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47406219501), including the SIGKILL and exact recovery gate. Port only the focused fixture onto the unified candidate. |
+| 10,000 signed spends | [#156](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/156) passed [8/8](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47406316400). 100.045726 RPC-accepted, 99.561234 included and 99.381317 settled TPS, 841.879 ms p95 settlement, zero rejected. |
+| 250 offered TPS | [#153](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/153) passed [8/8](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47406152646). Short five-wave workload: 279.551551 accepted, 222.475169 included and 206.060628 settled TPS, 855.694 ms p95, zero rejected. [#160](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/160) measures sustained per-node backlog and drain. |
+| 5 BPS controlled pacing | [#158](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/158) passed [8/8](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47406418312), settling 160 signed spends over 400 blocks per sample. Guarded mining-start cadence 4.999999499 BPS and observed minimum start gap 200 ms. [#161](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/161) checks the separately generated 200 ms operator profile. [#162](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/162) adds controlled difficulty-transition testing. |
+
+Sustained throughput and physical qualification remain workload and topology dependent. Public network activation and production issuance remain disabled.
+
 Updated December 4, 2026.
 
 ## December 4 qualification checkpoint
