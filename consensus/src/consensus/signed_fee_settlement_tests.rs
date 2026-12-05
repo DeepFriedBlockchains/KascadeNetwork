@@ -20,7 +20,7 @@ use kaspa_consensus_core::{
 use kaspa_database::prelude::{ConnBuilder, DeferredDbBatch};
 use kaspa_hashes::Hash;
 use kaspa_txscript::pay_to_address_script;
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
 
 const CAP: u64 = 2_900_000_000_000_000_000;
 
@@ -279,9 +279,12 @@ async fn locally_attributed_issuance_replay_replaces_a_selected_spend_fork() {
 
     // Replay from genesis on a new database using only the winning block bodies and headers.
     history.extend(winning_branch);
+    let startup_started = Instant::now();
     let receiver = TestConsensus::new(&config);
     let receiver_workers = receiver.init();
     assert_eq!(receiver.get_sink(), genesis);
+    let startup = startup_started.elapsed();
+    let replay_started = Instant::now();
     let mut receiver_path = vec![genesis];
     let mut receiver_claims = Vec::new();
     for block in &history {
@@ -291,13 +294,27 @@ async fn locally_attributed_issuance_replay_replaces_a_selected_spend_fork() {
         }
         receiver_claims.extend(attributed.claims);
     }
+    let replay = replay_started.elapsed();
     assert_eq!(receiver_path, path_b);
     assert!(checkpoint_b.minted > 0);
+    let checkpoint_started = Instant::now();
     let receiver_checkpoint =
         IssuanceCheckpoint::derive_from_claims(genesis, tip_b.hash(), CAP, &receiver_path, &receiver_claims).unwrap();
+    let checkpoint = checkpoint_started.elapsed();
     assert_eq!(receiver_checkpoint, checkpoint_b);
     assert_eq!(receiver_checkpoint.commitment(), checkpoint_b.commitment());
     receiver.shutdown(receiver_workers);
+    println!(
+        "fresh_issuance_replay blocks={} claims={} startup_us={} replay_us={} checkpoint_us={} genesis={} tip={} digest={}",
+        history.len(),
+        receiver_claims.len(),
+        startup.as_micros(),
+        replay.as_micros(),
+        checkpoint.as_micros(),
+        genesis,
+        tip_b.hash(),
+        receiver_checkpoint.commitment()
+    );
 
     main.shutdown(main_workers);
     fork.shutdown(fork_workers);
