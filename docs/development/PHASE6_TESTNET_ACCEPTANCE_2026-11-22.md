@@ -1,5 +1,17 @@
 # KASCADE testnet acceptance
 
+## December 5 exact qualification
+
+| Gate | Verified evidence |
+| --- | --- |
+| Sustained 250 offered TPS | [#160](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/160) at `a97a0b7b2dd2c42896661393198d35b8fa8da9ca` passed 8/8. All 5,000 spends settled, zero rejected. 251.762339 submitted, 251.746189 accepted, 247.493870 included and 245.318123 settled TPS. Settlement p50/p95/p99 601.951/838.939/904.882 ms. Four measured stable windows and all three mempools drained. [Evidence](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47464217625/artifacts/15910387338) |
+| Opt-in native profile | [#161](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/161) passed 8/8 plus binary smoke. The [200 ms archive](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47464239809/artifacts/15909575452) independently passed checksum and executable validation, native acceptance and same-directory reopen. Physical testing remains open. |
+| Unified hard-exit | [#163](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/163) passed 8/8 with exact ordered recovery of 40 native blocks. [Evidence](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47464461295/artifacts/15909679189) |
+| Combined successor | [#165](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/165) at `364d70829f53a9a05da226c76009afb2623bae19` combines #161 and #163. Exact qualification pending. |
+| Historical issuance | [#164](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/164) focused test passed. `14c27f3` corrects rustfmt only and [replacement CI](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/47502595600) is pending. Restart, prune advancement and branch replacement are separate tests. |
+
+The physical cohort requires independent replay from genesis and three approved physical hosts. Production issuance, public activation and any migration anchor remain gated.
+
 ## December 4 continued qualification
 
 | Gate | Exact result |
