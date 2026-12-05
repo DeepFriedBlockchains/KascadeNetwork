@@ -2683,6 +2683,40 @@ impl VirtualStateProcessor {
         self.finish_verified_ibd_import_with_issuance(token, proof, child, None)
     }
 
+    /// Check the proposed coinbase field against independent replay in Simnet fixtures.
+    #[cfg(test)]
+    pub(crate) fn verify_preview_selected_parent_issuance(
+        &self,
+        child: &kaspa_consensus_core::block::Block,
+        selected_parent: Hash,
+        supply_cap: u64,
+        checkpoint: &kaspa_consensus_core::issuance_checkpoint::IssuanceCheckpoint,
+    ) -> kaspa_database::prelude::StoreResult<()> {
+        use kaspa_consensus_core::issuance_checkpoint::{ISSUANCE_COMMITMENT_FIELD_SIZE, IssuanceCommitmentField};
+
+        let selected = self.selected_chain_store.read();
+        let (_, tip) = selected.get_tip()?;
+        if child.hash() != tip {
+            return Err(StoreError::DataInconsistency("issuance preview child is not the selected tip".into()));
+        }
+        let coinbase =
+            super::import_shielded_readiness::authenticated_selected_child_coinbase(&self.db, selected_parent, child, tip)?;
+        let data = self
+            .coinbase_manager
+            .deserialize_coinbase_payload(&coinbase.payload)
+            .map_err(|error| StoreError::DataInconsistency(format!("invalid issuance preview coinbase: {error:?}")))?;
+        let field = data
+            .miner_data
+            .extra_data
+            .get(..ISSUANCE_COMMITMENT_FIELD_SIZE)
+            .ok_or_else(|| StoreError::DataInconsistency("missing complete issuance preview field".into()))?;
+        let field = IssuanceCommitmentField::decode(field)
+            .map_err(|error| StoreError::DataInconsistency(format!("invalid issuance preview field: {error:?}")))?;
+        field
+            .verify_checkpoint(self.genesis.hash, selected_parent, supply_cap, checkpoint)
+            .map_err(|error| StoreError::DataInconsistency(format!("invalid issuance preview commitment: {error:?}")))
+    }
+
     /// With issuance required, missing replay cannot publish readiness.
     pub(super) fn finish_verified_ibd_import_with_issuance(
         &self,
