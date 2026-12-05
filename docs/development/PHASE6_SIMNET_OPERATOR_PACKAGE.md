@@ -75,6 +75,23 @@ python3 scripts/phase6-simnet/smoke-miner-reopen.py \
 
 ## Three-host qualification procedure
 
+### Host and archive preflight
+
+The verified Linux x86-64 archive in Actions run 47406265858 contains dynamically linked ELF binaries. Its daemon references GLIBC_2.38 and GLIBCXX_3.4.30, and its miner references GLIBC_2.34. Check those requirements for the actual archive on every host. ARM hardware requires a separately built and qualified archive.
+
+After verifying the outer archive checksum and inner `SHA256SUMS`, retain `BUILD-PROVENANCE.txt` and record each host's CPU model, RAM, kernel and distribution, storage device and free space, link interface and negotiated speed. For a pull-request build, the provenance commit can be the CI-generated merge checkout. Record both that commit and the approved PR head, with the workflow run that ties them together. Use the trusted extracted binaries for loader checks.
+
+```sh
+uname -m
+getconf GNU_LIBC_VERSION
+ldd -v bin/kaspad
+ldd -v bin/zkas-miner
+```
+
+A missing runtime library, mismatched architecture or failed local daemon profile blocks that host until a compatible archive or host is available. A short same-host smoke can establish local startup before scheduling all three hosts. Physical recovery and resource measurements depend on the actual host and network.
+
+### Startup, outage and recovery
+
 Before the window, record the three physical hosts, assigned lab interfaces and P2P IPs, package checksums, pinned source commit and effective profile outputs. Confirm the host clocks agree before comparing logs. Keep RPC local to each host. Use the profile's P2P bind address and target interval in the report. The native package inherits the Simnet block rate. The 10 BPS inherited profile covers physical operator and recovery checks, while the separate native 5 BPS gate requires an explicitly qualified 5 BPS profile.
 
 The packaged followers use `--connect`, which disables their inbound P2P listeners. Confirm the seed is listening on its lab interface before starting either follower. In the seed's local `ss -lnt` output, look for its configured P2P address and port. The followers are leaves and both dial the seed. Keep the seed's peer set limited to the two approved hosts through the lab network policy. Avoid reusing a database concurrently when moving the seed between the loopback bootstrap and its private interface.
@@ -87,5 +104,21 @@ For each drill, use a stable starting anchor captured on all three hosts with th
 2. **Temporary P2P outage with B running.** Apply an approved, reversible isolation rule on the lab interface for only the A–B P2P flow in both directions. Preserve B's local RPC and the A–C link. Record rule application, its counters or equivalent isolation evidence, and the time it is removed. Mine another bounded batch while isolated. Record that B's DAG snapshot remains on the anchor and C continues tracking A. TCP peer status may lag a packet drop, so use the isolation counters and stalled tip to establish the outage. Restore the A–B path and record B's first exact convergence while leaving its daemon and database in place.
 
 Freeze the reference tip for each drill by pausing the miner. Query `GetVirtualChainFromBlock` on each host with `startHash` set to that drill's recorded anchor and `includeAcceptedTransactionIds` false. Require an empty `removedChainBlockHashes` list and byte-for-byte agreement of `addedChainBlockHashes` in low-to-high order with the seed's accepted selected-chain reference. Require exact agreement on the final selected tip, DAA score and pruning-point hash. Record the restored topology and one subsequent block relayed to both followers.
+
+### Operator captures
+
+On each host, set `LAB_IFACE` to the approved interface, `NODE_PID` to that host's daemon PID, and `DATA_DIR` to its active database directory. Capture the stage label, UTC timestamp and command output before mining, immediately before and after each outage or restart, and at final convergence. Use the same host and interface for counter deltas. Record PIDs before and after a restart separately.
+
+```sh
+date -u +%FT%T.%NZ
+ip -br address show dev "$LAB_IFACE"
+ip -s link show dev "$LAB_IFACE"
+ss -lnt
+ss -nt
+ps -p "$NODE_PID" -o pid,etimes,%cpu,rss,nlwp
+df -Pk "$DATA_DIR"
+```
+
+The process CPU value is lifetime-averaged. Keep per-stage daemon performance logs for interval-level measurements. Interface counters include other traffic on that interface, so attribute test traffic only on a dedicated link or from separately scoped P2P counters. Record storage usage at stable boundaries, and keep loss-rule counters in addition to interface totals.
 
 Keep the raw peer and selected-chain RPC captures, DAG snapshots, node and miner logs, outage timestamps and rule counters alongside the profiles, host mapping and archive checksums. The DAG snapshot command covers the tip and DAA evidence. Arrange a local gRPC observer for the peer and ordered-chain RPCs before starting the window. Record convergence timing on the affected host or from synchronized operator timestamps. Archive failed stages and stop qualification on unexplained divergence.
