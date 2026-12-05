@@ -29,7 +29,7 @@ Use one verified archive and its checksum on all three hosts. Actions run 474642
 
 Extract the archives into separate directories and use fresh data for each profile. Both share the Simnet identity and genesis. Use separate lab networks or separate rehearsal windows and stop all processes from the prior profile before changing profiles.
 
-The 5 BPS profile also changes the inherited block-derived sampling, coinbase maturity and pruning settings. It retains the inherited Simnet reward settings outside the blockrate structure. Its single-process smoke checks archive operation and startup. Report physical continuity, observed accepted BPS, and issuance qualification as separate results.
+The 5 BPS profile also changes the inherited block-derived sampling, coinbase maturity and pruning settings. It retains the inherited Simnet reward settings outside the blockrate structure. Its single-node loopback smoke checks archive operation and startup. Report physical continuity, observed accepted BPS, and issuance qualification as separate results.
 
 ## Loopback and physical rehearsal
 
