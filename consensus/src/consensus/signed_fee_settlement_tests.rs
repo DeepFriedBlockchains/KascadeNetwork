@@ -279,7 +279,12 @@ async fn locally_attributed_issuance_replay_replaces_a_selected_spend_fork() {
 
     // Replay from genesis on a new database using only the winning block bodies and headers.
     history.extend(winning_branch);
-    let receiver = TestConsensus::new(&config);
+    let receiver_directory = kaspa_database::utils::get_kaspa_tempdir();
+    let open_receiver_db =
+        || ConnBuilder::default().with_files_limit(10).with_db_path(receiver_directory.path().to_owned()).build().unwrap();
+    let receiver_db = open_receiver_db();
+    let (sender, _receiver) = async_channel::unbounded();
+    let receiver = TestConsensus::with_db(receiver_db.clone(), &config, sender);
     let receiver_workers = receiver.init();
     assert_eq!(receiver.get_sink(), genesis);
     let mut receiver_path = vec![genesis];
@@ -297,6 +302,20 @@ async fn locally_attributed_issuance_replay_replaces_a_selected_spend_fork() {
         IssuanceCheckpoint::derive_from_claims(genesis, tip_b.hash(), CAP, &receiver_path, &receiver_claims).unwrap();
     assert_eq!(receiver_checkpoint, checkpoint_b);
     assert_eq!(receiver_checkpoint.commitment(), checkpoint_b.commitment());
+    {
+        let selected = receiver.storage.selected_chain_store.read();
+        let replay = LocalIssuanceReplay {
+            network_genesis: genesis,
+            supply_cap: CAP,
+            selected_path: &receiver_path,
+            claims: &receiver_claims,
+            releases: &[],
+        };
+        let store = DbIssuanceCheckpoint::new(receiver_db.clone());
+        let mut batch = DeferredDbBatch::new(receiver_db.clone());
+        store.stage_retained_replay_checkpoint(&mut batch, &selected, replay, &receiver_checkpoint).unwrap();
+        batch.commit().unwrap();
+    }
 
     // The producer places the field after the payout script and before its own data.
     // The receiver validates the child and checks it against independent parent replay.
@@ -315,6 +334,66 @@ async fn locally_attributed_issuance_replay_replaces_a_selected_spend_fork() {
             .is_err()
     );
     receiver.shutdown(receiver_workers);
+    drop(receiver);
+    drop(receiver_db);
+
+    let receiver_db = open_receiver_db();
+    let (sender, _receiver) = async_channel::unbounded();
+    let reopened_config = config.to_builder().skip_adding_genesis().build();
+    let reopened_receiver = TestConsensus::with_db(receiver_db.clone(), &reopened_config, sender);
+    let retained = {
+        let selected = reopened_receiver.storage.selected_chain_store.read();
+        DbIssuanceCheckpoint::new(receiver_db).load_retained_replay_checkpoint(&selected, genesis, tip_b.hash(), CAP).unwrap()
+    };
+    assert_eq!(retained, receiver_checkpoint);
+    let persisted_carrier = reopened_receiver.get_block(carrier.hash()).unwrap();
+    let reopened_processor = &reopened_receiver.virtual_processor;
+    reopened_processor.verify_preview_selected_parent_issuance(&persisted_carrier, tip_b.hash(), CAP, &retained).unwrap();
+
+    // A longer valid branch changes the selected child and its parent accounting.
+    let replacement_producer = TestConsensus::new(&config);
+    let replacement_workers = replacement_producer.init();
+    let mut alternate_path = vec![genesis];
+    let mut alternate_claims = Vec::new();
+    for block in &history {
+        let attributed = validate_and_attribute_selected_block(&replacement_producer, &mut alternate_path, block).await;
+        alternate_claims.extend(attributed.claims);
+    }
+    let (replacement_parent, settlement) = append_selected_block(&replacement_producer, &miner, &mut alternate_path, vec![]).await;
+    alternate_claims.extend(settlement.claims);
+    let parent_hash = replacement_parent.hash();
+    let branch_checkpoint =
+        IssuanceCheckpoint::derive_from_claims(genesis, parent_hash, CAP, &alternate_path, &alternate_claims).unwrap();
+    let replacement_field = IssuanceCommitmentField::from_checkpoint(&branch_checkpoint).encode().to_vec();
+    let replacement_miner = MinerData::new(miner.script_public_key.clone(), replacement_field);
+    let (replacement_child, _) = append_selected_block(&replacement_producer, &replacement_miner, &mut alternate_path, vec![]).await;
+    replacement_producer.shutdown(replacement_workers);
+
+    let reopened_workers = reopened_receiver.init();
+    // The equal-work parent may remain pending until the longer branch wins selection.
+    let parent_task = reopened_receiver.validate_and_insert_block(replacement_parent.clone());
+    assert!(parent_task.virtual_state_task.await.unwrap().is_utxo_valid_or_pending());
+    let child_task = reopened_receiver.validate_and_insert_block(replacement_child.clone());
+    assert_eq!(child_task.virtual_state_task.await.unwrap(), StatusUTXOValid);
+    assert_eq!(reopened_receiver.get_block_status(parent_hash), Some(StatusUTXOValid));
+    assert_eq!(reopened_receiver.get_sink(), replacement_child.hash());
+    assert!(reopened_processor.verify_preview_selected_parent_issuance(&persisted_carrier, tip_b.hash(), CAP, &retained).is_err());
+    assert!(reopened_processor.verify_preview_selected_parent_issuance(&replacement_child, parent_hash, CAP, &retained).is_err());
+
+    let replay_receiver = TestConsensus::new(&config);
+    let replay_workers = replay_receiver.init();
+    let mut replay_path = vec![genesis];
+    let mut replay_claims = Vec::new();
+    history.push(replacement_parent);
+    for block in &history {
+        let attributed = validate_and_attribute_selected_block(&replay_receiver, &mut replay_path, block).await;
+        replay_claims.extend(attributed.claims);
+    }
+    let replayed = IssuanceCheckpoint::derive_from_claims(genesis, parent_hash, CAP, &replay_path, &replay_claims).unwrap();
+    assert_eq!(replayed, branch_checkpoint);
+    reopened_processor.verify_preview_selected_parent_issuance(&replacement_child, parent_hash, CAP, &replayed).unwrap();
+    replay_receiver.shutdown(replay_workers);
+    reopened_receiver.shutdown(reopened_workers);
 
     main.shutdown(main_workers);
     fork.shutdown(fork_workers);
