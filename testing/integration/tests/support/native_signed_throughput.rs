@@ -2,7 +2,10 @@ use super::*;
 use kaspa_consensus_core::{config::params::BlockrateParams, mass::MassCalculator};
 use std::collections::HashMap;
 use std::{fs, io};
-use tokio::time::{Instant, sleep_until};
+use tokio::{
+    sync::watch,
+    time::{Instant, sleep_until},
+};
 
 const MATURITY: u64 = 2;
 const BLOCK_INTERVAL: Duration = Duration::from_millis(200);
@@ -17,6 +20,7 @@ struct Workload {
     spends_per_wave: usize,
     observe_mempools: bool,
     measure_mass_and_disk: bool,
+    restart_follower: bool,
     early_wake_guard: bool,
 }
 
@@ -73,6 +77,7 @@ async fn mine_workload(
     spends_by_id: &HashMap<Hash, &Spend>,
     block_count: usize,
     early_wake_guard: bool,
+    progress: Option<&watch::Sender<(usize, Hash)>>,
 ) -> Vec<NativeBlockSample> {
     let mut native_blocks = Vec::with_capacity(block_count);
     let mut deadline = Instant::now();
@@ -106,6 +111,9 @@ async fn mine_workload(
             .collect::<Vec<_>>();
         let hash = submit_native_template(client, template).await;
         native_blocks.push(NativeBlockSample { hash, included, started, accepted: Instant::now(), deadline_lateness, active_wait });
+        if let Some(progress) = progress {
+            progress.send_replace((native_blocks.len(), hash));
+        }
     }
     native_blocks
 }
@@ -196,6 +204,7 @@ async fn phase6_measures_pipelined_native_signed_settlement_throughput() {
         spends_per_wave: 4,
         observe_mempools: false,
         measure_mass_and_disk: false,
+        restart_follower: false,
         early_wake_guard: false,
     })
     .await;
@@ -211,6 +220,7 @@ async fn phase6_measures_progressive_native_signed_settlement_throughput() {
         spends_per_wave: 16,
         observe_mempools: true,
         measure_mass_and_disk: false,
+        restart_follower: false,
         early_wake_guard,
     })
     .await;
@@ -227,6 +237,7 @@ async fn phase6_measures_500_native_signed_spends_at_100_offered_tps() {
         spends_per_wave: 40,
         observe_mempools: true,
         measure_mass_and_disk: true,
+        restart_follower: false,
         early_wake_guard: false,
     })
     .await;
@@ -242,9 +253,108 @@ async fn phase6_compares_sustained_native_mixed_pacing() {
         spends_per_wave: 1,
         observe_mempools: true,
         measure_mass_and_disk: true,
+        restart_follower: false,
         early_wake_guard,
     })
     .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "dedicated sustained native signed follower recovery gate"]
+async fn phase6_recovers_restarted_follower_during_sustained_native_signed_load() {
+    run_workload(Workload {
+        blocks: 400,
+        spends: 160,
+        spends_per_wave: 1,
+        observe_mempools: false,
+        measure_mass_and_disk: true,
+        restart_follower: true,
+        early_wake_guard: true,
+    })
+    .await;
+}
+
+struct FollowerRecovery {
+    first_offline: usize,
+    last_offline: usize,
+    observed_at: usize,
+    reopened_sink: Hash,
+    target: Hash,
+    reopen_time: Duration,
+    recovery_time: Duration,
+}
+
+async fn restart_during_workload(
+    leader: &Daemon,
+    leader_rpc: &GrpcClient,
+    control_rpc: &GrpcClient,
+    mut follower: Daemon,
+    follower_rpc: GrpcClient,
+    mut progress: watch::Receiver<(usize, Hash)>,
+) -> (Daemon, GrpcClient, FollowerRecovery) {
+    const UNAVAILABLE_BLOCKS: usize = 20;
+    drop(
+        tokio::time::timeout(Duration::from_secs(30), progress.wait_for(|(count, _)| *count >= 40))
+            .await
+            .expect("signed workload did not reach the restart point")
+            .unwrap(),
+    );
+    let pre_stop = follower_rpc.get_block_dag_info().await.unwrap();
+    let stopping = Instant::now();
+    follower_rpc.disconnect().await.unwrap();
+    drop(follower_rpc);
+    // Joining the daemon's worker threads on the blocking pool lets the
+    // paced workload keep running while the original data directory closes.
+    follower = tokio::task::spawn_blocking(move || follower.restart(10)).await.unwrap();
+    wait_for_peer_count(leader_rpc, 1).await;
+    let first_offline = progress.borrow().0;
+    let follower_rpc = follower.start().await;
+    let reopen_time = stopping.elapsed();
+    assert!(follower_rpc.get_connected_peer_info().await.unwrap().peer_info.is_empty());
+    let reopened = follower_rpc.get_block_dag_info().await.unwrap();
+    assert!(reopened.virtual_daa_score >= pre_stop.virtual_daa_score, "reopen lost the last observed follower state");
+    let reopened_sink = reopened.sink;
+    let persisted = follower_rpc.get_virtual_chain_from_block(pre_stop.sink, false, None).await.unwrap();
+    assert!(persisted.removed_chain_block_hashes.is_empty());
+    assert_eq!(persisted.added_chain_block_hashes.last().copied().unwrap_or(pre_stop.sink), reopened_sink);
+    let (last_offline, target) =
+        *tokio::time::timeout(Duration::from_secs(30), progress.wait_for(|(count, _)| *count >= first_offline + UNAVAILABLE_BLOCKS))
+            .await
+            .expect("signed workload did not produce the offline suffix")
+            .unwrap();
+    assert!(follower_rpc.get_block(target, false).await.is_err(), "offline follower already has the recovery target");
+    let expected = leader_rpc.get_virtual_chain_from_block(reopened_sink, false, None).await.unwrap();
+    assert!(expected.removed_chain_block_hashes.is_empty());
+    let expected_end = expected.added_chain_block_hashes.iter().position(|hash| *hash == target).unwrap();
+    let expected_prefix = &expected.added_chain_block_hashes[..=expected_end];
+    wait_for_selected_prefix(control_rpc, reopened_sink, expected_prefix).await;
+    assert_eq!(leader_rpc.get_connected_peer_info().await.unwrap().peer_info.len(), 1);
+    let reconnecting = Instant::now();
+    connect(leader, &follower_rpc).await;
+    wait_for_selected_prefix(&follower_rpc, reopened_sink, expected_prefix).await;
+    let observed_at = progress.borrow().0;
+    let recovery_time = reconnecting.elapsed();
+    (
+        follower,
+        follower_rpc,
+        FollowerRecovery { first_offline, last_offline, observed_at, reopened_sink, target, reopen_time, recovery_time },
+    )
+}
+
+async fn wait_for_selected_prefix(client: &GrpcClient, anchor: Hash, expected: &[Hash]) {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let chain = client.get_virtual_chain_from_block(anchor, false, None).await.unwrap();
+            assert!(chain.removed_chain_block_hashes.is_empty());
+            if chain.added_chain_block_hashes.len() >= expected.len() {
+                assert_eq!(&chain.added_chain_block_hashes[..expected.len()], expected);
+                return;
+            }
+            tokio::time::sleep(SAMPLE_INTERVAL).await;
+        }
+    })
+    .await
+    .expect("peer did not select the expected signed-load prefix while mining");
 }
 
 async fn run_workload(workload: Workload) {
@@ -312,21 +422,40 @@ async fn run_workload(workload: Workload) {
     // Mining never waits for a wave to propagate. This is a real queued
     // workload; the existing idle-inventory qualification remains distinct.
     let start = Instant::now();
+    let (progress, progress_rx) = watch::channel((0, anchor));
     let paced_work = async {
         tokio::join!(
             submit_waves(&submitter_rpc, &spends, workload.spends_per_wave),
-            mine_workload(&leader_rpc, &miner, &spends_by_id, workload.blocks, workload.early_wake_guard)
+            mine_workload(
+                &leader_rpc,
+                &miner,
+                &spends_by_id,
+                workload.blocks,
+                workload.early_wake_guard,
+                workload.restart_follower.then_some(&progress)
+            )
         )
     };
     let mut mempools: [MempoolSamples; 3] = std::array::from_fn(|_| MempoolSamples::default());
-    let (submissions, native) = if workload.observe_mempools {
-        tokio::select! {
-            result = paced_work => result,
-            _ = observe_mempools(nodes, &mut mempools) => unreachable!(),
-        }
+    let ((submissions, native), mut follower, follower_rpc, recovery) = if workload.restart_follower {
+        assert!(!workload.observe_mempools, "normal sampler assumes a live follower RPC");
+        let (work, (follower, follower_rpc, recovery)) = tokio::join!(
+            paced_work,
+            restart_during_workload(&leader, &leader_rpc, &submitter_rpc, follower, follower_rpc, progress_rx)
+        );
+        (work, follower, follower_rpc, Some(recovery))
     } else {
-        paced_work.await
+        let work = if workload.observe_mempools {
+            tokio::select! {
+                result = paced_work => result,
+                _ = observe_mempools(nodes, &mut mempools) => unreachable!(),
+            }
+        } else {
+            paced_work.await
+        };
+        (work, follower, follower_rpc, None)
     };
+    let nodes = [&leader_rpc, &submitter_rpc, &follower_rpc];
     assert_eq!(submissions.len(), workload.spends);
     assert_eq!(native.len(), workload.blocks);
     let min_start_gap = native.windows(2).map(|pair| pair[1].started.duration_since(pair[0].started)).min().unwrap();
@@ -370,6 +499,23 @@ async fn run_workload(workload: Workload) {
         }
     }
 
+    if let Some(recovery) = recovery {
+        let offline = &native[recovery.first_offline..recovery.last_offline];
+        assert_eq!(offline.last().unwrap().hash, recovery.target);
+        let offline_signed_blocks = offline.iter().filter(|sample| !sample.included.is_empty()).count();
+        assert!(offline_signed_blocks > 0, "the controlled offline span must include signed work");
+        assert!(recovery.observed_at < native.len(), "follower recovery must complete before mining stops");
+        sleep_until(native.last().unwrap().started + BLOCK_INTERVAL).await;
+        println!(
+            "phase6_native_signed_restart target={} reopened_sink={} offline_blocks={} offline_signed_blocks={offline_signed_blocks} recovered_after_blocks={} reopen_us={} recovery_us={}",
+            recovery.target,
+            recovery.reopened_sink,
+            offline.len(),
+            recovery.observed_at,
+            recovery.reopen_time.as_micros(),
+            recovery.recovery_time.as_micros(),
+        );
+    }
     let tip = submit_native_block(&leader_rpc, &miner, false).await;
     let fanout_started = Instant::now();
     // Use the accepted next block as the fee-settlement observation, then
