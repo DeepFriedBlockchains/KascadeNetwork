@@ -370,9 +370,12 @@ async fn locally_attributed_issuance_replay_replaces_a_selected_spend_fork() {
     replacement_producer.shutdown(replacement_workers);
 
     let reopened_workers = reopened_receiver.init();
-    for block in [&replacement_parent, &replacement_child] {
-        assert_eq!(reopened_receiver.validate_and_insert_block(block.clone()).virtual_state_task.await.unwrap(), StatusUTXOValid);
-    }
+    // The equal-work parent may remain pending until the longer branch wins selection.
+    let parent_task = reopened_receiver.validate_and_insert_block(replacement_parent.clone());
+    assert!(parent_task.virtual_state_task.await.unwrap().is_utxo_valid_or_pending());
+    let child_task = reopened_receiver.validate_and_insert_block(replacement_child.clone());
+    assert_eq!(child_task.virtual_state_task.await.unwrap(), StatusUTXOValid);
+    assert_eq!(reopened_receiver.get_block_status(parent_hash), Some(StatusUTXOValid));
     assert_eq!(reopened_receiver.get_sink(), replacement_child.hash());
     assert!(reopened_processor.verify_preview_selected_parent_issuance(&persisted_carrier, tip_b.hash(), CAP, &retained).is_err());
     assert!(reopened_processor.verify_preview_selected_parent_issuance(&replacement_child, parent_hash, CAP, &retained).is_err());
