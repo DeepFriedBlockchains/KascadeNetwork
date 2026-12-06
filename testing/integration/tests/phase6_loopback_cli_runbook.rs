@@ -368,6 +368,24 @@ async fn expect_tip(client: &GrpcClient, tip: Hash) -> GetBlockDagInfoResponse {
     .unwrap_or_else(|_| panic!("selected DAG tip did not converge: expected {tip}, last observed (tip, block count) {last_seen:?}"))
 }
 
+async fn expect_dag_state(client: &GrpcClient, tip: Hash, daa_score: u64, pruning_point: Hash) {
+    let expected = (tip, daa_score, pruning_point);
+    let mut last_seen = None;
+    timeout(Duration::from_secs(60), async {
+        loop {
+            let info = client.get_block_dag_info().await.unwrap();
+            let observed = (info.sink, info.virtual_daa_score, info.pruning_point_hash);
+            if observed == expected {
+                return;
+            }
+            last_seen = Some(observed);
+            sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("DAG state did not converge: expected {expected:?}, last observed {last_seen:?}"));
+}
+
 async fn expect_known_peer(client: &GrpcClient, address: RpcPeerAddress) {
     timeout(Duration::from_secs(15), async {
         loop {
@@ -513,10 +531,10 @@ async fn run_private_peer_discovery(scenario: DiscoveryScenario) {
                 assert_eq!(chain.added_chain_block_hashes, offline_hashes);
             }
             let relayed = submit_real_pow_block(&b_rpc, false).await;
-            let source = expect_tip(&b_rpc, relayed).await;
-            let follower = expect_tip(&c_rpc, relayed).await;
-            assert_eq!(follower.virtual_daa_score, source.virtual_daa_score);
-            assert_eq!(follower.pruning_point_hash, source.pruning_point_hash);
+            let expected_score = source.virtual_daa_score + 1;
+            for client in [&b_rpc, &c_rpc] {
+                expect_dag_state(client, relayed, expected_score, source.pruning_point_hash).await;
+            }
             expect_outbound_peers(&c_rpc, &[advertised]).await;
             eprintln!(
                 "phase6_private_discovered_peer_native_catchup: bootstrap={hub} source={advertised} anchor={before_offline} recovered_hashes={offline_hashes:?} relayed={relayed} catchup_ms={catchup_ms}"
