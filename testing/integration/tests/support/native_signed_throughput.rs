@@ -1,4 +1,5 @@
 use super::*;
+use futures_util::{StreamExt, stream};
 use kaspa_consensus_core::{config::params::BlockrateParams, mass::MassCalculator};
 use std::collections::HashMap;
 use std::{fs, io};
@@ -44,22 +45,29 @@ struct MempoolSamples {
     samples: usize,
 }
 
-async fn submit_waves(client: &GrpcClient, spends: &[Spend], spends_per_wave: usize) -> Vec<SubmissionSample> {
+async fn submit_waves(client: &GrpcClient, spends: &[Spend], spends_per_wave: usize, in_flight: usize) -> Vec<SubmissionSample> {
     let mut submissions = Vec::with_capacity(spends.len());
     let mut deadline = Instant::now();
     for wave in spends.chunks(spends_per_wave) {
         sleep_until(deadline).await;
         deadline = Instant::now() + WAVE_INTERVAL;
-        for spend in wave {
-            let id = spend.transaction.id();
-            let started = Instant::now();
-            let accepted = client
-                .submit_transaction((&spend.transaction).into(), false)
-                .await
-                .unwrap_or_else(|error| panic!("submission {id} rejected after {} admissions: {error}", submissions.len()));
-            assert_eq!(accepted, id);
-            submissions.push(SubmissionSample { started, accepted: Instant::now() });
-        }
+        let mut wave_samples = stream::iter(wave.iter().enumerate())
+            .map(|(position, spend)| async move {
+                let id = spend.transaction.id();
+                let started = Instant::now();
+                let accepted = client
+                    .submit_transaction((&spend.transaction).into(), false)
+                    .await
+                    .unwrap_or_else(|error| panic!("submission {id} at wave position {position} rejected: {error}"));
+                assert_eq!(accepted, id);
+                (position, SubmissionSample { started, accepted: Instant::now() })
+            })
+            .buffer_unordered(in_flight)
+            .collect::<Vec<_>>()
+            .await;
+        // The evidence joins admission timestamps to the original spend order.
+        wave_samples.sort_unstable_by_key(|(position, _)| *position);
+        submissions.extend(wave_samples.into_iter().map(|(_, sample)| sample));
     }
     submissions
 }
@@ -228,7 +236,18 @@ async fn phase6_measures_5000_native_signed_spends_at_500_offered_tps() {
         .await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "dedicated bounded-concurrency 500 TPS native signed offer"]
+async fn phase6_measures_5000_native_signed_spends_at_500_concurrent_offered_tps() {
+    let workload = Workload { blocks: 300, spends: 5_000, spends_per_wave: 200, observe_mempools: true, measure_mass_and_disk: true };
+    run_workload_with_concurrency(workload, 8).await;
+}
+
 async fn run_workload(workload: Workload) {
+    run_workload_with_concurrency(workload, 1).await;
+}
+
+async fn run_workload_with_concurrency(workload: Workload, in_flight: usize) {
     kaspa_alloc::init_allocator_with_default_settings();
     let temp = tempfile::tempdir().unwrap();
     let params = temp.path().join("native-signed-throughput.json");
@@ -295,7 +314,7 @@ async fn run_workload(workload: Workload) {
     let start = Instant::now();
     let paced_work = async {
         tokio::join!(
-            submit_waves(&submitter_rpc, &spends, workload.spends_per_wave),
+            submit_waves(&submitter_rpc, &spends, workload.spends_per_wave, in_flight),
             mine_workload(&leader_rpc, &miner, &spends_by_id, workload.blocks)
         )
     };
@@ -441,7 +460,8 @@ async fn run_workload(workload: Workload) {
         );
     }
     let span = native.last().unwrap().accepted.duration_since(native[0].accepted);
-    let last_submission = submissions.last().unwrap();
+    let last_attempt = submissions.iter().map(|sample| sample.started).max().unwrap();
+    let last_admission = submissions.iter().map(|sample| sample.accepted).max().unwrap();
     let settlement = latency_us(
         spends
             .iter()
@@ -457,8 +477,8 @@ async fn run_workload(workload: Workload) {
         included_and_settled.len(),
         workload.spends as u64 * fee_amount,
         (workload.blocks - 1) as f64 / span.as_secs_f64(),
-        submissions.len() as f64 / last_submission.started.duration_since(start).as_secs_f64(),
-        submissions.len() as f64 / last_submission.accepted.duration_since(start).as_secs_f64(),
+        submissions.len() as f64 / last_attempt.duration_since(start).as_secs_f64(),
+        submissions.len() as f64 / last_admission.duration_since(start).as_secs_f64(),
         included_and_settled.len() as f64 / last_inclusion.as_secs_f64(),
         included_and_settled.len() as f64 / last_settlement.as_secs_f64(),
         last_inclusion.as_micros(),

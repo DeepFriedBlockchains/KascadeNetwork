@@ -388,19 +388,23 @@ jobs:
         id: signed_load_with_backlog
         if: >-
           (github.head_ref || github.ref_name) == 'test/phase6-native-signed-5000-at-250-20261204' ||
-          (github.head_ref || github.ref_name) == 'test/phase6-native-signed-5000-at-500-20261204'
+          (github.head_ref || github.ref_name) == 'test/phase6-native-signed-5000-at-500-20261204' ||
+          (github.head_ref || github.ref_name) == 'test/phase6-native-signed-5000-at-500-concurrent-20261205'
         timeout-minutes: 30
         shell: bash
         env:
-          OFFERED_TPS: ${{ (github.head_ref || github.ref_name) == 'test/phase6-native-signed-5000-at-500-20261204' && '500' || '250' }}
+          OFFERED_PROFILE: >-
+            ${{ (github.head_ref || github.ref_name) == 'test/phase6-native-signed-5000-at-500-concurrent-20261205' && '500-concurrent' ||
+                (github.head_ref || github.ref_name) == 'test/phase6-native-signed-5000-at-500-20261204' && '500' || '250' }}
         run: |
-          artifact="phase6-native-signed-5000-at-$OFFERED_TPS"
+          artifact="phase6-native-signed-5000-at-$OFFERED_PROFILE"
+          fixture_profile="${OFFERED_PROFILE//-/_}"
           out="$RUNNER_TEMP/$artifact"
           printf 'artifact=%s\n' "$artifact" >> "$GITHUB_OUTPUT"
           mkdir -p "$out"
           cargo nextest run --locked -p kaspa-testing-integration --test phase6_native_pow_relay \
             --features phase6-staging-preview --run-ignored only --success-output immediate \
-            -E "test(=native_signed_throughput::phase6_measures_5000_native_signed_spends_at_${OFFERED_TPS}_offered_tps)" \
+            -E "test(=native_signed_throughput::phase6_measures_5000_native_signed_spends_at_${fixture_profile}_offered_tps)" \
             2>&1 | tee "$out/driver.log"
           sed -n 's/^ *\(phase6_native_signed_throughput_summary .*\)$/\1/p' "$out/driver.log" > "$out/summary.txt"
           test "$(wc -l < "$out/summary.txt")" -eq 1
