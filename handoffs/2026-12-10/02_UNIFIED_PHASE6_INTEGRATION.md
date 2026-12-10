@@ -28,6 +28,7 @@ over impaired links. Do not merge anything without explicit owner approval.
 | --- | --- |
 | Local, kaspad from `428286c` (pre-fix), driver copy without tc | **Failed**: 81 incoherent snapshots across the three nodes. |
 | Local, kaspad from this tree, driver copy without tc | **3/3 passed**: 0 incoherent of ~118k–122k readings per run; 5.0146–5.0153 submitted BPS; 301 distinct sinks per node; clean daemon shutdown. |
+| CI step 46 log (11:26 UTC) | **Passed under real netem** (5 packets dropped): 300 blocks, 5.015329 submitted BPS, 232,843 readings across hub/leaf11/leaf12, **torn=0**, converged at 59.921 s. |
 | CI run [48530409665](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/48530409665) on `90d7c47` (real netem impairment) | At 11:27 UTC: 7/8 jobs passed. Test Suite still running. Passed steps include restart and staging cleanup recovery (26, 27, 30), bootstrap-offline catch-up (40), three-namespace convergence (42), impaired-link catch-up (44), **RPC snapshot stress under impairment (46)** and constrained-egress recovery (48). Still pending at snapshot: SIGKILL relay recovery (50), shielded reopen and descendant recovery regressions, difficulty reopen and retarget reorg (70, 71), and the workspace nextest. **Read the final result from the run; do not assume it passed.** |
 
 Note: steps 12, 21, 22 and 29 (issuance checkpoint and live reorg issuance) are skipped on #165's branch as well. Their gates
