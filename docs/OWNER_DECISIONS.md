@@ -21,11 +21,11 @@ Activation of any consensus or monetary rule needs separate owner approval.
 | ID | Decision | Status | Approved | Implementation status |
 | --- | --- | --- | --- | --- |
 | M-1 | Absolute maximum lifetime supply is 29,000,000,000 KCADE. | Approved | 2026-11-23 | Not enforced. `MAX_SOMPI` (29B x 1e8) bounds single transactions and the coin-supply RPC report only. The live inherited subsidy in `consensus/src/processes/coinbase.rs` pays a perpetual tail, so cumulative issuance is unbounded. |
-| M-2 | Main emission allocation is 21,000,000,000 KCADE. | Approved | 2026-11-23 | Candidate only (`emission_candidate.rs`, test and staging-preview builds). |
-| M-3 | Finite tail emission allocation is 8,000,000,000 KCADE, included inside the 29B cap. No unlimited inflation. Emission is intended to last decades. | Approved | 2026-11-23 | Candidate only. The live code still has a perpetual tail. |
-| M-4 | 23,000,000,000 KCADE maximum supply (21B main + 2B tail). | **Superseded** by M-1 to M-3 on 2026-11-23 | n/a | Must not be reintroduced. |
-| M-5 | Exact emission curve, reduction intervals, tail duration, start point, slot rule at 5 BPS, genesis accounting and rounding distribution. | Open | | Two candidate curves exist: the 35-year linear candidate (`docs/development/PHASE6_35_YEAR_EMISSION_CANDIDATE.md`) and the step cascade in older `KASCADE-SPEC.md` revisions. Neither is selected. |
-| M-6 | Name of the smallest unit. The owner brief says "Kazmi"; `KASCADE-SPEC.md` says "KASMI"; core code still uses `SOMPI_PER_KASPA`; the emission candidate uses `KAZMI`. 1 KCADE = 100,000,000 smallest units in every source. | Open (naming only) | | Value is consistent; spelling is not. |
+| M-2 | Main emission allocation is 21,000,000,000 KCADE over 10 years. | Approved | 2026-11-23 | Candidate only (`emission_candidate.rs`, test and staging-preview builds). |
+| M-3 | Finite tail emission allocation is 8,000,000,000 KCADE over 25 years, included inside the 29B cap. No unlimited inflation. Emission is intended to last decades. | Approved | 2026-11-23 | Candidate only. The live code still has a perpetual tail. |
+| M-4 | 23,000,000,000 KCADE maximum supply (21B main + 2B tail), and the 50-to-1 KCADE step cascade. | **Superseded** by M-1 to M-3 and M-5 on 2026-11-23 | n/a | Must not be reintroduced. |
+| M-5 | Emission direction: 21B primary over 10 years, then 8B finite tail over 25 years (~35 years total); smooth, nonincreasing block-by-block reductions; zero subsidy after the final emission. Advance the existing 35-year smooth candidate (`emission_candidate.rs`, `docs/development/PHASE6_35_YEAR_EMISSION_CANDIDATE.md`). The step cascade in older `KASCADE-SPEC.md` revisions is superseded. | Approved direction (2026-11-23). Exact curve, integer rounding, start point, slot rule at 5 BPS, genesis accounting and activation still need validation and final approval. | Candidate only; not wired into coinbase. |
+| M-6 | The smallest unit is the **Kazmi**. 1 KCADE = 100,000,000 Kazmi. "KASMI" in `KASCADE-SPEC.md` is a superseded spelling. | Approved | Core constants still use the inherited `SOMPI_PER_KASPA` name; the emission candidate uses `KAZMI`. Rename is cosmetic and must not change values. |
 
 ## Block reward distribution
 

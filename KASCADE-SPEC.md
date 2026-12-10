@@ -6,8 +6,8 @@ Version: Draft 0.1 — unfinished, subject to change without notice
 
 - Chain: KASCADE
 - Coin: KCADE
-- Smallest unit: KASMI
-- 8 decimals; 1 KCADE = 100,000,000 KASMI
+- Smallest unit: KAZMI
+- 8 decimals; 1 KCADE = 100,000,000 KAZMI
 - Independent Layer-1 BlockDAG
 - Target lineage: rusty-kaspa -\> ZKAS -\> KASCADE
 - GHOSTDAG-derived consensus; kHeavyHash PoW
@@ -36,9 +36,9 @@ consensus values.
 
 ## 3. Monetary arithmetic
 
-Consensus monetary arithmetic is integer KASMI only. Never use floating
-point. - KASMI_PER_KCADE = 100,000,000 - MAX_SUPPLY_KCADE =
-29,000,000,000 - MAX_SUPPLY_KASMI = 2,900,000,000,000,000,000 Audit
+Consensus monetary arithmetic is integer KAZMI only. Never use floating
+point. - KAZMI_PER_KCADE = 100,000,000 - MAX_SUPPLY_KCADE =
+29,000,000,000 - MAX_SUPPLY_KAZMI = 2,900,000,000,000,000,000 Audit
 upstream integer types and overflow safety.
 
 ## 4. Cascading Emission
@@ -310,7 +310,7 @@ separately.
 2.  No premine
 3.  No founder/creator allocation
 4.  Cumulative issuance bounded by 29B KCADE
-5.  Integer KASMI monetary consensus
+5.  Integer KAZMI monetary consensus
 6.  Native kHeavyHash remains valid
 7.  5-BPS target with engineered supporting parameters
 8.  Transparent/shielded coexistence cannot create supply
