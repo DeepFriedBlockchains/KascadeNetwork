@@ -21,7 +21,7 @@ Commit chain: `52a6c4d` V1 rule → `5d1cccb` clippy → `74f449b` hardening + i
 
 ## CI
 - Run 48519885473 on `74f449b`: all jobs passed except **Test Suite failed** in `real_pruning_keeps_verifying_from_self_contained_replay_records` (`pp_index > 20`). Root cause: the pruning processor runs asynchronously on coalesced sink messages; the test asserted before it caught up. Reproduced locally by injecting a 700 ms delay into `advance_pruning_point_if_possible` (old test fails at the same line; fixed test passes).
-- Run **48529295961** on `b8f4235`: all 7 other jobs passed. **Test Suite: 1644 of 1645 passed**, and every H-2 test passed, including the fixed pruning test. The one failure was `consensus::factory::tests::staging_cleanup_recovers_after_process_exit` (`factory.rs:559`): its child process was killed by a signal (exit code None). That file is not touched by #178; the same test passed on the `74f449b` run and 30 of 30 times locally. Failed job re-run requested 11:36 UTC (same run ID, attempt 2); see the PR #178 comment. If attempt 2 is green, #178 CI is complete. If the test fails again, treat it as a separate flaky-test issue introduced in `ca6e7c3`, and do not weaken it.
+- Run **48529295961** on `b8f4235`: all 7 other jobs passed. **Test Suite: 1644 of 1645 passed**, and every H-2 test passed, including the fixed pruning test. The one failure was `consensus::factory::tests::staging_cleanup_recovers_after_process_exit` (`factory.rs:559`): its child process was killed by a signal (exit code None). That file is not touched by #178; the same test passed on the `74f449b` run and 30 of 30 times locally. Failed job re-run 11:36 UTC (attempt 2): **all 8 jobs green at 12:27 UTC**, so #178 CI on `b8f4235` is complete. If the test fails again, treat it as a separate flaky-test issue introduced in `ca6e7c3`, and do not weaken it.
 - (Run 48529286174 is a cancelled duplicate from the concurrency group, not a failure.)
 - Read it: `gh api repos/DeepFriedBlockchains/KascadeNetwork/actions/runs/48529295961/jobs --jq '.jobs[]|[.name,.conclusion]|@tsv'`; failed-job log: `gh api repos/DeepFriedBlockchains/KascadeNetwork/actions/jobs/<job_id>/logs`.
 
@@ -46,7 +46,7 @@ cargo test -p kaspa-consensus --lib                     # full: expect 238 passe
 ```
 
 ## Next tasks (priority order)
-1. Read the attempt-2 Test Suite result of run 48529295961 (`b8f4235`). If green: push V2 commits onto `claude/project-thread-33p76s` (fast-forward, no force) so #178 carries V2 — one CI run. If red: fix at root cause on `b8f4235`, never weaken assertions.
+1. **Done 12:30 UTC:** `claude/project-thread-33p76s` (#178) fast-forwarded to V2 `3bccd04`; one CI run started on it. Read that run (`gh api "repos/DeepFriedBlockchains/KascadeNetwork/actions/runs?head_sha=$(git rev-parse 3bccd04)"`). If red, fix at root cause; never weaken assertions.
 2. Merge the reviewer's pinned tests from `claude/project-thread-yj96zi` (`b65c9eb`) onto V2 and confirm the V2 mandatory-carriage test now passes un-ignored; R-1/R-2 tests apply to V1 only (keep them documented as V1 known defects).
 3. Real P2P fresh-pruned IBD: P2P message + IBD step that carries S(pruning point), daemon test with a forging/adversarial syncer; demonstrate the honest-majority limit on a genuinely fresh receiver.
 4. Prune states/records below the pruning point (V2 needs only parent + grandparent); audit side-branch states; bound audit/replay cost (DoS).
