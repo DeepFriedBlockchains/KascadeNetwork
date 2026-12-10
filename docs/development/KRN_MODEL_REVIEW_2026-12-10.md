@@ -19,15 +19,15 @@ the author of `6de0bb4`, but this is **not** an independent human security revie
 | F4 | Medium | Heartbeat spacing is not enforced; only the 1 h grace is. A 60-min cadence qualifies exactly like 30-min; a cadence of grace+1 never qualifies. Heartbeat spam gives no selection advantage but costs block space. | **Open.** Tests pin the behaviour (`krn_uptime_*`, `krn_heartbeat_spam_gives_no_advantage`). Needs a fee/rate-limit policy and the V1 liveness-proof ruling. |
 | F5 | Medium | Released records are kept forever to make ids permanent. In consensus the collateral outpoint is spent at release, so UTXO uniqueness already prevents reuse; registry storage needs a pruning rule. | **Open** (storage design). |
 | F6 | Info (owner-visible) | Priority is `(since, queue_seq, id)`. Because `since` dominates, "loses queue priority" (K-4) only changes ties; incumbents with the longest service keep eligibility indefinitely and newcomers wait until someone lapses or unbonds. `queue_seq` is unique, so the id tie-break is never reached. | Behaviour follows K-4 as written. Test `krn_priority_keys_are_unique_so_id_never_decides_priority`. Flag for owner awareness. |
-| F7 | High (K-7) | Under M-7 a chain block pays every blue in its mergeset, so one chain block carries several reward units. Each unit needs its own lottery draw and the seed must bind the unit index; the miner of that block can see the seed before publishing (withholding). | Interface added: `krn_reward_states_for_units` takes a per-unit seed function and threads the Standard Mode flag unit by unit. Seed derivation (E1), snapshot depth (S1) and withholding analysis remain **open**. |
+| F7 | High (K-7) | Under M-7 a chain block pays every blue in its mergeset, so one chain block carries several reward units. Each unit needs its own lottery draw and the seed must bind the unit index; the miner of that block can see the seed before publishing (withholding). | Interfaces added. `krn_reward_state_for_settling_block` (preferred, pending owner approval): one draw per chain block at its highest settled unit. The reward-accounting branch found that per-unit winners would exceed the coinbase output bound `ghostdag_k + 2`. `krn_reward_states_for_units` (per-unit alternative) is kept for comparison. Seed derivation (E1), snapshot depth (S1) and withholding analysis remain **open**. |
 | F8 | Info | Rejected events still advance the registry clock to the block score. Whether a block carrying an invalid KRN event is itself invalid is a wiring decision. | **Open.** |
 | F9 | Medium | `advance` relies on invariants (`expect`) that untrusted persisted state could break and so crash a node. | **Fixed in model.** `check_invariants` plus a strict model-only `encode`/`decode`; every truncation and every single-byte corruption is rejected without panic. |
 | F10 | Info | The id hash is still the FNV placeholder with no security claim. | Unchanged; needs `kaspa-hashes` and an approved domain tag. |
 
 ## Evidence (local, this session; container x86_64, rustc 1.97.0)
 
-- `rustc --edition 2024 --test consensus/src/processes/krn.rs`: **45 passed, 0 failed**
-  (24 original + 21 new), in both debug (overflow-checked) and `-O`.
+- `rustc --edition 2024 --test consensus/src/processes/krn.rs`: **46 passed, 0 failed**
+  (24 original + 22 new), in both debug (overflow-checked) and `-O`.
 - `rustfmt --edition 2024 --check` with the repo `.rustfmt.toml`: clean.
 - Differential test, `tools/krn-model/`: an independent Python implementation of the K-1..K-4
   lifecycle (written from the decision text, with its own transition scheduler) against the

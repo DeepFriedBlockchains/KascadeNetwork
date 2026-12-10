@@ -181,6 +181,8 @@ pub enum KrnError {
     NonCanonicalEligibleSet,
     TooManyEligible,
     EmptyEligibleSet,
+    /// A settling chain block was given no paid reward units.
+    NoPaidUnits,
     /// A deadline (`score + duration`) does not fit in a `u64` DAA score.
     ScoreOverflow,
     /// A persisted registry encoding is malformed or violates a registry invariant.
@@ -697,7 +699,24 @@ pub fn krn_reward_state(
     Ok((KrnRewardState::Eligible(eligible[winner].1.clone()), true))
 }
 
-/// Reward states for `count` consecutive reward units starting at `first_unit`, as paid by one
+/// KRN reward state for one settling chain block under the per-block alternative (pending
+/// owner approval): one lottery per chain block (K-1 "one eligible KRN selected per block"),
+/// evaluated at the highest reward unit the block settles. Required because coinbase outputs
+/// are bounded by `ghostdag_k + 2`, so per-unit winners would not fit in one coinbase. Units
+/// at or below 1,500 inside the same block are still Bootstrap; that split is applied by the
+/// reward-accounting code, not here. `paid_units` must be non-empty.
+pub fn krn_reward_state_for_settling_block(
+    paid_units: &[u64],
+    standard_mode_entered: bool,
+    eligible: &[(KrnId, Vec<u8>)],
+    seed: &[u8; 32],
+) -> Result<(KrnRewardState, bool), KrnError> {
+    let max_unit = *paid_units.iter().max().ok_or(KrnError::NoPaidUnits)?;
+    krn_reward_state(max_unit, standard_mode_entered, eligible, seed)
+}
+
+/// ALTERNATIVE (superseded for coinbase use, see [`krn_reward_state_for_settling_block`]):
+/// reward states for `count` consecutive reward units starting at `first_unit`, as paid by one
 /// chain block under the M-7 proposal (#176: a chain block pays each blue of its mergeset, and
 /// the `i`-th paid blue owns unit `first_unit + i`). Each unit draws its own winner from
 /// `seed_for(unit)`; seed derivation (K-7 / E1) is not decided and is supplied by the caller.
@@ -1769,6 +1788,26 @@ mod tests {
             un.check_invariants().unwrap();
             assert!(un.get(&id).unwrap().collateral == KRN_COLLATERAL_KAZMI);
         }
+    }
+
+    #[test]
+    fn krn_settling_block_uses_one_draw_at_highest_unit() {
+        let e: Vec<(KrnId, Vec<u8>)> = (0..5u8).map(|i| ([i; 32], vec![i])).collect();
+        let seed = splitmix_seed(77);
+        // Block settling units 1,499..=1,502 (unordered): one state, evaluated at 1,502.
+        let got = krn_reward_state_for_settling_block(&[1_501, 1_499, 1_502, 1_500], false, &e, &seed).unwrap();
+        assert_eq!(got, krn_reward_state(1_502, false, &e, &seed).unwrap());
+        assert!(matches!(got.0, KrnRewardState::Eligible(_)) && got.1);
+        // Entirely within bootstrap: no KRN, no latch.
+        assert_eq!(
+            krn_reward_state_for_settling_block(&[1_400, 1_500], false, &e, &seed).unwrap(),
+            (KrnRewardState::NoneRegistered, false)
+        );
+        // At most one KRN-or-community destination per chain block, whatever the mergeset size.
+        let units: Vec<u64> = (5_000..5_000 + 19).collect();
+        let (st, _) = krn_reward_state_for_settling_block(&units, true, &[], &seed).unwrap();
+        assert_eq!(st, KrnRewardState::AllOffline);
+        assert_eq!(krn_reward_state_for_settling_block(&[], true, &e, &seed), Err(KrnError::NoPaidUnits));
     }
 
     trait MinMax {
