@@ -685,3 +685,8 @@ async fn v2_pruning_point_state_import_rejects_forged_states_and_adversarial_chi
     node.shutdown(node_workers);
     witness.shutdown();
 }
+
+// Independent review of V2 (separate author). See
+// docs/development/PHASE6_H2_V2_INDEPENDENT_REVIEW_2026-12-10.md.
+#[path = "simnet_issuance_v2_independent_review_tests.rs"]
+mod independent_review;
