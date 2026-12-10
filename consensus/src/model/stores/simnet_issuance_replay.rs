@@ -31,6 +31,8 @@ struct StoredClaim {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SimnetIssuanceReplayRecord {
     pub selected_index: u64,
+    /// Stored so replay never depends on GHOSTDAG data that pruning may delete.
+    pub selected_parent: Hash,
     claims: Vec<StoredClaim>,
     release: Option<u64>,
 }
@@ -43,6 +45,7 @@ impl SimnetIssuanceReplayRecord {
     /// not this block's own settlement and is refused.
     pub fn from_attributed(
         settlement_block: Hash,
+        selected_parent: Hash,
         selected_index: u64,
         claims: &[IssuanceClaim],
         release: Option<&DeveloperPayoutRelease>,
@@ -56,6 +59,7 @@ impl SimnetIssuanceReplayRecord {
         }
         Some(Self {
             selected_index,
+            selected_parent,
             claims: claims
                 .iter()
                 .map(|claim| StoredClaim { reward_source: claim.reward_source, minted: claim.minted, paid: claim.paid })
@@ -126,15 +130,15 @@ mod tests {
         let block = Hash::from_u64_word(7);
         let other = Hash::from_u64_word(8);
         let release = DeveloperPayoutRelease { settlement_block: block, selected_index: 3, amount: 5 };
-        assert!(SimnetIssuanceReplayRecord::from_attributed(block, 3, &[claim(1, other, 3)], None).is_none());
-        assert!(SimnetIssuanceReplayRecord::from_attributed(block, 3, &[claim(1, block, 4)], None).is_none());
+        assert!(SimnetIssuanceReplayRecord::from_attributed(block, other, 3, &[claim(1, other, 3)], None).is_none());
+        assert!(SimnetIssuanceReplayRecord::from_attributed(block, other, 3, &[claim(1, block, 4)], None).is_none());
         let foreign_release = DeveloperPayoutRelease { settlement_block: other, ..release };
-        assert!(SimnetIssuanceReplayRecord::from_attributed(block, 3, &[], Some(&foreign_release)).is_none());
+        assert!(SimnetIssuanceReplayRecord::from_attributed(block, other, 3, &[], Some(&foreign_release)).is_none());
         let zero_release = DeveloperPayoutRelease { amount: 0, ..release };
-        assert!(SimnetIssuanceReplayRecord::from_attributed(block, 3, &[], Some(&zero_release)).is_none());
+        assert!(SimnetIssuanceReplayRecord::from_attributed(block, other, 3, &[], Some(&zero_release)).is_none());
 
         let claims = [claim(1, block, 3), claim(2, block, 3)];
-        let record = SimnetIssuanceReplayRecord::from_attributed(block, 3, &claims, Some(&release)).unwrap();
+        let record = SimnetIssuanceReplayRecord::from_attributed(block, other, 3, &claims, Some(&release)).unwrap();
         assert_eq!(record.claims(block).collect::<Vec<_>>(), claims);
         assert_eq!(record.release(block), Some(release));
 

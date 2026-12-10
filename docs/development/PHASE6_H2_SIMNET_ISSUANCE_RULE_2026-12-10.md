@@ -73,3 +73,9 @@ failure (bad UTXO commitment, bad coinbase).
   review remain open H-2 requirements.
 - Miner extra data that happens to start with `01 00` and is at least 34 bytes
   long is read as a field. Ordinary user-agent text does not.
+
+## Adversarial review
+
+See `PHASE6_H2_ADVERSARIAL_REVIEW_2026-12-10.md`: three fixes (corrupt-record
+crash, pruning-dependent walk, cycle guard), pinned limits, the incremental
+issuance-state model and the fresh pruned receiver design.

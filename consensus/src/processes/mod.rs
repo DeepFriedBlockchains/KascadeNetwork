@@ -4,6 +4,7 @@ pub mod difficulty;
 #[cfg(any(test, feature = "phase6-staging-preview"))]
 pub mod emission_candidate;
 pub mod ghostdag;
+pub mod incremental_issuance_state;
 #[cfg(test)]
 mod issuance_checkpoint_model;
 pub mod issuance_commitment_rule;

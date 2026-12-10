@@ -12,7 +12,6 @@ use crate::{
     model::stores::{
         block_transactions::BlockTransactionsStoreReader,
         daa::DaaStoreReader,
-        ghostdag::GhostdagStoreReader,
         ghostdag::{CompactGhostdagData, GhostdagData},
         headers::HeaderStoreReader,
         simnet_issuance_replay::SimnetIssuanceReplayRecord,
@@ -645,7 +644,9 @@ impl VirtualStateProcessor {
         let parent_index = if selected_parent == self.genesis.hash {
             Some(0)
         } else {
-            self.simnet_issuance_replay_store.get(selected_parent).unwrap().map(|record| record.selected_index)
+            // A corrupt or unreadable parent record ends the local replay here: no
+            // record for this block, and any carried field fails closed below.
+            self.simnet_issuance_replay_store.get(selected_parent).ok().flatten().map(|record| record.selected_index)
         };
         let record = parent_index.and_then(|parent_index| {
             let selected_index = parent_index.checked_add(1)?;
@@ -664,7 +665,13 @@ impl VirtualStateProcessor {
                 mergeset_non_daa,
                 context,
             )?;
-            SimnetIssuanceReplayRecord::from_attributed(block, selected_index, &attributed.claims, attributed.deferred_payout.as_ref())
+            SimnetIssuanceReplayRecord::from_attributed(
+                block,
+                selected_parent,
+                selected_index,
+                &attributed.claims,
+                attributed.deferred_payout.as_ref(),
+            )
         });
 
         if let Some(field) = field {
@@ -687,23 +694,33 @@ impl VirtualStateProcessor {
     /// Collect this node's own attributed settlements along the selected chain of
     /// `selected_parent`, back to genesis. Any gap fails closed.
     fn replay_simnet_selected_chain(&self, selected_parent: Hash) -> Result<SimnetIssuanceReplay, IssuanceRuleError> {
+        let missing = |reason: String| IssuanceRuleError::MissingReplay(reason);
         let mut path = Vec::new();
         let mut claims = Vec::new();
         let mut releases = Vec::new();
         let mut current = selected_parent;
+        let mut expected_index = None;
         while current != self.genesis.hash {
             let record = self
                 .simnet_issuance_replay_store
                 .get(current)
-                .map_err(|error| IssuanceRuleError::MissingReplay(format!("store error at {current}: {error}")))?
-                .ok_or_else(|| IssuanceRuleError::MissingReplay(format!("chain block {current} was not attributed locally")))?;
+                .map_err(|error| missing(format!("store error at {current}: {error}")))?
+                .ok_or_else(|| missing(format!("chain block {current} was not attributed locally")))?;
+            // Indices must step down by exactly one per record. This also rules out
+            // cycles from a corrupted parent link, so the walk always terminates.
+            if record.selected_index == 0 || expected_index.is_some_and(|index| index != record.selected_index) {
+                return Err(missing(format!("replay index discontinuity at {current}")));
+            }
+            expected_index = Some(record.selected_index - 1);
             claims.extend(record.claims(current));
             releases.extend(record.release(current));
             path.push(current);
-            current = self
-                .ghostdag_store
-                .get_selected_parent(current)
-                .map_err(|error| IssuanceRuleError::MissingReplay(format!("selected parent of {current} unavailable: {error}")))?;
+            // Records carry their own selected parent, so GHOSTDAG data deleted by
+            // pruning does not end the walk.
+            current = record.selected_parent;
+        }
+        if expected_index.is_some_and(|index| index != 0) {
+            return Err(missing("replay reached genesis at a nonzero index".into()));
         }
         path.push(current);
         path.reverse();
