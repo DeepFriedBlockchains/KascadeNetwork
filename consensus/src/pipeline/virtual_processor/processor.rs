@@ -2704,6 +2704,13 @@ impl VirtualStateProcessor {
         self.finish_verified_ibd_import_with_issuance(token, proof, child, None)
     }
 
+    /// Independent H-2 review: the consensus dev-fee balance a block carries
+    /// forward, read from the same store the coinbase rule uses.
+    #[cfg(test)]
+    pub(crate) fn dev_accrued_for_tests(&self, block: Hash) -> u64 {
+        self.shielded_state_manager.dev_accrued_at(block).unwrap()
+    }
+
     /// Owner decision H-2: whether the isolated Simnet issuance rule is enforced.
     #[cfg(test)]
     pub(crate) fn simnet_issuance_rule_active(&self) -> bool {
