@@ -2,25 +2,39 @@
 
 Updated December 10, 2026. Owner decisions and superseded proposals: [`docs/OWNER_DECISIONS.md`](docs/OWNER_DECISIONS.md).
 
-## December 10 checkpoint (Claude Code)
+## December 10 checkpoint (Claude Code) — session stop point
 
-| Item | Exact head | Evidence | Status |
-| --- | --- | --- | --- |
-| #165 failure diagnosis | `428286c9049a35add0db361d529fcfd17f059ebe` | Run 47590632729, job 145895944610: `phase6_loopback_cli_runbook.rs:210` saw sink = block 2 with DAA 1 | Root cause: `getBlockDagInfo` read `get_stats()` and `get_sink()` as two separate `lkg_virtual_state` loads, so a virtual commit between them tore the response. Not a P2P sync defect. |
-| #170 coherent snapshot fix (stacked on #165) | `94d55be` | PR run 48495981256 | Pending CI. Not validated until all 8 jobs pass. Test assertions unchanged; no consensus change. |
-| #169 concurrent submission | `2aee0d7f41068074bc410d30b0a79ae1e74beae9` | Run 47590738748, job log (artifact host unreachable from the authoring session) | 5,000 signed spends: offered 506.2 TPS, RPC admission 506.0, inclusion 489.3, fee settlement 483.8 TPS. Inclusion p50/p95/p99 493/756/851 ms; settlement 621/885/963 ms. Peak mempool 449, final 0. Controlled Simnet; not a capacity limit. |
+Stopped 2026-12-10 ~08:35 UTC for usage limits. Owner decisions: [`docs/OWNER_DECISIONS.md`](docs/OWNER_DECISIONS.md) (K-2..K-7, H-2, M-7, N-3 added today). Private wallet and Phase 7 state is recorded in the private repository, not here.
 
-### #169 block packing analysis (source and log reading, not yet re-measured)
+### Open draft PRs from this session (all stacked; none merged; nothing activated)
 
-- The 300 logged blocks cover the whole ~60 s mining run. About 51 fall inside the ~10 s load window; 25 of those carry transactions.
-- The empty in-window blocks had nothing to include: miner mempool samples read 0 before each empty block's template. The template cache is not the cause, because each mined block changes the virtual state and invalidates it (`mining/src/cache.rs`).
-- Main contributor: the P2P transaction relay announces at most every `BROADCAST_INTERVAL = 500 ms` (`protocol/flows/src/flowcontext/transactions.rs`). Waves submitted every 400 ms reach the miner in batches; miner propagation p50 351 ms vs 68 ms at the submitter.
-- A full block holds 307 of these spends (compute mass 499,182 of the Simnet consensus limit 500,000, `params.rs`), so the in-window ceiling for this transaction shape is ~1,520 TPS at ~4.96 BPS. The run offered 506 TPS and therefore did not probe capacity. Do not change consensus mass limits without owner approval.
-- Next measurements: a Simnet-only shorter relay interval; a control run submitting directly to the miner; an offer of 1,500 TPS or more with in-window block metrics; `block_template_cache_lifetime: Some(0)` in `native_simnet_args` for determinism.
+| PR | Branch @ head | Base | Purpose | CI at stop |
+| --- | --- | --- | --- | --- |
+| #170 | `fix/phase6-coherent-dag-info-snapshot-20261210` @ `cf104fb` | #165 | Fix #165 failure: `getBlockDagInfo` returns sink and DAA score from one virtual-state snapshot | Run 48500494282: 7/8 passed (incl. Lints after clippy fix); **Test Suite running** |
+| #171 | `docs/owner-decision-register-20261210` | #165 | Decision register + this handoff (`[skip ci]`) | docs only |
+| #172 | `feat/phase6-configurable-tx-relay-interval-20261210` @ `1a59291` | #165 | `--tx-relay-interval-ms` (10..=5000, default 500 ms unchanged) | Run 48497979153: 7/8 passed; **Test Suite running** |
+| #173 | `feat/phase6-finite-emission-correction-20261210` @ `bbae567` | #165 | Finite 29B emission + 90/10, 90/8/2, KCF split, gated by `FiniteEmissionParams::DISABLED` on all networks | Run 48499243206: 7/8 passed (compiles, clippy clean); **Test Suite running** |
+| #174 | `docs/phase6-krn-selection-design-20261210` @ `d32fbd9` | #173 | `KRN_SELECTION_DESIGN.md` + `KRN_DESIGN_REVIEW_2026-12-10.md` (`[skip ci]`) | docs only |
+| #175 | `feat/phase6-pruned-issuance-authentication-20261210` @ `d01008c` | #167 | Test: pruning-point issuance carrier vs fresh replay; forged exports rejected | Run 48502891851: 6/8 passed; **Test Suite + Build Linux Release running** |
 
-### Monetary discrepancy (reported, not changed)
+Pushed without PR: `validation/phase6-tps-1000-1500-profiles-20261210` @ `47bc8a6` (workloads `48c2e50`, stacked on #172; `[skip ci]` head).
 
-The approved policy is a 29B cap (21B main + 8B finite tail). The live inherited emission in `consensus/src/processes/coinbase.rs` pays a perpetual tail and applies a 5% dev fee (`ZKAS_DEV_FEE_PERMILLE = 50`), with no KRN logic. The 29B schedule exists only in `emission_candidate.rs` (test and staging-preview builds). Curve, start point, slot rule and rounding remain open owner decisions (register M-5).
+**Not on GitHub:** KRN reference model `e118661` (pure, unwired `consensus/src/processes/krn.rs`) exists only in the authoring workspace and was deliberately not pushed (owner: keep unpushed until reconciled with K-3/K-4). A successor agent must re-implement it from `KRN_SELECTION_DESIGN.md` + the K-rulings.
+
+### Verified results today
+- #165 root cause: torn RPC read (`get_stats()` and `get_sink()` as separate `lkg_virtual_state` loads); downstream "no files" upload errors were consequences of skipped steps.
+- #169 (run 47590738748, job log): 5,000 spends; offered 506.2, admission 506.0, inclusion 489.3, fee-settlement 483.8 TPS; inclusion p50/p95/p99 493/756/851 ms; settlement 621/885/963 ms; mempool peak 449, final 0. Controlled Simnet.
+- #169 packing: ~51 blocks in the 10 s load window, 25 carried txs; empty blocks had no txs yet at the miner because tx relay batches every 500 ms. Full block = 307 spends (compute mass 499,182 / 500,000), estimated ~1,520 TPS ceiling for this tx shape (estimate, not measured).
+- Monetary audit: live `coinbase.rs` pays a perpetual tail and 5% dev fee; no KRN logic; 29B not enforced. #173 gates the correction (disabled).
+- Pruned issuance: a selected-parent commitment alone does not authenticate issuance for a fresh pruned receiver (no consensus rule checks it; #175 mines a consensus-valid forged carrier rejected only by independent replay).
+
+### Next tasks, in order
+1. **Read CI** for #170, #172, #173, #175 (runs above). Fix any failing job at root cause; never weaken assertions. #170 is validated only when all 8 jobs pass.
+2. **#172**: restrict `--tx-relay-interval-ms` to Simnet (reject on other networks; owner N-3), then push (one CI run). When green, open the draft PR for `validation/phase6-tps-1000-1500-profiles-20261210` against #172 and benchmark 500/250/100/50 ms at 1,000 and 1,500 offered TPS (accepted, included, settled TPS; latency; CPU; memory; bandwidth; backlog; block utilization).
+3. **#173 / M-7**: design and test unique rewarded-slot ownership across the DAG; prove competing blocks, duplicate DAA scores, reorgs, pruning and replay cannot exceed 29B. Open decisions in `docs/development/PHASE6_FINITE_EMISSION_CORRECTION_2026-12-10.md` (slot mapping, mode source, fresh genesis, shielded-coinbase Treasury/KCF outputs).
+4. **KRN (K-3..K-7)**: update `KRN_SELECTION_DESIGN.md` to the rulings (no 14-day commitment; abandoned KRNs lose queue priority; activation before qualification), then implement the pure, unwired reference model with `krn_`-prefixed tests on a branch off #173 and add them to the focused finite-emission CI step. Add a DAA-drift measurement on the #162 difficulty fixtures.
+5. **H-2 / #175**: isolated Simnet consensus rule rejecting selected children whose issuance field differs from local replay; then real pruning (non-archival), fresh pruned import, P2P authentication, reorg across the pruning boundary, restart/corruption tests. Design note: `docs/development/PHASE6_PRUNED_ISSUANCE_AUTHENTICATION_2026-12-10.md`.
+6. Integrate validated #170/#168 into the unified 5-BPS candidate; physical three-host preparation (#159 operator package) — no physical-host evidence exists yet.
 
 Updated December 3, 2026.
 
