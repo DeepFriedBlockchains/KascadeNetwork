@@ -12,6 +12,7 @@ pub mod pruning;
 pub mod pruning_proof;
 pub mod reachability;
 pub mod relations;
+pub mod reward_accounting;
 pub mod shielded;
 pub mod shielded_diag;
 pub(crate) mod shielded_import;

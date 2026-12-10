@@ -625,7 +625,7 @@ jobs:
         run: cargo nextest run -p kaspa-consensus --lib --features phase6-staging-preview -E 'test(emission_candidate_)'
 
       - name: Run finite-emission correction and 35-year schedule regressions
-        run: cargo nextest run -p kaspa-consensus --lib --run-ignored all -E 'test(emission_candidate_) | test(finite_emission_)'
+        run: cargo nextest run -p kaspa-consensus --lib --run-ignored all -E 'test(emission_candidate_) | test(finite_emission_) | test(reward_accounting_)'
 
       - name: Run authenticated issuance checkpoint model
         if: >-

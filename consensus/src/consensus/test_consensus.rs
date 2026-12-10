@@ -214,7 +214,7 @@ impl TestConsensus {
         // empty shielded state, so the root at genesis equals the root at any selected parent.
         let shielded_commitment = self.consensus.virtual_processor.shielded_state_root_at(self.params.genesis.hash).unwrap();
         let cb_payload: Vec<u8> = header.blue_score.to_le_bytes().iter().copied() // Blue score
-            .chain(self.consensus.services.coinbase_manager.calc_block_subsidy(header.daa_score).to_le_bytes().iter().copied()) // Subsidy
+            .chain(self.consensus.services.coinbase_manager.calc_payload_subsidy(header.daa_score, header.blue_score).to_le_bytes().iter().copied()) // Subsidy
             .chain(shielded_commitment.iter().copied()) // Shielded state root (32)
             .chain((0_u16).to_le_bytes().iter().copied()) // Script public key version
             .chain((0_u8).to_le_bytes().iter().copied()) // Script public key length

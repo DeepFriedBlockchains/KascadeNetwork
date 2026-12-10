@@ -174,7 +174,12 @@ mod tests {
     }
 
     fn active(developer: Option<ScriptPublicKey>, community: Option<ScriptPublicKey>) -> FiniteEmissionParams {
-        FiniteEmissionParams { activation_daa_score: Some(1_000), developer_destination: developer, community_destination: community }
+        FiniteEmissionParams {
+            activation_daa_score: Some(1_000),
+            developer_destination: developer,
+            community_destination: community,
+            slot_rule: kaspa_consensus_core::config::params::RewardSlotRule::DaaScore,
+        }
     }
 
     fn assert_split(subsidy: u64, mode: RewardMode) {

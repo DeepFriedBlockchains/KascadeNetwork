@@ -1,7 +1,7 @@
 use kaspa_consensus_core::{
     BlockHashMap, BlockHashSet,
     coinbase::*,
-    config::params::{FiniteEmissionParams, ForkActivation, ForkedParam},
+    config::params::{FiniteEmissionParams, ForkActivation, ForkedParam, RewardSlotRule},
     errors::coinbase::{CoinbaseError, CoinbaseResult},
     issuance_checkpoint::{DeveloperPayoutRelease, IssuanceCheckpoint, IssuanceClaim},
     subnets,
@@ -14,9 +14,10 @@ use crate::{
     constants,
     model::stores::ghostdag::GhostdagData,
     processes::finite_emission::{
-        RewardSplit, krn_reward_state_stub, resolve_destinations, reward_mode, reward_slot, reward_unit, scheduled_subsidy,
-        split_subsidy, validate_config,
+        KrnRewardState, RewardMode, RewardSplit, krn_reward_state_stub, resolve_destinations, reward_mode, reward_slot, reward_unit,
+        scheduled_subsidy, split_subsidy, validate_config,
     },
+    processes::reward_accounting::{effective_mergeset_rewards, mergeset_blue_slots, payload_subsidy},
 };
 
 /// Issuance amounts reconciled against the existing coinbase builder.
@@ -154,6 +155,9 @@ pub struct CoinbaseManager {
     /// Disabled-by-default finite-emission correction. `DISABLED` unless attached with
     /// [`CoinbaseManager::with_finite_emission`]; while inactive every legacy path is unchanged.
     finite_emission: FiniteEmissionParams,
+    /// KRN reward state per reward unit. Always [`krn_reward_state_stub`] outside tests: no KRN
+    /// lifecycle exists yet, so the gated path pays 90/10.
+    krn_state_source: fn(u64) -> KrnRewardState,
 
     /// Precomputed subsidy by month tables (for before and after the Crescendo hardfork)
     subsidy_by_month_table_before: SubsidyByMonthTable,
@@ -218,6 +222,7 @@ impl CoinbaseManager {
             // network degrades to the old shape instead of dividing by zero.
             dev_fee_payout_interval: dev_fee_payout_interval.max(1),
             finite_emission: FiniteEmissionParams::DISABLED,
+            krn_state_source: krn_reward_state_stub,
             subsidy_by_month_table_before,
             subsidy_by_month_table_after,
             crescendo_activation_daa_score: bps_history.activation().daa_score(),
@@ -231,6 +236,33 @@ impl CoinbaseManager {
         validate_config(&finite_emission)?;
         self.finite_emission = finite_emission;
         Ok(self)
+    }
+
+    /// Test-only: inject KRN reward states so the 90/8/2 KRN and KCF paths can be exercised.
+    #[cfg(test)]
+    pub(crate) fn with_krn_state_source(mut self, source: fn(u64) -> KrnRewardState) -> Self {
+        self.krn_state_source = source;
+        self
+    }
+
+    /// Activation base of the mergeset-blue ordinal rule, when that rule governs `daa_score`.
+    fn ordinal_base(&self, daa_score: u64) -> Option<u64> {
+        match self.finite_emission.slot_rule {
+            RewardSlotRule::MergesetBlueOrdinal { base_blue_score } if self.finite_emission.is_active(daa_score) => {
+                Some(base_blue_score)
+            }
+            _ => None,
+        }
+    }
+
+    /// Subsidy a block must declare in its coinbase payload. Equal to
+    /// [`Self::calc_block_subsidy`] unless the (inactive everywhere) ordinal rule governs the
+    /// block, in which case it is the subsidy of ordinal `blue_score` (informational only).
+    pub fn calc_payload_subsidy(&self, daa_score: u64, blue_score: u64) -> u64 {
+        match self.ordinal_base(daa_score) {
+            Some(base) => payload_subsidy(base, blue_score),
+            None => self.calc_block_subsidy(daa_score),
+        }
     }
 
     /// The dev fee skimmed from a single rewarded block's `subsidy` (permille of subsidy,
@@ -282,6 +314,18 @@ impl CoinbaseManager {
     ) -> CoinbaseResult<CoinbaseTransactionTemplate> {
         // Disabled-by-default finite-emission path. `reward_slot` is `None` on every network,
         // so the legacy construction below is reached unchanged.
+        if let Some(base) = self.ordinal_base(daa_score) {
+            return self.expected_ordinal_coinbase(
+                base,
+                daa_score,
+                miner_data,
+                ghostdag_data,
+                mergeset_rewards,
+                mergeset_non_daa,
+                shielded_commitment,
+                dev_accrued_parent,
+            );
+        }
         if let Some(slot) = reward_slot(&self.finite_emission, daa_score) {
             return self.expected_finite_emission_coinbase(
                 slot,
@@ -400,7 +444,7 @@ impl CoinbaseManager {
             return Err(CoinbaseError::FiniteEmissionLegacyAccrualCarried(dev_accrued_parent));
         }
         let unit = reward_unit(slot);
-        let krn_state = krn_reward_state_stub(unit);
+        let krn_state = (self.krn_state_source)(unit);
         let mode = reward_mode(unit, &krn_state);
         let destinations = resolve_destinations(&self.finite_emission, mode, &krn_state)?;
 
@@ -465,6 +509,101 @@ impl CoinbaseManager {
         })
     }
 
+    /// Expected coinbase under the mergeset-blue ordinal slot rule (M-7; inactive everywhere).
+    /// See `processes/reward_accounting.rs`.
+    ///
+    /// * Each DAA blue is paid the subsidy of its own ordinal slot. Units `1..=1500` are always
+    ///   Bootstrap (90/10). Past that, the mode comes from ONE KRN reward state evaluated for this
+    ///   settling block at the highest unit it settles, so a coinbase has at most one KRN or KCF
+    ///   output ("one eligible KRN selected per block", K-1). PENDING OWNER APPROVAL.
+    /// * Each blue's miner share plus its fees go to its own script (legacy layout).
+    /// * Reds mint nothing; all red fees go to this block's miner as one red-reward output.
+    /// * Then one developer output and one KRN or community output, each only when non-zero.
+    ///   With `ghostdag_k + 1` blues and a red reward that is `ghostdag_k + 4` outputs, which the
+    ///   in-isolation bound allows only when the finite-emission gate is configured.
+    /// * The payload subsidy is the subsidy of ordinal `blue_score(this block)`.
+    fn expected_ordinal_coinbase<T: AsRef<[u8]>>(
+        &self,
+        base_blue_score: u64,
+        daa_score: u64,
+        miner_data: MinerData<T>,
+        ghostdag_data: &GhostdagData,
+        mergeset_rewards: &BlockHashMap<BlockRewardData>,
+        mergeset_non_daa: &BlockHashSet,
+        shielded_commitment: [u8; 32],
+        dev_accrued_parent: u64,
+    ) -> CoinbaseResult<CoinbaseTransactionTemplate> {
+        if dev_accrued_parent != 0 {
+            return Err(CoinbaseError::FiniteEmissionLegacyAccrualCarried(dev_accrued_parent));
+        }
+        let overflow = || CoinbaseError::RewardAccountingOverflow;
+        let slots = mergeset_blue_slots(base_blue_score, ghostdag_data, mergeset_non_daa)?;
+        // One KRN reward state per settling block, taken at the highest unit it settles.
+        let settled_unit = slots.iter().map(|slot| slot.unit).max().unwrap_or(0);
+        let krn_state = (self.krn_state_source)(settled_unit);
+        let mut outputs = Vec::with_capacity(slots.len() + 3);
+        let mut shares = RewardSplit::default();
+        let mut destinations = None;
+
+        for slot in slots {
+            if !slot.in_daa_window {
+                continue; // legacy: non-DAA blues are not paid (combinatorially near-impossible)
+            }
+            let reward_data = mergeset_rewards.get(&slot.source).ok_or(CoinbaseError::RewardDataMissing(slot.source))?;
+            let mut miner_reward = reward_data.total_fees;
+            if slot.subsidy > 0 {
+                let mode = reward_mode(slot.unit, &krn_state);
+                let resolved = resolve_destinations(&self.finite_emission, mode, &krn_state)?;
+                if mode != RewardMode::Bootstrap || destinations.is_none() {
+                    destinations = Some(resolved);
+                }
+                let split = split_subsidy(slot.subsidy, mode);
+                miner_reward = miner_reward.checked_add(split.miner).ok_or_else(overflow)?;
+                shares.developer = shares.developer.checked_add(split.developer).ok_or_else(overflow)?;
+                shares.krn = shares.krn.checked_add(split.krn).ok_or_else(overflow)?;
+                shares.community = shares.community.checked_add(split.community).ok_or_else(overflow)?;
+            }
+            if miner_reward > 0 {
+                outputs.push(TransactionOutput::new(miner_reward, reward_data.script_public_key.clone()));
+            }
+        }
+
+        let mut red_reward = 0u64;
+        for red in ghostdag_data.mergeset_reds.iter() {
+            let reward_data = mergeset_rewards.get(red).ok_or(CoinbaseError::RewardDataMissing(*red))?;
+            red_reward = red_reward.checked_add(reward_data.total_fees).ok_or_else(overflow)?;
+        }
+        if red_reward > 0 {
+            outputs.push(TransactionOutput::new(red_reward, miner_data.script_public_key.clone()));
+        }
+        if let Some(destinations) = destinations {
+            for (amount, destination, name) in [
+                (shares.developer, Some(destinations.developer), "developer"),
+                (shares.krn, destinations.krn, "KRN"),
+                (shares.community, destinations.community, "community"),
+            ] {
+                if amount > 0 {
+                    let script = destination.ok_or(CoinbaseError::FiniteEmissionDestinationMissing(name))?;
+                    outputs.push(TransactionOutput::new(amount, script));
+                }
+            }
+        }
+
+        let payload = self.serialize_coinbase_payload(&CoinbaseData {
+            blue_score: ghostdag_data.blue_score,
+            subsidy: payload_subsidy(base_blue_score, ghostdag_data.blue_score),
+            shielded_commitment,
+            miner_data,
+        })?;
+        let tx_version =
+            if self.toccata_activation.is_active(daa_score) { constants::TX_VERSION_TOCCATA } else { constants::TX_VERSION };
+        Ok(CoinbaseTransactionTemplate {
+            tx: Transaction::new(tx_version, vec![], outputs, 0, subnets::SUBNETWORK_ID_COINBASE, 0, payload),
+            has_red_reward: red_reward > 0,
+            dev_accrued: 0,
+        })
+    }
+
     /// Reconcile a locally built expected template before its payouts are
     /// represented as transparent outputs or shielded notes. The rewards and
     /// DAA membership must be taken from the same validated settlement context.
@@ -518,6 +657,16 @@ impl CoinbaseManager {
         mergeset_non_daa: &BlockHashSet,
         context: CoinbaseClaimContext,
     ) -> Option<CoinbaseClaimBatch> {
+        // Under the ordinal rule the payload subsidies are informational: settle against what
+        // the rule actually mints (ordinal subsidy per blue, nothing for reds).
+        let effective;
+        let mergeset_rewards = match self.ordinal_base(context.daa_score) {
+            Some(base) => {
+                effective = effective_mergeset_rewards(base, ghostdag_data, mergeset_rewards, mergeset_non_daa).ok()?;
+                &effective
+            }
+            None => mergeset_rewards,
+        };
         let settlement =
             Self::reconcile_settlement(template, ghostdag_data, mergeset_rewards, mergeset_non_daa, context.deferred_before)?;
         // The finite-emission path pays every share in the settling block and defers nothing.
@@ -1588,6 +1737,7 @@ mod tests {
             activation_daa_score: Some(ACTIVATION),
             developer_destination: Some(developer.clone()),
             community_destination: Some(community.clone()),
+            slot_rule: RewardSlotRule::DaaScore,
         };
         let cbm = create_manager(&params);
         let legacy = create_manager_without_finite_emission(&params);
@@ -1669,11 +1819,188 @@ mod tests {
 
         // Fail closed: an active schedule without its fixed destinations is rejected.
         for (developer_destination, community_destination) in [(None, Some(community.clone())), (Some(developer.clone()), None)] {
-            let invalid =
-                FiniteEmissionParams { activation_daa_score: Some(ACTIVATION), developer_destination, community_destination };
+            let invalid = FiniteEmissionParams {
+                activation_daa_score: Some(ACTIVATION),
+                developer_destination,
+                community_destination,
+                slot_rule: RewardSlotRule::DaaScore,
+            };
             let result = create_manager_without_finite_emission(&params).with_finite_emission(invalid);
             assert!(matches!(result, Err(CoinbaseError::FiniteEmissionDestinationMissing(_))));
         }
+    }
+
+    fn ordinal_test_krn_state(unit: u64) -> KrnRewardState {
+        // Units divisible by 3: Standard Mode with zero eligible KRNs (KCF); otherwise the
+        // winner alternates between two KRN reward scripts by unit parity.
+        if unit.is_multiple_of(3) {
+            KrnRewardState::AllOffline
+        } else if unit % 2 == 1 {
+            KrnRewardState::Eligible(ScriptPublicKey::new(0, scriptvec![0xaa, 1]))
+        } else {
+            KrnRewardState::Eligible(ScriptPublicKey::new(0, scriptvec![0xbb, 2]))
+        }
+    }
+
+    fn ordinal_params(base_blue_score: u64) -> Params {
+        let mut params = SIMNET_PARAMS.clone();
+        params.finite_emission = FiniteEmissionParams {
+            activation_daa_score: Some(0),
+            developer_destination: Some(ScriptPublicKey::new(0, scriptvec![0xde, 0x01])),
+            community_destination: Some(ScriptPublicKey::new(0, scriptvec![0xc0, 0x02])),
+            slot_rule: RewardSlotRule::MergesetBlueOrdinal { base_blue_score },
+        };
+        params
+    }
+
+    #[test]
+    fn reward_accounting_disabled_payload_subsidy_is_legacy_on_every_network() {
+        for network_id in NetworkId::iter() {
+            let params: Params = network_id.into();
+            let cbm = create_manager(&params);
+            for daa_score in [0, 1, 1_000, params.deflationary_phase_daa_score, u32::MAX as u64] {
+                for blue_score in [0, daa_score / 2, daa_score] {
+                    assert_eq!(cbm.calc_payload_subsidy(daa_score, blue_score), cbm.calc_block_subsidy(daa_score), "{network_id}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn reward_accounting_ordinal_coinbase_splits_each_blue_by_its_own_unit() {
+        use crate::processes::emission_candidate::subsidy_kazmi;
+        use kaspa_hashes::Hash;
+        use std::sync::Arc;
+
+        let params = ordinal_params(0);
+        let fe = params.finite_emission.clone();
+        let (developer, community) = (fe.developer_destination.clone().unwrap(), fe.community_destination.clone().unwrap());
+        let krn_b = ScriptPublicKey::new(0, scriptvec![0xbb, 2]);
+        let cbm = create_manager(&params).with_krn_state_source(ordinal_test_krn_state);
+
+        let blues: Vec<Hash> = (0..7u64).map(|i| Hash::from_u64_word(100 + i)).collect();
+        let red = Hash::from_u64_word(999);
+        let mut rewards: BlockHashMap<BlockRewardData> = Default::default();
+        for (i, blue) in blues.iter().enumerate() {
+            // Payload subsidies are deliberately bogus: the ordinal rule must ignore them.
+            rewards.insert(*blue, BlockRewardData::new(1, i as u64 * 3, ScriptPublicKey::new(0, scriptvec![0x10, i as u8])));
+        }
+        rewards.insert(red, BlockRewardData::new(u64::MAX / 2, 7, ScriptPublicKey::new(0, scriptvec![0x99])));
+        let miner_script = ScriptPublicKey::new(0, scriptvec![1, 2, 3]);
+        let non_daa = BlockHashSet::default();
+        let fees: u64 = (0..7u64).map(|i| i * 3).sum::<u64>() + 7;
+
+        // Case A: ordinals 1498..=1504 straddle the bootstrap boundary; the settled unit 1504
+        // selects KRN B. Case B: ordinals 1497..=1503; settled unit 1503 has zero eligible KRNs,
+        // so the 8% goes to the KASCADE Community Fund.
+        for (blue_score, eight_to) in [(1_505u64, krn_b.clone()), (1_504u64, community.clone())] {
+            let ghostdag_data = GhostdagData {
+                mergeset_blues: Arc::new(blues.clone()),
+                mergeset_reds: Arc::new(vec![red]),
+                blue_score,
+                ..Default::default()
+            };
+            let build = |gd: &GhostdagData, rw: &BlockHashMap<BlockRewardData>, accrued: u64| {
+                cbm.expected_coinbase_transaction(
+                    7,
+                    MinerData::new(miner_script.clone(), vec![]),
+                    gd,
+                    rw,
+                    &non_daa,
+                    [0u8; 32],
+                    6,
+                    accrued,
+                )
+            };
+            let template = build(&ghostdag_data, &rewards, 0).unwrap();
+
+            // Independent expectation, written out per unit.
+            let (mut dev, mut eight_total, mut minted) = (0u64, 0u64, 0u64);
+            let mut expected = vec![];
+            let first_unit = blue_score - 7;
+            for (i, unit) in (first_unit..blue_score).enumerate() {
+                let s = subsidy_kazmi(unit - 1);
+                minted += s;
+                let (d, eight) = if unit <= 1_500 { (s / 10, 0) } else { (s * 2 / 100, s * 8 / 100) };
+                dev += d;
+                eight_total += eight;
+                expected
+                    .push(TransactionOutput::new(s - d - eight + i as u64 * 3, ScriptPublicKey::new(0, scriptvec![0x10, i as u8])));
+            }
+            expected.push(TransactionOutput::new(7, miner_script.clone())); // red: fees only, no subsidy
+            expected.push(TransactionOutput::new(dev, developer.clone()));
+            expected.push(TransactionOutput::new(eight_total, eight_to.clone()));
+            assert!(eight_total > 0);
+            assert_eq!(template.tx.outputs, expected, "blue_score {blue_score}");
+            assert!(template.tx.outputs.len() as u64 <= params.ghostdag_k() as u64 + 4);
+            assert!(template.has_red_reward);
+            assert_eq!(template.dev_accrued, 0);
+            let paid: u64 = template.tx.outputs.iter().map(|o| o.value).sum();
+            assert_eq!(paid, minted + fees, "exact conservation: subsidy + fees, nothing minted for the red");
+            let payload = cbm.deserialize_coinbase_payload(&template.tx.payload).unwrap();
+            assert_eq!(payload.subsidy, subsidy_kazmi(blue_score - 1), "payload declares the subsidy of ordinal blue_score");
+
+            // Settlement attribution reconciles against the ordinal amounts, not payload subsidies.
+            let context =
+                CoinbaseClaimContext { settlement_block: Hash::from_u64_word(1), selected_index: 1, daa_score: 7, deferred_before: 0 };
+            let batch = cbm.attribute_settlement_claims(&template, &ghostdag_data, &rewards, &non_daa, context).unwrap();
+            assert_eq!(batch.settlement.new_subsidy, minted);
+            assert_eq!(batch.settlement.paid_subsidy, minted);
+            assert!(batch.claims.iter().all(|claim| claim.minted == claim.paid));
+            assert_eq!(batch.claims.iter().find(|claim| claim.reward_source == red).unwrap().minted, 0, "reds mint nothing");
+            assert!(batch.deferred_payout.is_none());
+
+            // Fail closed on inconsistent inputs.
+            let mut missing = rewards.clone();
+            missing.remove(&blues[3]);
+            assert!(matches!(build(&ghostdag_data, &missing, 0), Err(CoinbaseError::RewardDataMissing(_))));
+            let underflow = GhostdagData { blue_score: 3, ..ghostdag_data.clone() };
+            assert!(matches!(build(&underflow, &rewards, 0), Err(CoinbaseError::RewardOrdinalUnderflow(7, 3))));
+            assert!(matches!(build(&ghostdag_data, &rewards, 5), Err(CoinbaseError::FiniteEmissionLegacyAccrualCarried(5))));
+            // A tampered template no longer reconciles.
+            let mut tampered = build(&ghostdag_data, &rewards, 0).unwrap();
+            tampered.tx.outputs[0].value += 1;
+            assert!(cbm.attribute_settlement_claims(&tampered, &ghostdag_data, &rewards, &non_daa, context).is_none());
+        }
+    }
+
+    #[test]
+    fn reward_accounting_ordinal_base_and_final_slot_boundaries() {
+        use crate::processes::emission_candidate::{TOTAL_SLOTS, subsidy_kazmi};
+        use kaspa_hashes::Hash;
+        use std::sync::Arc;
+
+        let miner_script = ScriptPublicKey::new(0, scriptvec![1]);
+        let blue_script = ScriptPublicKey::new(0, scriptvec![2]);
+        let blue = Hash::from_u64_word(5);
+        let mut rewards: BlockHashMap<BlockRewardData> = Default::default();
+        rewards.insert(blue, BlockRewardData::new(0, 0, blue_script.clone()));
+        let non_daa = BlockHashSet::default();
+        let outputs_for = |base: u64, blue_score: u64| {
+            let cbm = create_manager(&ordinal_params(base));
+            let gd = GhostdagData { mergeset_blues: Arc::new(vec![blue]), blue_score, ..Default::default() };
+            cbm.expected_coinbase_transaction(1, MinerData::new(miner_script.clone(), vec![]), &gd, &rewards, &non_daa, [0; 32], 0, 0)
+                .unwrap()
+                .tx
+                .outputs
+        };
+        // The base block (ordinal == base) and anything before it are unpaid.
+        assert!(outputs_for(0, 1).is_empty(), "genesis/base ordinal 0 owns unit 0, unpaid");
+        assert!(outputs_for(50, 41).is_empty(), "pre-base ordinal is unpaid");
+        // The first paid unit takes slot 0.
+        let first = outputs_for(50, 52);
+        assert_eq!(first.iter().map(|o| o.value).sum::<u64>(), subsidy_kazmi(0));
+        // The final unit pays the last slot; the next pays nothing (cap saturation).
+        let last = outputs_for(0, TOTAL_SLOTS + 1);
+        assert_eq!(last.iter().map(|o| o.value).sum::<u64>(), subsidy_kazmi(TOTAL_SLOTS - 1));
+        assert!(subsidy_kazmi(TOTAL_SLOTS - 1) > 0);
+        assert!(outputs_for(0, TOTAL_SLOTS + 2).is_empty(), "no subsidy after the 29B schedule is exhausted");
+        assert!(outputs_for(0, u64::MAX).is_empty());
+        // Payload subsidy follows the same unit mapping.
+        let cbm = create_manager(&ordinal_params(0));
+        assert_eq!(cbm.calc_payload_subsidy(1, 1), subsidy_kazmi(0));
+        assert_eq!(cbm.calc_payload_subsidy(1, 0), 0);
+        assert_eq!(cbm.calc_payload_subsidy(1, TOTAL_SLOTS + 1), 0);
     }
 
     /// Build the manager exactly as `consensus/services.rs` does.
