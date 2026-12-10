@@ -2711,8 +2711,8 @@ impl VirtualStateProcessor {
         supply_cap: u64,
         checkpoint: &kaspa_consensus_core::issuance_checkpoint::IssuanceCheckpoint,
     ) -> kaspa_database::prelude::StoreResult<()> {
-        let selected = self.selected_chain_store.read();
-        let (_, tip) = selected.get_tip()?;
+        // Release the selected-chain lock before taking pruning and reachability locks.
+        let (_, tip) = self.selected_chain_store.read().get_tip()?;
         let coinbase =
             super::import_shielded_readiness::authenticated_selected_child_coinbase(&self.db, pruning_point, child, child.hash())?;
         if !self.pruning_point_manager.is_valid_pruning_point(pruning_point, tip) {
