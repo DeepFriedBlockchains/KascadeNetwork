@@ -17,7 +17,7 @@ mod import_smt_readiness;
 mod persistent_branch_authority;
 mod processor;
 mod simnet_issuance_audit;
-pub use simnet_issuance_audit::IssuanceAuditReport;
+pub use simnet_issuance_audit::{ImportedStateError, IssuanceAuditReport};
 #[cfg(any(test, feature = "phase6-staging-preview"))]
 mod staging_import;
 mod utxo_inquirer;

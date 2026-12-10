@@ -631,27 +631,61 @@ impl VirtualStateProcessor {
         Ok(reply)
     }
 
-    /// Owner decision H-2 V2: the incremental issuance state of a selected parent,
-    /// or `None` when the V2 rule is off. Genesis has a fixed state. A missing or
-    /// unreadable state is an error, never a default.
-    pub(super) fn simnet_issuance_v2_parent_state(
-        &self,
-        selected_parent: Hash,
-    ) -> Option<Result<IncrementalIssuanceState, IssuanceRuleError>> {
+    /// Owner decision H-2 V2: the authenticated incremental issuance state of a
+    /// selected parent, or `None` when the V2 rule is off.
+    ///
+    /// The stored state is not trusted on its own. It must be reproducible in one
+    /// step from its own selected parent's state and its settlement record, and
+    /// that grandparent state must match the field carried in the parent's own
+    /// coinbase (bound to its header). Only an imported pruning-point anchor,
+    /// already authenticated at import, is exempt. Any failure is a LOCAL FAULT,
+    /// never a verdict about the block being validated: callers must fail-stop.
+    pub(super) fn simnet_issuance_v2_parent_state(&self, selected_parent: Hash) -> Option<Result<IncrementalIssuanceState, String>> {
+        use crate::model::stores::{ghostdag::GhostdagStoreReader, pruning::PruningStoreReader};
         if !self.simnet_issuance_v2 {
             return None;
         }
+        let genesis = IncrementalIssuanceState::genesis(self.genesis.hash);
         if selected_parent == self.genesis.hash {
-            return Some(Ok(IncrementalIssuanceState::genesis(self.genesis.hash)));
+            return Some(Ok(genesis));
         }
-        Some(match self.simnet_issuance_state_store.get(selected_parent) {
-            Ok(Some(state)) if state.tip == selected_parent && state.network_id == self.genesis.hash => Ok(state),
-            Ok(Some(_)) => {
-                Err(IssuanceRuleError::MissingReplay(format!("stored issuance state of {selected_parent} names another block")))
+        let load = |block: Hash| -> Result<IncrementalIssuanceState, String> {
+            match self.simnet_issuance_state_store.get(block) {
+                Ok(Some(state)) if state.tip == block && state.network_id == self.genesis.hash => Ok(state),
+                Ok(Some(_)) => Err(format!("stored issuance state of {block} names another block")),
+                Ok(None) => Err(format!("no local issuance state for {block}")),
+                Err(error) => Err(format!("unreadable issuance state for {block}: {error}")),
             }
-            Ok(None) => Err(IssuanceRuleError::MissingReplay(format!("no local issuance state for {selected_parent}"))),
-            Err(error) => Err(IssuanceRuleError::MissingReplay(format!("unreadable issuance state for {selected_parent}: {error}"))),
-        })
+        };
+        Some((|| {
+            let state = load(selected_parent)?;
+            let grandparent = self.ghostdag_store.get_selected_parent(selected_parent).map_err(|e| format!("{e}"))?;
+            let grandparent_state = if grandparent == self.genesis.hash { Ok(genesis) } else { load(grandparent) };
+            let grandparent_state = match grandparent_state {
+                Ok(state) => state,
+                // An imported anchor has no local predecessor; it was authenticated at import.
+                Err(_) if self.pruning_point_store.read().pruning_point().ok() == Some(selected_parent) => return Ok(state),
+                Err(error) => return Err(error),
+            };
+            if let Some(field) = self.simnet_issuance_v2_carried_field(selected_parent)
+                && field != grandparent_state.commitment()
+            {
+                return Err(format!("state of {grandparent} disagrees with the field carried by {selected_parent}"));
+            }
+            let record = self
+                .simnet_issuance_replay_store
+                .get(selected_parent)
+                .map_err(|e| format!("unreadable settlement record of {selected_parent}: {e}"))?
+                .ok_or_else(|| format!("no settlement record for {selected_parent}"))?;
+            let claims: Vec<_> = record.claims(selected_parent).collect();
+            let recomputed = grandparent_state
+                .apply(selected_parent, &claims, record.release(selected_parent).as_ref(), MAX_SOMPI)
+                .map_err(|e| format!("settlement record of {selected_parent} does not apply: {e:?}"))?;
+            if recomputed != state {
+                return Err(format!("stored issuance state of {selected_parent} is not reproducible from its record"));
+            }
+            Ok(state)
+        })())
     }
 
     /// Owner decision H-2 V2 (isolated Simnet only), mandatory commitments.
@@ -674,8 +708,13 @@ impl VirtualStateProcessor {
         let reject = |reason: String| BadSimnetIssuanceCommitment(block, reason);
         let miner_data = self.coinbase_manager.deserialize_coinbase_payload(&coinbase.payload).unwrap().miner_data;
         let carried = parse_state_field(miner_data.extra_data).map_err(|error| reject(format!("V2 field: {error:?}")))?;
-        let parent_state =
-            self.simnet_issuance_v2_parent_state(selected_parent).expect("V2 active").map_err(|error| reject(error.to_string()))?;
+        // A local fault must not become a verdict about this block: a cached
+        // disqualification would split this node from healthy ones. Fail-stop; the
+        // startup audit then repairs the state or refuses to run.
+        let parent_state = match self.simnet_issuance_v2_parent_state(selected_parent).expect("V2 active") {
+            Ok(state) => state,
+            Err(fault) => panic!("H-2 V2 local issuance state fault while validating {block}: {fault}; restart to audit, or resync"),
+        };
         if carried != parent_state.commitment() {
             return Err(reject("V2 commitment differs from the selected parent's local issuance state".into()));
         }

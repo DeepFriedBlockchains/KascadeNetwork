@@ -283,14 +283,23 @@ async fn v2_needs_no_history_walk_and_survives_real_pruning() {
     let blocks = mine(&node, &mut witness, &[], 60).await;
     assert!(node.get_block(blocks[0].hash()).is_err(), "early bodies must actually be pruned");
 
-    // Delete every per-block settlement record: V2 validation must not need them.
+    // Delete every settlement record and state except the last two blocks': V2
+    // validation needs only the parent's state and record (one-step check), never
+    // the history below it.
     let records = kaspa_database::registry::DatabaseStorePrefixes::KascadeSimnetIssuanceReplay as u8;
+    let states = kaspa_database::registry::DatabaseStorePrefixes::KascadeSimnetIssuanceStateV2 as u8;
     let mut batch = rocksdb::WriteBatch::default();
-    batch.delete_range([records], [records + 1]);
+    for block in &blocks[..58] {
+        for prefix in [records, states] {
+            let mut key = vec![prefix];
+            key.extend_from_slice(&block.hash().as_bytes());
+            batch.delete(key);
+        }
+    }
     db.write(batch).unwrap();
     assert!(
         crate::model::stores::simnet_issuance_replay::DbSimnetIssuanceReplayStore::new(db.clone())
-            .get(blocks[59].hash())
+            .get(blocks[57].hash())
             .unwrap()
             .is_none()
     );
@@ -366,19 +375,22 @@ async fn v2_audit_detects_and_repairs_tampered_states_and_refuses_unrecoverable_
     let report = audit();
     assert_eq!((report.repaired.len(), report.inconsistent_records.clone()), (0, vec![chain[5]]));
 
-    // Without an audit, a tampered sink state makes this node reject the honest child.
+    // Before any audit, validation detects the tampered sink state as a local fault
+    // (not reproducible from its record and the grandparent state) and fail-stops
+    // instead of caching a verdict against the honest child.
     let tip = chain[7];
     write_state(tip, inflate(witness.states[&tip]));
-    let honest_child = witness.forge(tip, 50_000, witness.field(tip));
-    assert_eq!(submit(&node, &honest_child).await, StatusDisqualifiedFromChain, "documented: corruption before audit diverges");
+    let fault = node.virtual_processor.simnet_issuance_v2_parent_check_for_test(tip).unwrap_err();
+    assert!(fault.contains("not reproducible"), "{fault}");
     // The audit repairs the sink from its record (no child field yet: unverified), and
-    // the next honest child is accepted.
+    // the honest child is accepted: no cached verdict was ever written against it.
     let report = audit();
     assert!(report.sink_unverified);
     assert_eq!(report.repaired, vec![tip]);
-    let honest_sibling = witness.forge(tip, 50_001, witness.field(tip));
-    assert_eq!(submit(&node, &honest_sibling).await, StatusUTXOValid);
-    witness.extend(&honest_sibling).await;
+    assert_eq!(node.virtual_processor.simnet_issuance_v2_parent_check_for_test(tip), Ok(()));
+    let honest_child = witness.forge(tip, 50_000, witness.field(tip));
+    assert_eq!(submit(&node, &honest_child).await, StatusUTXOValid);
+    witness.extend(&honest_child).await;
 
     // State and record both corrupted: unrecoverable, and a restart refuses to run.
     write_state(chain[3], inflate(witness.states[&chain[3]]));
@@ -511,6 +523,62 @@ async fn v2_handles_red_and_non_daa_merges() {
     );
     let next = mine(&node, &mut witness, &[], 1).await;
     assert_eq!(node.get_sink(), next[0].hash());
+    node.shutdown(node_workers);
+    witness.shutdown();
+}
+
+/// Receiver-side authentication of a peer-supplied pruning-point state against
+/// real chain data, with forged states and adversarial child bodies. The node's
+/// headers and bodies are real; the state offer stands in for a peer message.
+#[tokio::test]
+async fn v2_pruning_point_state_import_rejects_forged_states_and_adversarial_child_data() {
+    use crate::pipeline::virtual_processor::ImportedStateError as E;
+    let config = base_config(|params| {
+        params.blockrate.finality_depth = 3;
+        params.blockrate.pruning_depth = 12;
+    });
+    let node = TestConsensus::new(&v2(&config));
+    let node_workers = node.init();
+    let mut witness = Witness::new(&config);
+    let blocks = mine(&node, &mut witness, &[], 40).await;
+    let pp = node.pruning_point();
+    let position = blocks.iter().position(|block| block.hash() == pp).expect("pruning point is one of the mined blocks");
+    let child = blocks[position + 1].clone();
+    let honest = witness.states[&pp];
+    let import = |state, block: &Block| node.virtual_processor.import_simnet_issuance_v2_state(state, block);
+
+    // Forged states.
+    let inflated = IncrementalIssuanceState { minted: honest.minted + 1, deferred: honest.deferred + 1, ..honest };
+    assert_eq!(import(inflated, &child), Err(E::CommitmentMismatch));
+    assert!(matches!(import(witness.states[&blocks[position - 1].hash()], &child), Err(E::WrongContext(_))));
+    assert!(matches!(
+        import(IncrementalIssuanceState { network_id: Hash::from_u64_word(9), ..honest }, &child),
+        Err(E::WrongContext(_))
+    ));
+    // Adversarial child data.
+    assert!(matches!(import(honest, &blocks[position + 2]), Err(E::UnauthenticatedChild(_))), "not the selected child");
+    let swapped = Block::from_arcs(child.header.clone(), blocks[position + 2].transactions.clone());
+    assert!(matches!(import(honest, &swapped), Err(E::UnauthenticatedChild(_))), "body does not match header");
+    assert!(matches!(import(honest, &Block::from_header_arc(child.header.clone())), Err(E::UnauthenticatedChild(_))));
+    let unknown = witness.forge(pp, 90_000, encode_state_field(&inflated).to_vec());
+    assert!(matches!(import(inflated, &unknown), Err(E::UnauthenticatedChild(_))), "child unknown to this node's headers");
+    // A known side child carrying a forged field is not on the headers-selected chain.
+    assert!(submit(&node, &unknown).await.has_block_body());
+    assert!(matches!(import(inflated, &unknown), Err(E::UnauthenticatedChild(_))));
+
+    // The honest offer installs.
+    assert_eq!(import(honest, &child), Ok(()));
+    assert_eq!(node.virtual_processor.simnet_issuance_state_for_test(pp), Some(honest));
+
+    // Self-consistent but grossly inflated states are refused by the schedule
+    // bound before the commitment is even compared.
+    let gross = IncrementalIssuanceState { minted: MAX_SOMPI / 2, deferred: MAX_SOMPI / 2 - honest.paid, ..honest };
+    assert!(matches!(import(gross, &child), Err(E::AboveScheduleBound { .. })));
+    let unbalanced = IncrementalIssuanceState { deferred: honest.deferred + 1, ..honest };
+    assert!(matches!(import(unbalanced, &child), Err(E::Conservation(_))));
+    // Not demonstrated here: a heavier attacker chain forked at the pruning point is
+    // refused by an already-synced node (PruningViolation), so the honest-majority
+    // limit can only be exercised with a genuinely fresh receiver during IBD.
     node.shutdown(node_workers);
     witness.shutdown();
 }

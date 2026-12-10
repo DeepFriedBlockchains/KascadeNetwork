@@ -177,7 +177,7 @@ pub struct VirtualStateProcessor {
     pub(super) depth_store: Arc<DbDepthStore>,
     pub(super) selected_chain_store: Arc<RwLock<DbSelectedChainStore>>,
     #[cfg(any(test, feature = "phase6-staging-preview"))]
-    headers_selected_tip_store: Arc<RwLock<crate::model::stores::headers_selected_tip::DbHeadersSelectedTipStore>>,
+    pub(super) headers_selected_tip_store: Arc<RwLock<crate::model::stores::headers_selected_tip::DbHeadersSelectedTipStore>>,
     pub(super) pruning_samples_store: Arc<DbPruningSamplesStore>,
 
     // Utxo-related stores
@@ -2737,6 +2737,19 @@ impl VirtualStateProcessor {
     #[cfg(test)]
     pub(crate) fn simnet_issuance_v2_active(&self) -> bool {
         self.simnet_issuance_v2
+    }
+
+    #[cfg(test)]
+    pub(crate) fn simnet_issuance_state_for_test(
+        &self,
+        block: Hash,
+    ) -> Option<crate::processes::incremental_issuance_state::IncrementalIssuanceState> {
+        self.simnet_issuance_state_store.get(block).unwrap()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn simnet_issuance_v2_parent_check_for_test(&self, selected_parent: Hash) -> Result<(), String> {
+        self.simnet_issuance_v2_parent_state(selected_parent).expect("V2 active").map(|_| ())
     }
 
     #[cfg(test)]

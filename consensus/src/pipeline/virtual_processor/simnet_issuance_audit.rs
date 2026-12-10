@@ -46,7 +46,7 @@ pub struct IssuanceAuditReport {
 
 impl VirtualStateProcessor {
     /// Field carried by the coinbase of `block`, if its body is still present.
-    fn simnet_issuance_v2_carried_field(&self, block: Hash) -> Option<Hash> {
+    pub(super) fn simnet_issuance_v2_carried_field(&self, block: Hash) -> Option<Hash> {
         let txs = self.block_transactions_store.get(block).ok()?;
         let payload = self.coinbase_manager.deserialize_coinbase_payload(&txs.first()?.payload).ok()?;
         parse_state_field(payload.miner_data.extra_data).ok()
@@ -140,5 +140,88 @@ impl VirtualStateProcessor {
         drop(selected);
         self.db.write(batch)?;
         Ok(report)
+    }
+}
+
+/// Why a peer-supplied pruning-point issuance state was refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ImportedStateError {
+    RuleInactive,
+    WrongContext(String),
+    UnauthenticatedChild(String),
+    CommitmentMismatch,
+    Conservation(String),
+    AboveScheduleBound { minted: u64, bound: u64 },
+}
+
+impl VirtualStateProcessor {
+    /// Owner decision H-2 V2: install a peer-supplied issuance state for this node's
+    /// pruning point, as a fresh pruned receiver would.
+    ///
+    /// Nothing from the peer is trusted as such:
+    /// - `child` must be the PoW-authenticated selected child of the pruning point
+    ///   already in this node's header chain, its body must match the header merkle
+    ///   root, and it must lie on this node's headers-selected chain;
+    /// - its coinbase V2 field must equal the state's commitment;
+    /// - the state must name this network and pruning point, conserve exactly
+    ///   (`paid + deferred == minted`, cap `MAX_SOMPI`), and stay within the
+    ///   subsidy-schedule bound at the pruning point's DAA score.
+    ///
+    /// What remains assumed: the honest-majority PoW assumption behind the field,
+    /// exactly as for the header UTXO commitment. A heavier chain whose miners
+    /// commit a wrong state within the schedule bound would be accepted. Genesis
+    /// replay (the qualification cohort) is the only fully independent check.
+    #[cfg(any(test, feature = "phase6-staging-preview"))]
+    pub fn import_simnet_issuance_v2_state(
+        &self,
+        state: IncrementalIssuanceState,
+        child: &kaspa_consensus_core::block::Block,
+    ) -> Result<(), ImportedStateError> {
+        use crate::model::{
+            services::reachability::ReachabilityService,
+            stores::{headers::HeaderStoreReader, headers_selected_tip::HeadersSelectedTipStoreReader, pruning::PruningStoreReader},
+        };
+        if !self.simnet_issuance_v2 {
+            return Err(ImportedStateError::RuleInactive);
+        }
+        let pruning_point =
+            self.pruning_point_store.read().pruning_point().map_err(|e| ImportedStateError::WrongContext(e.to_string()))?;
+        if state.network_id != self.genesis.hash || state.tip != pruning_point {
+            return Err(ImportedStateError::WrongContext("state does not name this network's pruning point".into()));
+        }
+        let coinbase =
+            super::import_shielded_readiness::authenticated_selected_child_coinbase(&self.db, pruning_point, child, child.hash())
+                .map_err(|e| ImportedStateError::UnauthenticatedChild(e.to_string()))?;
+        let headers_tip =
+            self.headers_selected_tip_store.read().get().map_err(|e| ImportedStateError::UnauthenticatedChild(e.to_string()))?;
+        if !self.reachability_service.is_chain_ancestor_of(child.hash(), headers_tip.hash) {
+            return Err(ImportedStateError::UnauthenticatedChild("child is not on the headers-selected chain".into()));
+        }
+        let payload = self
+            .coinbase_manager
+            .deserialize_coinbase_payload(&coinbase.payload)
+            .map_err(|e| ImportedStateError::UnauthenticatedChild(format!("{e:?}")))?;
+        let carried = parse_state_field(payload.miner_data.extra_data)
+            .map_err(|e| ImportedStateError::UnauthenticatedChild(format!("{e:?}")))?;
+        if state.minted > MAX_SOMPI || state.paid.checked_add(state.deferred) != Some(state.minted) || state.paid > state.minted {
+            return Err(ImportedStateError::Conservation(format!("{state:?}")));
+        }
+        // Each DAA-counted block is rewarded at most once and the subsidy schedule
+        // never exceeds its value at score 0, so `(daa + 1) * subsidy(0)` bounds
+        // issuance at the pruning point. Loose, but needs no history.
+        let daa = self.headers_store.get_daa_score(pruning_point).map_err(|e| ImportedStateError::WrongContext(e.to_string()))?;
+        let bound = (daa + 1).saturating_mul(self.coinbase_manager.calc_block_subsidy(0)).min(MAX_SOMPI);
+        if state.minted > bound || state.claim_count > daa + 1 {
+            return Err(ImportedStateError::AboveScheduleBound { minted: state.minted, bound });
+        }
+        if carried != state.commitment() {
+            return Err(ImportedStateError::CommitmentMismatch);
+        }
+        let mut batch = WriteBatch::default();
+        self.simnet_issuance_state_store
+            .insert_batch(&mut batch, pruning_point, state)
+            .map_err(|e| ImportedStateError::WrongContext(e.to_string()))?;
+        self.db.write(batch).map_err(|e| ImportedStateError::WrongContext(e.to_string()))?;
+        Ok(())
     }
 }
