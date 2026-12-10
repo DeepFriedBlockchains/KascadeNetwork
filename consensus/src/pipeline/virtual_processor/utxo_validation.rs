@@ -153,6 +153,9 @@ impl<'a> UtxoProcessingContext<'a> {
     }
 }
 
+/// Selected path from genesis, with the claims and releases attributed along it.
+type SimnetIssuanceReplay = (Vec<Hash>, Vec<IssuanceClaim>, Vec<DeveloperPayoutRelease>);
+
 impl VirtualStateProcessor {
     /// Calculates UTXO state and transaction acceptance data relative to the selected parent state
     pub(super) fn calculate_utxo_state<V: UtxoView + Sync>(
@@ -683,10 +686,7 @@ impl VirtualStateProcessor {
 
     /// Collect this node's own attributed settlements along the selected chain of
     /// `selected_parent`, back to genesis. Any gap fails closed.
-    fn replay_simnet_selected_chain(
-        &self,
-        selected_parent: Hash,
-    ) -> Result<(Vec<Hash>, Vec<IssuanceClaim>, Vec<DeveloperPayoutRelease>), IssuanceRuleError> {
+    fn replay_simnet_selected_chain(&self, selected_parent: Hash) -> Result<SimnetIssuanceReplay, IssuanceRuleError> {
         let mut path = Vec::new();
         let mut claims = Vec::new();
         let mut releases = Vec::new();

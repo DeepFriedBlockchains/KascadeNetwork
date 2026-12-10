@@ -1265,6 +1265,7 @@ impl VirtualStateProcessor {
         diff_point
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn commit_utxo_state(
         &self,
         current: Hash,
