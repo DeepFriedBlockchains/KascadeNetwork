@@ -75,7 +75,7 @@ use kaspa_consensus_notify::{
     root::ConsensusNotificationRoot,
 };
 use kaspa_consensusmanager::SessionLock;
-use kaspa_core::{debug, info, time::unix_now, trace, warn};
+use kaspa_core::{debug, error, info, time::unix_now, trace, warn};
 use kaspa_database::prelude::{StoreError, StoreResultExt, StoreResultUnitExt};
 use kaspa_hashes::{Hash, ZERO_HASH};
 use kaspa_muhash::MuHash;
@@ -2261,15 +2261,21 @@ impl VirtualStateProcessor {
         let parent_daa_score = self.headers_store.get_daa_score(virtual_state.ghostdag_data.selected_parent).unwrap();
         let dev_accrued_parent = self.shielded_state_manager.dev_accrued_at(virtual_state.ghostdag_data.selected_parent).unwrap();
         // Owner decision H-2 V2 (Simnet only): the coinbase must open with the
-        // selected parent's issuance-state commitment. Without a local state the
-        // template is left unchanged and the block will fail closed.
+        // selected parent's issuance-state commitment. A local state fault refuses
+        // the template instead of silently producing a block every V2 node rejects
+        // (review finding V2R-6).
         let miner_data = match self.simnet_issuance_v2_parent_state(virtual_state.ghostdag_data.selected_parent) {
             Some(Ok(state)) => {
                 let mut extra_data = crate::processes::incremental_issuance_state::encode_state_field(&state).to_vec();
                 extra_data.extend_from_slice(&miner_data.extra_data);
                 MinerData::new(miner_data.script_public_key, extra_data)
             }
-            _ => miner_data,
+            Some(Err(fault)) => {
+                let parent = virtual_state.ghostdag_data.selected_parent;
+                error!("H-2 V2: no block template: local issuance state fault at {parent}: {fault}; restart to audit, or resync");
+                return Err(RuleError::BadSimnetIssuanceCommitment(parent, format!("local issuance state fault: {fault}")));
+            }
+            None => miner_data,
         };
         let coinbase = self
             .coinbase_manager

@@ -21,7 +21,7 @@ fn record_key(block: Hash) -> Vec<u8> {
 /// permanently. Required: an ambiguous sink is re-derived from block data or
 /// refused, never resolved in favour of the record.
 #[tokio::test]
-#[ignore = "V2R-1 defect on 3bccd04: audit overwrites an authentic sink state from a corrupted record"]
+#[ignore = "V2R-1: no longer overwrites (the audit now refuses to start, see v2_refuses_unsettleable_sink_history_and_templates_on_local_faults); still open: re-deriving the sink record from block data so the node recovers without a resync"]
 async fn v2r1_sink_record_bit_flip_is_not_promoted_over_the_authentic_state() {
     let config = base_config(|_| {});
     let directory = kaspa_database::utils::get_kaspa_tempdir();
@@ -69,7 +69,6 @@ async fn v2r1_sink_record_bit_flip_is_not_promoted_over_the_authentic_state() {
 /// the next validation fails-stop again: a crash loop with no recovery short of a
 /// full resync, although the record is re-derivable from the sink's block data.
 #[tokio::test]
-#[ignore = "V2R-2 defect on 3bccd04: undecodable sink record survives the audit, causing a fail-stop loop"]
 async fn v2r2_undecodable_sink_record_is_repaired_or_refused_by_the_audit() {
     let config = base_config(|_| {});
     let directory = kaspa_database::utils::get_kaspa_tempdir();
@@ -137,7 +136,6 @@ async fn v2r_pruned_node_restarts_and_keeps_validating() {
 /// node will refuse to start. With real Simnet params 2 * finality (864k blocks
 /// at 10 BPS) exceeds the pruning depth, so this hits every pruned node.
 #[tokio::test]
-#[ignore = "V2R-3 defect on 3bccd04: startup audit is unbounded on pruned nodes"]
 async fn v2r3_startup_audit_stays_within_its_window_on_a_pruned_node() {
     let directory = kaspa_database::utils::get_kaspa_tempdir();
     let (_config, node, node_workers, witness) = pruned_v2_node(directory.path()).await;

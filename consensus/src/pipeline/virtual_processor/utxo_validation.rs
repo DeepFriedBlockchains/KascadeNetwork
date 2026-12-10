@@ -663,8 +663,16 @@ impl VirtualStateProcessor {
             let grandparent_state = if grandparent == self.genesis.hash { Ok(genesis) } else { load(grandparent) };
             let grandparent_state = match grandparent_state {
                 Ok(state) => state,
-                // An imported anchor has no local predecessor; it was authenticated at import.
-                Err(_) if self.pruning_point_store.read().pruning_point().ok() == Some(selected_parent) => return Ok(state),
+                // The pruning point's predecessor state is pruned (or never existed for
+                // an imported anchor); the anchor was authenticated when it was derived
+                // or imported. Only an absent predecessor qualifies: an unreadable one
+                // is a local fault like any other (review finding V2R-5).
+                Err(_)
+                    if self.pruning_point_store.read().pruning_point().ok() == Some(selected_parent)
+                        && matches!(self.simnet_issuance_state_store.get(grandparent), Ok(None)) =>
+                {
+                    return Ok(state);
+                }
                 Err(error) => return Err(error),
             };
             if let Some(field) = self.simnet_issuance_v2_carried_field(selected_parent)

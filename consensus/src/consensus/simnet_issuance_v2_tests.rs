@@ -415,6 +415,112 @@ async fn v2_prunes_history_below_the_pruning_point_and_survives_reorg_and_restar
     other_witness.shutdown();
 }
 
+/// Review findings V2R-1, V2R-2, V2R-5 and V2R-6. The sink has no child field, so
+/// a sink whose record is corrupt cannot be settled locally: the audit must refuse
+/// (the node will not start; resync) instead of overwriting the authentic state from
+/// the record, or keeping a record that makes every later validation fail-stop. The
+/// template builder must refuse too, instead of silently omitting the field.
+#[tokio::test]
+async fn v2_refuses_unsettleable_sink_history_and_templates_on_local_faults() {
+    use crate::model::stores::simnet_issuance_replay::{DbSimnetIssuanceReplayStore, SimnetIssuanceReplayRecord};
+    let config = base_config(|_| {});
+    let directory = kaspa_database::utils::get_kaspa_tempdir();
+    let db = ConnBuilder::default().with_files_limit(10).with_db_path(directory.path().to_owned()).build().unwrap();
+    let (sender, _notifications) = async_channel::unbounded();
+    let node = TestConsensus::with_db(db.clone(), &v2(&config), sender);
+    let node_workers = node.init();
+    let mut witness = Witness::new(&config);
+    mine(&node, &mut witness, &[], 6).await;
+    let sink = node.get_sink();
+    let records = DbSimnetIssuanceReplayStore::new(db.clone());
+    let original = records.get(sink).unwrap().unwrap();
+    let write_record = |record: SimnetIssuanceReplayRecord| {
+        let mut batch = rocksdb::WriteBatch::default();
+        records.insert_batch(&mut batch, sink, record).unwrap();
+        db.write(batch).unwrap();
+    };
+    let mut record_key = vec![kaspa_database::registry::DatabaseStorePrefixes::KascadeSimnetIssuanceReplay as u8];
+    record_key.extend_from_slice(&sink.as_bytes());
+    let damaged = |edit: &dyn Fn(&mut kaspa_consensus_core::issuance_checkpoint::IssuanceClaim)| {
+        let mut claims: Vec<_> = original.claims(sink).collect();
+        edit(&mut claims[0]);
+        SimnetIssuanceReplayRecord::from_attributed(
+            sink,
+            original.selected_parent,
+            original.selected_index,
+            &claims,
+            original.release(sink).as_ref(),
+        )
+        .unwrap()
+    };
+    let authentic = witness.states[&sink];
+
+    // V2R-6: with a local fault the template is refused, not built without the field.
+    write_record(damaged(&|claim| claim.minted += 7));
+    let template = node.try_build_block_template_with_parents(vec![sink], miner(vec![]));
+    assert!(matches!(template, Err(crate::errors::RuleError::BadSimnetIssuanceCommitment(..))), "{template:?}");
+
+    type Corruption<'a> = Box<dyn Fn() + 'a>;
+    let cases: Vec<(&str, Corruption)> = vec![
+        // V2R-1: the record no longer reproduces the sink's deferred accrual.
+        ("decodable flip that changes the deferred liability", Box::new(|| write_record(damaged(&|claim| claim.minted += 7)))),
+        // A flip the dev-accrual ledger cannot see: ambiguous, so refused.
+        (
+            "decodable flip invisible to the dev-accrual ledger",
+            Box::new(|| write_record(damaged(&|claim| claim.reward_source = Hash::from_u64_word(77)))),
+        ),
+        // V2R-2.
+        ("undecodable record", Box::new(|| db.put(&record_key, [0xba, 0xd0]).unwrap())),
+        ("missing record", Box::new(|| db.delete(&record_key).unwrap())),
+    ];
+    for (case, corrupt) in cases {
+        corrupt();
+        assert!(node.virtual_processor.simnet_issuance_v2_parent_check_for_test(sink).is_err(), "{case}: validation sees the fault");
+        let report = node.virtual_processor.audit_and_repair_simnet_issuance_states(1_000).unwrap();
+        assert_eq!(report.unrecoverable.as_ref().map(|(block, _)| *block), Some(sink), "{case}: refused, {report:?}");
+        assert_eq!(node.virtual_processor.simnet_issuance_state_for_test(sink), Some(authentic), "{case}: state untouched");
+    }
+
+    // Restoring the record makes the node healthy again: nothing was cached against
+    // the honest child.
+    write_record(original.clone());
+    let report = node.virtual_processor.audit_and_repair_simnet_issuance_states(1_000).unwrap();
+    assert_eq!((report.unrecoverable, report.repaired.len()), (None, 0));
+    let honest_child = witness.forge(sink, 61_000, witness.field(sink));
+    assert_eq!(submit(&node, &honest_child).await, StatusUTXOValid);
+    node.shutdown(node_workers);
+    witness.shutdown();
+}
+
+/// V2R-5: the pruning-point exemption applies only when the predecessor state is
+/// absent, never when it is unreadable.
+#[tokio::test]
+async fn v2_pruning_point_exemption_does_not_cover_unreadable_predecessor_states() {
+    let config = base_config(|params| {
+        params.blockrate.finality_depth = 3;
+        params.blockrate.pruning_depth = 12;
+    });
+    let directory = kaspa_database::utils::get_kaspa_tempdir();
+    let db = ConnBuilder::default().with_files_limit(10).with_db_path(directory.path().to_owned()).build().unwrap();
+    let (sender, _notifications) = async_channel::unbounded();
+    let node = TestConsensus::with_db(db.clone(), &v2(&config), sender);
+    let node_workers = node.init();
+    let mut witness = Witness::new(&config);
+    let blocks = mine(&node, &mut witness, &[], 40).await;
+    node.wait_for_pruning_to_settle(std::time::Duration::from_secs(120));
+    let pruning_point = node.pruning_point();
+    let position = blocks.iter().position(|block| block.hash() == pruning_point).unwrap();
+    // Pruned predecessor: the anchor is accepted.
+    assert_eq!(node.virtual_processor.simnet_issuance_v2_parent_check_for_test(pruning_point), Ok(()));
+    // Unreadable predecessor: a local fault, not an exemption.
+    let mut key = vec![kaspa_database::registry::DatabaseStorePrefixes::KascadeSimnetIssuanceStateV2 as u8];
+    key.extend_from_slice(&blocks[position - 1].hash().as_bytes());
+    db.put(key, [0xba, 0xd0]).unwrap();
+    assert!(node.virtual_processor.simnet_issuance_v2_parent_check_for_test(pruning_point).is_err());
+    node.shutdown(node_workers);
+    witness.shutdown();
+}
+
 #[tokio::test]
 async fn v2_audit_detects_and_repairs_tampered_states_and_refuses_unrecoverable_ones() {
     use crate::model::stores::simnet_issuance_replay::{

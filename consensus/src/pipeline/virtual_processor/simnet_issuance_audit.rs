@@ -127,12 +127,35 @@ impl VirtualStateProcessor {
                         break;
                     }
                 }
-                None => {
-                    if stored != recomputed {
-                        report.sink_unverified = true;
+                // The sink has no child field yet. Its child's validation will need
+                // both a usable record and a state reproducible from it, so only a
+                // record-consistent state is acceptable, and a disagreement is
+                // resolved only by the independent consensus ledger: the recomputed
+                // state wins only if it alone matches the sink's consensus dev
+                // accrual. A record that cannot be used, or an ambiguous choice, is
+                // refused (resync) rather than guessed (review findings V2R-1/V2R-2).
+                None => match (stored, recomputed) {
+                    (_, None) => {
+                        report.unrecoverable = Some((block, "settlement record of the sink is missing or unusable".into()));
+                        break;
                     }
-                    recomputed.or(stored)
-                }
+                    (Some(stored), Some(recomputed)) if stored == recomputed => Some(recomputed),
+                    (stored, Some(recomputed)) => {
+                        let accrued = self.shielded_state_manager.dev_accrued_at(block).ok();
+                        let matches = |state: &IncrementalIssuanceState| Some(state.deferred) == accrued;
+                        if matches(&recomputed) && stored.is_none_or(|state| !matches(&state)) {
+                            report.sink_unverified = true;
+                            Some(recomputed)
+                        } else {
+                            report.unrecoverable = Some((
+                                block,
+                                "sink state and settlement record disagree and consensus dev accrual does not single out the record"
+                                    .into(),
+                            ));
+                            break;
+                        }
+                    }
+                },
             };
             let Some(chosen) = chosen else {
                 report.unrecoverable = Some((block, "no usable state".into()));
