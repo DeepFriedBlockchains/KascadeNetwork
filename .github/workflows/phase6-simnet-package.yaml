@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   package-and-smoke:
-    if: github.head_ref == 'test/phase6-package-miner-reopen-20261203' || github.head_ref == 'validation/phase6-unified-operator-package-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204'
+    if: github.head_ref == 'test/phase6-package-miner-reopen-20261203' || github.head_ref == 'validation/phase6-unified-operator-package-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.head_ref == 'validation/phase6-unified-five-bps-operator-20261204' || github.head_ref == 'validation/phase6-unified-five-bps-hard-exit-20261205'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -50,3 +50,31 @@ jobs:
             ${{ runner.temp }}/kascade-simnet.tar.gz.sha256
             ${{ runner.temp }}/simnet-profile.json
             ${{ runner.temp }}/simnet-evidence/
+
+      - name: Package and verify opt-in 5 BPS Simnet
+        if: github.head_ref == 'validation/phase6-unified-five-bps-operator-20261204' || github.head_ref == 'validation/phase6-unified-five-bps-hard-exit-20261205'
+        shell: bash
+        run: |
+          out="$RUNNER_TEMP/five-bps"
+          mkdir -p "$out"
+          bash scripts/phase6-simnet/package.sh target/release "$out/kascade-simnet-5bps.tar.gz" --five-bps
+          bash scripts/phase6-simnet/package.sh target/release "$out/compare.tar.gz" --five-bps
+          cmp "$out/kascade-simnet-5bps.tar.gz" "$out/compare.tar.gz"
+          cd "$out"
+          sha256sum -c kascade-simnet-5bps.tar.gz.sha256
+          tar -xf kascade-simnet-5bps.tar.gz
+          cd kascade-simnet
+          sha256sum -c SHA256SUMS
+          python3 lab.py profile --data "$out/smoke-node" | tee "$out/profile.json"
+          test ! -e "$out/smoke-node"
+          python3 "$GITHUB_WORKSPACE/scripts/phase6-simnet/smoke-miner-reopen.py" "$PWD" "$GITHUB_WORKSPACE/rpc/grpc/core/proto" "$out/evidence"
+      - uses: actions/upload-artifact@v4
+        if: github.head_ref == 'validation/phase6-unified-five-bps-operator-20261204' || github.head_ref == 'validation/phase6-unified-five-bps-hard-exit-20261205'
+        with:
+          name: kascade-native-simnet-5bps-linux
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/five-bps/kascade-simnet-5bps.tar.gz
+            ${{ runner.temp }}/five-bps/kascade-simnet-5bps.tar.gz.sha256
+            ${{ runner.temp }}/five-bps/profile.json
+            ${{ runner.temp }}/five-bps/evidence/
