@@ -591,8 +591,14 @@ mod tests {
             (Address::new(Prefix::B, Version::ScriptHash, b"11"), "b:pqcnzt888ytdg"),
             (Address::new(Prefix::B, Version::ScriptHash, b"abc"), "b:ppskycc8txxxn2w"),
             (Address::new(Prefix::B, Version::ScriptHash, b"1234598760"), "b:pqcnyve5x5unsdekxqeusxeyu2"),
-            (Address::new(Prefix::B, Version::ScriptHash, b"abcdefghijklmnopqrstuvwxyz"), "b:ppskycmyv4nxw6rfdf4kcmtwdac8zunnw36hvamc09aqtpppz8lk"),
-            (Address::new(Prefix::B, Version::ScriptHash, b"000000000000000000000000000000000000000000"), "b:pqcrqvpsxqcrqvpsxqcrqvpsxqcrqvpsxqcrqvpsxqcrqvpsxqcrqvpsxqcrqvpsxqcrq7ag684l3"),
+            (
+                Address::new(Prefix::B, Version::ScriptHash, b"abcdefghijklmnopqrstuvwxyz"),
+                "b:ppskycmyv4nxw6rfdf4kcmtwdac8zunnw36hvamc09aqtpppz8lk",
+            ),
+            (
+                Address::new(Prefix::B, Version::ScriptHash, b"000000000000000000000000000000000000000000"),
+                "b:pqcrqvpsxqcrqvpsxqcrqvpsxqcrqvpsxqcrqvpsxqcrqvpsxqcrqvpsxqcrqvpsxqcrq7ag684l3",
+            ),
         ];
         #[cfg(not(feature = "kascade-address-identity"))]
         v.extend([
@@ -730,20 +736,62 @@ mod tests {
         // cspell:disable
         fn kcade_cases() -> Vec<(Address, &'static str)> {
             vec![
-                (Address::new(Prefix::Mainnet, Version::PubKey, &[0u8; 32]), "kcade:qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqkmdatpu7"),
-                (Address::new(Prefix::Mainnet, Version::PubKey, &K), "kcade:qp0l70zd5x85ttwd6jv7g3s3a8llzj96d8dncn4zmhv4tlzx5k2jyq2k0rmq4"),
-                (Address::new(Prefix::Mainnet, Version::PubKeyECDSA, &E), "kcade:qxaqrlzlf6wes72en3568khahq66wf27tuhfxn5nytkd8tcep2c0vrspq7qhfzc"),
-                (Address::new(Prefix::Testnet, Version::PubKey, &[0u8; 32]), "kcadetest:qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqg0t4c88v"),
-                (Address::new(Prefix::Testnet, Version::PubKey, &K), "kcadetest:qp0l70zd5x85ttwd6jv7g3s3a8llzj96d8dncn4zmhv4tlzx5k2jy77s8sam8"),
-                (Address::new(Prefix::Testnet, Version::PubKeyECDSA, &E), "kcadetest:qxaqrlzlf6wes72en3568khahq66wf27tuhfxn5nytkd8tcep2c0vrsnq9mzqrt"),
-                (Address::new(Prefix::Simnet, Version::PubKey, &[0u8; 32]), "kcadesim:qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqged27cfe"),
-                (Address::new(Prefix::Simnet, Version::PubKey, &K), "kcadesim:qp0l70zd5x85ttwd6jv7g3s3a8llzj96d8dncn4zmhv4tlzx5k2jy7gkckz4j"),
-                (Address::new(Prefix::Simnet, Version::PubKeyECDSA, &E), "kcadesim:qxaqrlzlf6wes72en3568khahq66wf27tuhfxn5nytkd8tcep2c0vrs8vqr0x3a"),
-                (Address::new(Prefix::Simnet, Version::PubKey, &W), "kcadesim:qqjx204vgdzgsqpvcp4mldl3plscny0rt707gvpdh6ndydfacz43c05j4lyhp"),
-                (Address::new(Prefix::Devnet, Version::PubKey, &[0u8; 32]), "kcadedev:qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqth4dsmzx"),
-                (Address::new(Prefix::Devnet, Version::PubKey, &K), "kcadedev:qp0l70zd5x85ttwd6jv7g3s3a8llzj96d8dncn4zmhv4tlzx5k2jyaxwlcp7d"),
-                (Address::new(Prefix::Devnet, Version::PubKeyECDSA, &E), "kcadedev:qxaqrlzlf6wes72en3568khahq66wf27tuhfxn5nytkd8tcep2c0vrskk0qa670"),
-                (Address::new(Prefix::KaspaMainnet, Version::PubKey, &K), "kaspa:qp0l70zd5x85ttwd6jv7g3s3a8llzj96d8dncn4zmhv4tlzx5k2jyqh70xmfj"),
+                (
+                    Address::new(Prefix::Mainnet, Version::PubKey, &[0u8; 32]),
+                    "kcade:qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqkmdatpu7",
+                ),
+                (
+                    Address::new(Prefix::Mainnet, Version::PubKey, &K),
+                    "kcade:qp0l70zd5x85ttwd6jv7g3s3a8llzj96d8dncn4zmhv4tlzx5k2jyq2k0rmq4",
+                ),
+                (
+                    Address::new(Prefix::Mainnet, Version::PubKeyECDSA, &E),
+                    "kcade:qxaqrlzlf6wes72en3568khahq66wf27tuhfxn5nytkd8tcep2c0vrspq7qhfzc",
+                ),
+                (
+                    Address::new(Prefix::Testnet, Version::PubKey, &[0u8; 32]),
+                    "kcadetest:qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqg0t4c88v",
+                ),
+                (
+                    Address::new(Prefix::Testnet, Version::PubKey, &K),
+                    "kcadetest:qp0l70zd5x85ttwd6jv7g3s3a8llzj96d8dncn4zmhv4tlzx5k2jy77s8sam8",
+                ),
+                (
+                    Address::new(Prefix::Testnet, Version::PubKeyECDSA, &E),
+                    "kcadetest:qxaqrlzlf6wes72en3568khahq66wf27tuhfxn5nytkd8tcep2c0vrsnq9mzqrt",
+                ),
+                (
+                    Address::new(Prefix::Simnet, Version::PubKey, &[0u8; 32]),
+                    "kcadesim:qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqged27cfe",
+                ),
+                (
+                    Address::new(Prefix::Simnet, Version::PubKey, &K),
+                    "kcadesim:qp0l70zd5x85ttwd6jv7g3s3a8llzj96d8dncn4zmhv4tlzx5k2jy7gkckz4j",
+                ),
+                (
+                    Address::new(Prefix::Simnet, Version::PubKeyECDSA, &E),
+                    "kcadesim:qxaqrlzlf6wes72en3568khahq66wf27tuhfxn5nytkd8tcep2c0vrs8vqr0x3a",
+                ),
+                (
+                    Address::new(Prefix::Simnet, Version::PubKey, &W),
+                    "kcadesim:qqjx204vgdzgsqpvcp4mldl3plscny0rt707gvpdh6ndydfacz43c05j4lyhp",
+                ),
+                (
+                    Address::new(Prefix::Devnet, Version::PubKey, &[0u8; 32]),
+                    "kcadedev:qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqth4dsmzx",
+                ),
+                (
+                    Address::new(Prefix::Devnet, Version::PubKey, &K),
+                    "kcadedev:qp0l70zd5x85ttwd6jv7g3s3a8llzj96d8dncn4zmhv4tlzx5k2jyaxwlcp7d",
+                ),
+                (
+                    Address::new(Prefix::Devnet, Version::PubKeyECDSA, &E),
+                    "kcadedev:qxaqrlzlf6wes72en3568khahq66wf27tuhfxn5nytkd8tcep2c0vrskk0qa670",
+                ),
+                (
+                    Address::new(Prefix::KaspaMainnet, Version::PubKey, &K),
+                    "kaspa:qp0l70zd5x85ttwd6jv7g3s3a8llzj96d8dncn4zmhv4tlzx5k2jyqh70xmfj",
+                ),
             ]
         }
 
@@ -751,12 +799,30 @@ mod tests {
         /// with the KASCADE string the explicit converter must produce.
         fn inherited_cases() -> Vec<(&'static str, &'static str)> {
             vec![
-                ("zkas:qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq7fwd2pgv", "kcade:qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqkmdatpu7"),
-                ("zkas:qp0l70zd5x85ttwd6jv7g3s3a8llzj96d8dncn4zmhv4tlzx5k2jygc4lzm58", "kcade:qp0l70zd5x85ttwd6jv7g3s3a8llzj96d8dncn4zmhv4tlzx5k2jyq2k0rmq4"),
-                ("zkastest:qxaqrlzlf6wes72en3568khahq66wf27tuhfxn5nytkd8tcep2c0vrsvxgjus7t", "kcadetest:qxaqrlzlf6wes72en3568khahq66wf27tuhfxn5nytkd8tcep2c0vrsnq9mzqrt"),
-                ("zkassim:qqjx204vgdzgsqpvcp4mldl3plscny0rt707gvpdh6ndydfacz43cyq53cv4c", "kcadesim:qqjx204vgdzgsqpvcp4mldl3plscny0rt707gvpdh6ndydfacz43c05j4lyhp"),
-                ("firecash:qp0l70zd5x85ttwd6jv7g3s3a8llzj96d8dncn4zmhv4tlzx5k2jy2nghue25", "kcade:qp0l70zd5x85ttwd6jv7g3s3a8llzj96d8dncn4zmhv4tlzx5k2jyq2k0rmq4"),
-                ("firecashtest:qxaqrlzlf6wes72en3568khahq66wf27tuhfxn5nytkd8tcep2c0vrs6txzs7un", "kcadetest:qxaqrlzlf6wes72en3568khahq66wf27tuhfxn5nytkd8tcep2c0vrsnq9mzqrt"),
+                (
+                    "zkas:qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq7fwd2pgv",
+                    "kcade:qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqkmdatpu7",
+                ),
+                (
+                    "zkas:qp0l70zd5x85ttwd6jv7g3s3a8llzj96d8dncn4zmhv4tlzx5k2jygc4lzm58",
+                    "kcade:qp0l70zd5x85ttwd6jv7g3s3a8llzj96d8dncn4zmhv4tlzx5k2jyq2k0rmq4",
+                ),
+                (
+                    "zkastest:qxaqrlzlf6wes72en3568khahq66wf27tuhfxn5nytkd8tcep2c0vrsvxgjus7t",
+                    "kcadetest:qxaqrlzlf6wes72en3568khahq66wf27tuhfxn5nytkd8tcep2c0vrsnq9mzqrt",
+                ),
+                (
+                    "zkassim:qqjx204vgdzgsqpvcp4mldl3plscny0rt707gvpdh6ndydfacz43cyq53cv4c",
+                    "kcadesim:qqjx204vgdzgsqpvcp4mldl3plscny0rt707gvpdh6ndydfacz43c05j4lyhp",
+                ),
+                (
+                    "firecash:qp0l70zd5x85ttwd6jv7g3s3a8llzj96d8dncn4zmhv4tlzx5k2jy2nghue25",
+                    "kcade:qp0l70zd5x85ttwd6jv7g3s3a8llzj96d8dncn4zmhv4tlzx5k2jyq2k0rmq4",
+                ),
+                (
+                    "firecashtest:qxaqrlzlf6wes72en3568khahq66wf27tuhfxn5nytkd8tcep2c0vrs6txzs7un",
+                    "kcadetest:qxaqrlzlf6wes72en3568khahq66wf27tuhfxn5nytkd8tcep2c0vrsnq9mzqrt",
+                ),
             ]
         }
 
@@ -787,7 +853,13 @@ mod tests {
 
         #[test]
         fn kcade_prefixes_and_serde_names() {
-            for (p, s) in [(Prefix::Mainnet, "kcade"), (Prefix::Testnet, "kcadetest"), (Prefix::Simnet, "kcadesim"), (Prefix::Devnet, "kcadedev"), (Prefix::KaspaMainnet, "kaspa")] {
+            for (p, s) in [
+                (Prefix::Mainnet, "kcade"),
+                (Prefix::Testnet, "kcadetest"),
+                (Prefix::Simnet, "kcadesim"),
+                (Prefix::Devnet, "kcadedev"),
+                (Prefix::KaspaMainnet, "kaspa"),
+            ] {
                 assert_eq!(p.to_string(), s);
                 assert_eq!(Prefix::try_from(s), Ok(p));
                 assert_eq!(serde_json::to_string(&p).unwrap(), format!("\"{s}\""));
@@ -800,7 +872,9 @@ mod tests {
         /// (RPC/wallet storage) decodes to the same network.
         #[test]
         fn borsh_discriminants_unchanged() {
-            for (p, d) in [(Prefix::Mainnet, 0u8), (Prefix::Testnet, 1), (Prefix::Simnet, 2), (Prefix::Devnet, 3), (Prefix::KaspaMainnet, 4)] {
+            for (p, d) in
+                [(Prefix::Mainnet, 0u8), (Prefix::Testnet, 1), (Prefix::Simnet, 2), (Prefix::Devnet, 3), (Prefix::KaspaMainnet, 4)]
+            {
                 assert_eq!(borsh::to_vec(&p).unwrap(), vec![d]);
             }
             let a = Address::new(Prefix::Simnet, Version::PubKey, &W);
@@ -824,7 +898,10 @@ mod tests {
             let swapped = "kcadesim:qqjx204vgdzgsqpvcp4mldl3plscny0rt707gvpdh6ndydfacz43cyq53cv4c";
             assert_eq!(Address::try_from(swapped), Err(AddressError::BadChecksum));
             // The converter is not a lenient parser: native and kaspa: refused.
-            for s in ["kcadesim:qqjx204vgdzgsqpvcp4mldl3plscny0rt707gvpdh6ndydfacz43c05j4lyhp", "kaspa:qp0l70zd5x85ttwd6jv7g3s3a8llzj96d8dncn4zmhv4tlzx5k2jyqh70xmfj"] {
+            for s in [
+                "kcadesim:qqjx204vgdzgsqpvcp4mldl3plscny0rt707gvpdh6ndydfacz43c05j4lyhp",
+                "kaspa:qp0l70zd5x85ttwd6jv7g3s3a8llzj96d8dncn4zmhv4tlzx5k2jyqh70xmfj",
+            ] {
                 let hrp = s.split_once(':').unwrap().0;
                 assert_eq!(convert_inherited_address(s), Err(AddressError::InvalidPrefix(hrp.into())));
             }
