@@ -316,6 +316,105 @@ async fn v2_needs_no_history_walk_and_survives_real_pruning() {
     witness.shutdown();
 }
 
+/// Issuance history below the pruning point is deleted by the pruning processor,
+/// and the node keeps validating: through a reorganization right above the
+/// pruning point, through a pruning-point move after it, and across a restart
+/// whose startup audit must anchor at the pruning point (nothing below it is left).
+///
+/// A reorganization cannot reach below the pruning point: reorgs are bounded by
+/// `finality_depth`, which is smaller than `pruning_depth`. The deepest case that
+/// can occur, a fork close to the pruning point right after it moved, is tested.
+#[tokio::test]
+async fn v2_prunes_history_below_the_pruning_point_and_survives_reorg_and_restart() {
+    let config = base_config(|params| {
+        params.blockrate.finality_depth = 3;
+        params.blockrate.pruning_depth = 12;
+    });
+    let directory = kaspa_database::utils::get_kaspa_tempdir();
+    let open_db = || ConnBuilder::default().with_files_limit(10).with_db_path(directory.path().to_owned()).build().unwrap();
+    let (sender, _notifications) = async_channel::unbounded();
+    let node = TestConsensus::with_db(open_db(), &v2(&config), sender);
+    let node_workers = node.init();
+    let other = TestConsensus::new(&v2(&config));
+    let other_workers = other.init();
+    let mut witness = Witness::new(&config);
+    let mut other_witness = Witness::new(&config);
+
+    // Shared chain, then branch A (node, 2 blocks) and a heavier branch B (other, 3).
+    let shared = mine(&node, &mut witness, &[&other], 58).await;
+    for block in &shared {
+        other_witness.extend(block).await;
+    }
+    let branch_a = mine(&node, &mut witness, &[], 2).await;
+    node.wait_for_pruning_to_settle(std::time::Duration::from_secs(120));
+
+    let stored = |consensus: &TestConsensus, block: &Block| {
+        let state = consensus.virtual_processor.simnet_issuance_state_for_test(block.hash());
+        let record = consensus.virtual_processor.simnet_issuance_record_for_test(block.hash());
+        (state, record)
+    };
+    let check_pruned = |consensus: &TestConsensus, blocks: &[Block], expected: &HashMap<Hash, IncrementalIssuanceState>| -> usize {
+        let pruning_point = consensus.pruning_point();
+        let position = blocks.iter().position(|block| block.hash() == pruning_point).expect("pruning point is a mined block");
+        assert!(position > 20, "pruning point must be well above the early chain (at {position})");
+        for block in &blocks[..position] {
+            assert_eq!(stored(consensus, block), (None, None), "state and record below the pruning point are pruned");
+        }
+        let (anchor, _) = stored(consensus, &blocks[position]);
+        assert_eq!(anchor, Some(expected[&pruning_point]), "the pruning point keeps its state as the anchor");
+        for block in &blocks[position + 1..] {
+            let (state, record) = stored(consensus, block);
+            assert!(state.is_some() && record.is_some(), "history above the pruning point is kept");
+        }
+        position
+    };
+    let chain_a: Vec<Block> = shared.iter().chain(&branch_a).cloned().collect();
+    let first_position = check_pruned(&node, &chain_a, &witness.states);
+
+    // Reorganize onto B right above the pruning point.
+    let branch_b = mine(&other, &mut other_witness, &[], 3).await;
+    for block in &branch_b {
+        assert!(submit(&node, block).await.has_block_body());
+    }
+    assert_eq!(node.get_sink(), branch_b[2].hash(), "node reorganized onto the heavier branch");
+    // More blocks on B move the pruning point past the old one.
+    let more = mine(&other, &mut other_witness, &[&node], 6).await;
+    node.wait_for_pruning_to_settle(std::time::Duration::from_secs(120));
+    let chain_b: Vec<Block> = shared.iter().chain(&branch_b).chain(&more).cloned().collect();
+    let second_position = check_pruned(&node, &chain_b, &other_witness.states);
+    assert!(second_position > first_position, "the pruning point moved after the reorganization");
+    let sink = node.get_sink();
+    assert_eq!(node.virtual_processor.simnet_issuance_state_for_test(sink), Some(other_witness.states[&sink]));
+
+    // Restart: the startup audit must anchor at the pruning point, not panic.
+    node.shutdown(node_workers);
+    drop(node);
+    let (sender, _notifications) = async_channel::unbounded();
+    let reopened = TestConsensus::with_db(open_db(), &v2(&config).to_builder().skip_adding_genesis().build(), sender);
+    let reopened_workers = reopened.init();
+    let report = reopened.virtual_processor.audit_and_repair_simnet_issuance_states(1_000).unwrap();
+    assert_eq!(report.unrecoverable, None);
+    assert!(report.repaired.is_empty() && report.inconsistent_records.is_empty());
+    assert_eq!(report.start_index, second_position as u64 + 1, "anchored at the pruning point (chain index = position + 1)");
+
+    let tip = reopened.get_sink();
+    let mut inflated = other_witness.states[&tip];
+    inflated.minted += 1;
+    inflated.deferred += 1;
+    let forged = other_witness.forge(tip, 50_000, encode_state_field(&inflated).to_vec());
+    assert_eq!(submit(&reopened, &forged).await, StatusDisqualifiedFromChain);
+    mine(&other, &mut other_witness, &[&reopened], 3).await;
+    let sink = reopened.get_sink();
+    let state = other_witness.states[&sink];
+    assert_eq!(reopened.virtual_processor.simnet_issuance_state_for_test(sink), Some(state));
+    assert!(state.minted <= MAX_SOMPI && state.paid + state.deferred == state.minted, "conservation after restart");
+
+    reopened.shutdown(reopened_workers);
+    other.shutdown(other_workers);
+    witness.shutdown();
+    other_witness.shutdown();
+}
+
 #[tokio::test]
 async fn v2_audit_detects_and_repairs_tampered_states_and_refuses_unrecoverable_ones() {
     use crate::model::stores::simnet_issuance_replay::{

@@ -68,8 +68,15 @@ impl VirtualStateProcessor {
         let chain = |index: u64| selected.get_by_index(index);
 
         // Find an authenticated anchor: genesis, or a stored state whose
-        // commitment equals the field in its chain child.
-        let mut start = tip_index.saturating_sub(window);
+        // commitment equals the field in its chain child. States below the pruning
+        // point are pruned (and so is the selected chain there), so the search
+        // never goes below it: the pruning point's state is the last possible anchor.
+        let floor = {
+            use crate::model::stores::pruning::PruningStoreReader;
+            let pruning_point = self.pruning_point_store.read().pruning_point()?;
+            selected.get_by_hash(pruning_point).unwrap_or(0).min(tip_index)
+        };
+        let mut start = tip_index.saturating_sub(window).max(floor);
         let mut anchor = None;
         while anchor.is_none() {
             let block = chain(start)?;
@@ -81,7 +88,7 @@ impl VirtualStateProcessor {
             let child_field = if start < tip_index { self.simnet_issuance_v2_carried_field(chain(start + 1)?) } else { None };
             match (stored, child_field) {
                 (Some(state), Some(field)) if state.tip == block && state.commitment() == field => anchor = Some(state),
-                _ if start == 0 => {
+                _ if start <= floor => {
                     report.unrecoverable = Some((block, "no authenticated issuance state anchor".into()));
                     return Ok(report);
                 }

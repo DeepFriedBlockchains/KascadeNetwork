@@ -2748,6 +2748,14 @@ impl VirtualStateProcessor {
     }
 
     #[cfg(test)]
+    pub(crate) fn simnet_issuance_record_for_test(
+        &self,
+        block: Hash,
+    ) -> Option<crate::model::stores::simnet_issuance_replay::SimnetIssuanceReplayRecord> {
+        self.simnet_issuance_replay_store.get(block).unwrap()
+    }
+
+    #[cfg(test)]
     pub(crate) fn simnet_issuance_v2_parent_check_for_test(&self, selected_parent: Hash) -> Result<(), String> {
         self.simnet_issuance_v2_parent_state(selected_parent).expect("V2 active").map(|_| ())
     }
