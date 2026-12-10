@@ -221,6 +221,102 @@ async fn phase6_native_blocks_converge_over_distinct_namespace_links() {
     expect_outbound_peers(&second, &["10.203.12.1:19111".parse().unwrap()]).await;
 }
 
+/// Sustained native 5-BPS mining on the hub while six readers poll `getBlockDagInfo` on all
+/// three namespace-linked nodes. The first leaf's P2P link carries netem delay, jitter and loss
+/// (`rpc-stress` driver mode). Every observation, on every node, must pair a sink with the
+/// virtual DAA score of that sink on the linear chain (the #165 torn-read defect), and all
+/// three nodes must converge on the final sink and DAA score.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires the isolated namespace rpc-stress driver"]
+async fn phase6_rpc_snapshots_stay_coherent_under_sustained_native_load() {
+    use std::{
+        collections::{HashMap, HashSet},
+        sync::atomic::{AtomicBool, Ordering},
+    };
+    const BLOCKS: u64 = 300;
+    const PACING: Duration = Duration::from_millis(200);
+
+    assert!(std::env::var_os("KASCADE_CLI_RPC_STRESS").is_some(), "start via the routed-links rpc-stress driver");
+    let (leader, first, second) = connect_routed_peers().await;
+    let endpoints: [(&str, SocketAddr); 3] = [
+        ("hub", SocketAddr::from(([127, 0, 0, 1], 19110))),
+        ("leaf11", "10.203.11.2:19210".parse().unwrap()),
+        ("leaf12", "10.203.12.2:19310".parse().unwrap()),
+    ];
+    let base = leader.get_block_dag_info().await.unwrap().virtual_daa_score;
+    let mut expected: HashMap<Hash, u64> = HashMap::from([(SIMNET_GENESIS.hash, base)]);
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut readers = JoinSet::new();
+    for (node, endpoint) in endpoints {
+        for _ in 0..2 {
+            let client = connect_endpoint(endpoint).await;
+            let stop = stop.clone();
+            readers.spawn(async move {
+                let mut observed = Vec::new();
+                while !stop.load(Ordering::Relaxed) {
+                    let info = client.get_block_dag_info().await.unwrap();
+                    observed.push((node, info.sink, info.virtual_daa_score));
+                }
+                observed
+            });
+        }
+    }
+
+    let started = Instant::now();
+    let mut next_start = started;
+    let mut tip = SIMNET_GENESIS.hash;
+    for sequence in 1..=BLOCKS {
+        sleep_until(next_start).await;
+        next_start += PACING;
+        tip = submit_real_pow_block(&leader, false).await;
+        // The next template must extend this block so the chain, and each sink's DAA score, stay fixed.
+        let state = expect_tip(&leader, tip).await;
+        assert_eq!(state.virtual_daa_score, base + sequence);
+        expected.insert(tip, base + sequence);
+    }
+    let mining = started.elapsed();
+    let (leader_tip, first_tip, second_tip) =
+        tokio::join!(expect_tip(&leader, tip), expect_tip(&first, tip), expect_tip(&second, tip));
+    let converged = started.elapsed();
+    stop.store(true, Ordering::Relaxed);
+
+    for state in [&leader_tip, &first_tip, &second_tip] {
+        assert_eq!(state.virtual_daa_score, base + BLOCKS);
+        assert_eq!(state.pruning_point_hash, SIMNET_GENESIS.hash);
+    }
+    let mut observations: HashMap<&str, usize> = HashMap::new();
+    let mut sinks: HashMap<&str, HashSet<Hash>> = HashMap::new();
+    let mut torn = Vec::new();
+    while let Some(reader) = readers.join_next().await {
+        for (node, sink, daa_score) in reader.unwrap() {
+            *observations.entry(node).or_default() += 1;
+            sinks.entry(node).or_default().insert(sink);
+            if expected.get(&sink) != Some(&daa_score) {
+                torn.push((node, sink, daa_score, expected.get(&sink).copied()));
+            }
+        }
+    }
+    let bps = BLOCKS as f64 / mining.as_secs_f64();
+    eprintln!(
+        "phase6_rpc_snapshot_stress: blocks={BLOCKS} mining_s={:.3} submitted_bps={bps:.6} converged_s={:.3} observations={observations:?} distinct_sinks={:?} torn={}",
+        mining.as_secs_f64(),
+        converged.as_secs_f64(),
+        sinks.iter().map(|(node, set)| (*node, set.len())).collect::<HashMap<_, _>>(),
+        torn.len()
+    );
+    // Fail closed if the readers on any node did not overlap most of the virtual commits.
+    for (node, _) in endpoints {
+        let seen = sinks.get(node).map_or(0, HashSet::len) as u64;
+        assert!(seen > BLOCKS / 2, "{node} readers observed only {seen} distinct sinks");
+    }
+    assert!(torn.is_empty(), "incoherent getBlockDagInfo snapshots (node, sink, daa, expected): {:?}", &torn[..torn.len().min(10)]);
+    assert!(bps > 4.5 && bps <= 5.05, "native pacing drifted from 5 BPS: {bps}");
+    expect_peers(&leader, 2).await;
+    expect_outbound_peers(&first, &["10.203.11.1:19111".parse().unwrap()]).await;
+    expect_outbound_peers(&second, &["10.203.12.1:19111".parse().unwrap()]).await;
+}
+
 async fn set_routed_impairment(control: &Path, request: &str, confirmation: &str) {
     std::fs::write(control.join(request), []).unwrap();
     let ready = control.join(confirmation);
