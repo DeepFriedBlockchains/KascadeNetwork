@@ -281,6 +281,7 @@ async fn v2_needs_no_history_walk_and_survives_real_pruning() {
     let node_workers = node.init();
     let mut witness = Witness::new(&config);
     let blocks = mine(&node, &mut witness, &[], 60).await;
+    node.wait_for_pruning_to_settle(std::time::Duration::from_secs(120));
     assert!(node.get_block(blocks[0].hash()).is_err(), "early bodies must actually be pruned");
 
     // Delete every settlement record and state except the last two blocks': V2
@@ -541,6 +542,9 @@ async fn v2_pruning_point_state_import_rejects_forged_states_and_adversarial_chi
     let node_workers = node.init();
     let mut witness = Witness::new(&config);
     let blocks = mine(&node, &mut witness, &[], 40).await;
+    // The import checks the state against the current pruning point, so it must not
+    // move under the test: wait until pruning has caught up with the sink.
+    node.wait_for_pruning_to_settle(std::time::Duration::from_secs(120));
     let pp = node.pruning_point();
     let position = blocks.iter().position(|block| block.hash() == pp).expect("pruning point is one of the mined blocks");
     let child = blocks[position + 1].clone();
