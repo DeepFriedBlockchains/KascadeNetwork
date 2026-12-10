@@ -566,6 +566,9 @@ mod adversarial {
         let receiver = TestConsensus::new(&config.to_builder().enable_simnet_issuance_commitment_rule().build());
         let receiver_workers = receiver.init();
         let mut fx = fixture(&config, &receiver, 60).await;
+        // Pruning is asynchronous; wait until it has caught up with the sink before
+        // asserting on what it deleted (CI failed here when it lagged).
+        receiver.wait_for_pruning_to_settle(std::time::Duration::from_secs(120));
         let pruning_point = receiver.pruning_point();
         let pp_index = fx.path.iter().position(|hash| *hash == pruning_point).unwrap();
         assert!(pp_index > 20, "pruning point must have advanced well past the early chain");
