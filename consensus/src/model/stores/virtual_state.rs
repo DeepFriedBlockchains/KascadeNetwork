@@ -110,9 +110,11 @@ mod virtual_state_stats_tests {
 
     #[test]
     fn stats_snapshot_pairs_sink_with_daa_score_from_one_state() {
-        let mut state = VirtualState::default();
-        state.daa_score = 2;
-        state.ghostdag_data.selected_parent = Hash::from_u64_word(2);
+        let state = VirtualState {
+            daa_score: 2,
+            ghostdag_data: GhostdagData { selected_parent: Hash::from_u64_word(2), ..Default::default() },
+            ..Default::default()
+        };
         let stats = VirtualStateStats::from(&state);
         assert_eq!(stats.daa_score, 2);
         assert_eq!(stats.sink, Hash::from_u64_word(2));
