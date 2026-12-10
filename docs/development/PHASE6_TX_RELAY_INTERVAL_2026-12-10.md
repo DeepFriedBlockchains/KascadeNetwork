@@ -46,3 +46,42 @@ Also record the number of inventory messages and the bytes per node.
 
 **Nothing has been measured with this change yet.** Do not change the production default
 until these numbers exist.
+
+## 1,000 and 1,500 offered TPS workloads (results pending)
+
+Two ignored-by-default tests in `testing/integration/tests/support/native_signed_throughput.rs`
+supply the workload configurations mentioned above. Consensus code and mass limits do not change:
+
+| Test | Spends | Wave (every 400 ms) | Nominal offer | Block bound |
+| --- | --- | --- | --- | --- |
+| `phase6_measures_10000_native_signed_spends_at_1000_offered_tps` | 10,000 | 400 | 1,000 TPS for 10 s | 250 |
+| `phase6_measures_15000_native_signed_spends_at_1500_offered_tps` | 15,000 | 600 | 1,500 TPS for 10 s | 300 |
+
+- The setup matches the 500 TPS run: three in-process Simnet daemons (miner, submitter and
+  follower), about 5 BPS guarded native mining, and 1-in/1-out signed spends with the same
+  fee. Each test sets the relay interval to 100 ms on all three nodes. The
+  `KASCADE_SIMNET_TX_RELAY_INTERVAL_MS` override still takes precedence. The test prints the
+  interval it used.
+- Submission is concurrent, with 32 RPC calls in flight per wave. This uses the bounded
+  `buffer_unordered` submitter ported from PR #169.
+- Funding: each mature coinbase output is split into 8 equal outputs by standard fan-out
+  transactions (storage mass is about 53k, below the 100k standard cap). These transactions
+  are mined before the measured window. Funding therefore needs about `spends / 8` coinbase
+  blocks instead of one per spend: about 1,880 blocks rather than 15,000 for the larger run.
+- Mining stops as soon as every spend is included, or when it reaches the block bound.
+- The `phase6_native_signed_throughput_window` line reports in-window values only, from the
+  first submission attempt to the block that carries the last inclusion:
+  - window blocks and how many were empty or at least 99% full;
+  - compute-mass utilization (mean, p50, p95 and max);
+  - offered, admission, inclusion and fee-settlement TPS;
+  - latency p50, p95, p99 and max.
+- Per-node `backlog_summary` lines give the peak and final mempool depth.
+- Assertions cover correctness only: every spend settles, there are zero rejections, fees
+  are conserved per block, and the three nodes agree. **No minimum TPS is asserted.**
+  Throughput is measured to find where inclusion stops following the offer. The compute-mass
+  ceiling for this transaction shape is about 1,520 TPS at 4.96 BPS.
+- CI: on `validation/phase6-tps-1000-1500-profiles-20261210`, each test has its own step
+  and evidence upload (`phase6-native-signed-1000-tps` and `phase6-native-signed-1500-tps`).
+  Each step is bounded at 30 or 35 minutes.
+
+**Results are pending.** No run of these workloads exists yet.

@@ -1,6 +1,7 @@
 use super::*;
+use futures_util::{StreamExt, stream};
 use kaspa_consensus_core::{config::params::BlockrateParams, mass::MassCalculator};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::{fs, io};
 use tokio::time::{Instant, sleep_until};
 
@@ -10,6 +11,13 @@ const WAVE_INTERVAL: Duration = Duration::from_millis(400);
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(50);
 const EARLY_WAKE_GUARD: Duration = Duration::from_millis(2);
 const NODE_NAMES: [&str; 3] = ["miner", "submitter", "follower"];
+/// Confirmations `utils::fetch_spendable_utxos` requires before a non-coinbase
+/// output is offered as spendable.
+const NON_COINBASE_CONFIRMATIONS: usize = 10;
+/// Fan-out transactions submitted per funding round before blocks drain them.
+const FUNDING_CHUNK: usize = 64;
+/// Bound on paced blocks a single funding round may take to drain the mempool.
+const FUNDING_DRAIN_BLOCKS: usize = 64;
 /// Opt-in override of the P2P transaction relay batching interval (ms) for
 /// throughput runs. Unset keeps the node default, so existing runs are unchanged.
 const TX_RELAY_INTERVAL_ENV: &str = "KASCADE_SIMNET_TX_RELAY_INTERVAL_MS";
@@ -31,6 +39,17 @@ struct Workload {
     observe_mempools: bool,
     measure_mass_and_disk: bool,
     early_wake_guard: bool,
+    /// Concurrent RPC submissions in flight per wave; 1 keeps submission sequential.
+    in_flight: usize,
+    /// Signed spends funded per mature coinbase output. 1 spends coinbase outputs
+    /// directly; larger values first split each coinbase into this many equal
+    /// non-coinbase outputs so high spend counts need fewer funding blocks.
+    fan_out: usize,
+    /// P2P transaction relay batching interval for every node. `None` keeps the
+    /// node default; the opt-in environment override still takes precedence.
+    tx_relay_interval_ms: Option<u64>,
+    /// Stop mining once every offered spend is included, with `blocks` as a bound.
+    stop_when_drained: bool,
 }
 
 struct Spend {
@@ -58,24 +77,32 @@ struct MempoolSamples {
     first_seen: HashMap<Hash, Instant>,
     peak: usize,
     samples: usize,
+    depth: Vec<(Instant, usize)>,
 }
 
-async fn submit_waves(client: &GrpcClient, spends: &[Spend], spends_per_wave: usize) -> Vec<SubmissionSample> {
+async fn submit_waves(client: &GrpcClient, spends: &[Spend], spends_per_wave: usize, in_flight: usize) -> Vec<SubmissionSample> {
     let mut submissions = Vec::with_capacity(spends.len());
     let mut deadline = Instant::now();
     for wave in spends.chunks(spends_per_wave) {
         sleep_until(deadline).await;
         deadline = Instant::now() + WAVE_INTERVAL;
-        for spend in wave {
-            let id = spend.transaction.id();
-            let started = Instant::now();
-            let accepted = client
-                .submit_transaction((&spend.transaction).into(), false)
-                .await
-                .unwrap_or_else(|error| panic!("submission {id} rejected after {} admissions: {error}", submissions.len()));
-            assert_eq!(accepted, id);
-            submissions.push(SubmissionSample { started, accepted: Instant::now() });
-        }
+        let mut wave_samples = stream::iter(wave.iter().enumerate())
+            .map(|(position, spend)| async move {
+                let id = spend.transaction.id();
+                let started = Instant::now();
+                let accepted = client
+                    .submit_transaction((&spend.transaction).into(), false)
+                    .await
+                    .unwrap_or_else(|error| panic!("submission {id} at wave position {position} rejected: {error}"));
+                assert_eq!(accepted, id);
+                (position, SubmissionSample { started, accepted: Instant::now() })
+            })
+            .buffer_unordered(in_flight)
+            .collect::<Vec<_>>()
+            .await;
+        // The evidence joins admission timestamps to the original spend order.
+        wave_samples.sort_unstable_by_key(|(position, _)| *position);
+        submissions.extend(wave_samples.into_iter().map(|(_, sample)| sample));
     }
     submissions
 }
@@ -86,8 +113,10 @@ async fn mine_workload(
     spends_by_id: &HashMap<Hash, &Spend>,
     block_count: usize,
     early_wake_guard: bool,
+    stop_when_drained: bool,
 ) -> Vec<NativeBlockSample> {
     let mut native_blocks = Vec::with_capacity(block_count);
+    let mut included_spends = 0;
     let mut deadline = Instant::now();
     for _ in 0..block_count {
         let wake = if early_wake_guard { deadline - EARLY_WAKE_GUARD } else { deadline };
@@ -118,7 +147,11 @@ async fn mine_workload(
             })
             .collect::<Vec<_>>();
         let hash = submit_native_template(client, template).await;
+        included_spends += included.len();
         native_blocks.push(NativeBlockSample { hash, included, started, accepted: Instant::now(), deadline_lateness, active_wait });
+        if stop_when_drained && included_spends == spends_by_id.len() {
+            break;
+        }
     }
     native_blocks
 }
@@ -135,6 +168,7 @@ async fn observe_mempools(nodes: [&GrpcClient; 3], samples: &mut [MempoolSamples
             let entries = entries.unwrap();
             sample.peak = sample.peak.max(entries.len());
             sample.samples += 1;
+            sample.depth.push((observed, entries.len()));
             for entry in entries {
                 let transaction = Transaction::try_from(entry.transaction).unwrap();
                 sample.first_seen.entry(transaction.id()).or_insert(observed);
@@ -151,6 +185,102 @@ fn latency_us(mut samples: Vec<u128>) -> Option<[u128; 3]> {
     samples.sort_unstable();
     let rank = |percent: usize| samples[(samples.len() * percent).div_ceil(100) - 1];
     Some([rank(50), rank(95), rank(100)])
+}
+
+fn latency_tail_us(mut samples: Vec<u128>) -> Option<[u128; 4]> {
+    if samples.is_empty() {
+        return None;
+    }
+    samples.sort_unstable();
+    let rank = |percent: usize| samples[(samples.len() * percent).div_ceil(100) - 1];
+    Some([rank(50), rank(95), rank(99), rank(100)])
+}
+
+fn utilization_summary(mut samples: Vec<f64>) -> Option<[f64; 4]> {
+    if samples.is_empty() {
+        return None;
+    }
+    let mean = samples.iter().sum::<f64>() / samples.len() as f64;
+    samples.sort_unstable_by(f64::total_cmp);
+    let rank = |percent: usize| samples[(samples.len() * percent).div_ceil(100) - 1];
+    Some([mean, rank(50), rank(95), rank(100)])
+}
+
+fn signed_native_transaction(
+    input: TransactionOutpoint,
+    entry: UtxoEntry,
+    outputs: Vec<TransactionOutput>,
+    key: secp256k1::Keypair,
+) -> Transaction {
+    let tx = Transaction::new(
+        TX_VERSION_TOCCATA,
+        vec![TransactionInput::new_with_compute_budget(input, vec![], 0, 0)],
+        outputs,
+        0,
+        SUBNETWORK_ID_NATIVE,
+        0,
+        vec![],
+    );
+    let mut signed = sign(MutableTransaction::with_entries(tx, vec![entry]), key).tx;
+    signed.finalize();
+    signed
+}
+
+async fn submit_paced_native_block(client: &GrpcClient, miner: &Address) -> Hash {
+    let start = Instant::now();
+    let hash = submit_native_block(client, miner, false).await;
+    sleep_until(start + BLOCK_INTERVAL).await;
+    hash
+}
+
+/// Splits mature coinbase outputs into equal non-coinbase outputs paying the
+/// miner key, mines them on the leader and returns the funding transaction ids.
+/// Runs before the measured window, so it never touches the measured blocks.
+async fn fan_out_funding(
+    client: &GrpcClient,
+    miner: &Address,
+    key: secp256k1::Keypair,
+    coinbases: usize,
+    fan_out: usize,
+    anchor: &mut Hash,
+) -> HashSet<Hash> {
+    let fee_amount = fee::calc_for_plain_standard_tx(1, fan_out as u64);
+    let funding = utils::fetch_spendable_utxos(client, miner.clone(), MATURITY)
+        .await
+        .into_iter()
+        .filter(|(_, entry)| entry.is_coinbase)
+        .take(coinbases)
+        .map(|(input, entry)| {
+            let share = entry.amount.checked_sub(fee_amount).unwrap() / fan_out as u64;
+            assert!(share > fee::calc_for_plain_standard_tx(1, 1), "fan-out share must fund a signed spend");
+            let outputs = vec![TransactionOutput::new(share, pay_to_address_script(miner)); fan_out];
+            signed_native_transaction(input, entry, outputs, key)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(funding.len(), coinbases, "not enough mature coinbase outputs to fan out");
+    for chunk in funding.chunks(FUNDING_CHUNK) {
+        for tx in chunk {
+            let id = tx.id();
+            let accepted = client
+                .submit_transaction(tx.into(), false)
+                .await
+                .unwrap_or_else(|error| panic!("fan-out funding {id} rejected: {error}"));
+            assert_eq!(accepted, id);
+        }
+        let mut drained = false;
+        for _ in 0..FUNDING_DRAIN_BLOCKS {
+            *anchor = submit_paced_native_block(client, miner).await;
+            if client.get_mempool_entries(false, false).await.unwrap().is_empty() {
+                drained = true;
+                break;
+            }
+        }
+        assert!(drained, "fan-out funding round did not drain within {FUNDING_DRAIN_BLOCKS} blocks");
+    }
+    for _ in 0..NON_COINBASE_CONFIRMATIONS + 2 {
+        *anchor = submit_paced_native_block(client, miner).await;
+    }
+    funding.iter().map(|tx| tx.id()).collect()
 }
 
 async fn sample_resources(nodes: [&GrpcClient; 3], stage: &str) {
@@ -210,6 +340,10 @@ async fn phase6_measures_pipelined_native_signed_settlement_throughput() {
         observe_mempools: false,
         measure_mass_and_disk: false,
         early_wake_guard: false,
+        in_flight: 1,
+        fan_out: 1,
+        tx_relay_interval_ms: None,
+        stop_when_drained: false,
     })
     .await;
 }
@@ -225,6 +359,10 @@ async fn phase6_measures_progressive_native_signed_settlement_throughput() {
         observe_mempools: true,
         measure_mass_and_disk: false,
         early_wake_guard,
+        in_flight: 1,
+        fan_out: 1,
+        tx_relay_interval_ms: None,
+        stop_when_drained: false,
     })
     .await;
 }
@@ -241,6 +379,53 @@ async fn phase6_measures_500_native_signed_spends_at_100_offered_tps() {
         observe_mempools: true,
         measure_mass_and_disk: true,
         early_wake_guard: false,
+        in_flight: 1,
+        fan_out: 1,
+        tx_relay_interval_ms: None,
+        stop_when_drained: false,
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "dedicated 1,000 TPS offered native signed saturation workload"]
+async fn phase6_measures_10000_native_signed_spends_at_1000_offered_tps() {
+    // 400 spends per 400 ms wave are a nominal 1,000 TPS offer for 10 s. Mining
+    // stops once every spend is included, bounded by 250 blocks (~50 s at 5 BPS).
+    // Throughput is measured, never gated: only settlement correctness is asserted.
+    run_workload(Workload {
+        blocks: 250,
+        spends: 10_000,
+        spends_per_wave: 400,
+        observe_mempools: true,
+        measure_mass_and_disk: true,
+        early_wake_guard: false,
+        in_flight: 32,
+        fan_out: 8,
+        tx_relay_interval_ms: Some(100),
+        stop_when_drained: true,
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "dedicated 1,500 TPS offered native signed saturation workload"]
+async fn phase6_measures_15000_native_signed_spends_at_1500_offered_tps() {
+    // 600 spends per 400 ms wave are a nominal 1,500 TPS offer for 10 s, at the
+    // ~1,520 TPS compute-mass ceiling of this transaction shape at 5 BPS. Mining
+    // stops once every spend is included, bounded by 300 blocks (~60 s at 5 BPS).
+    // Throughput is measured, never gated: only settlement correctness is asserted.
+    run_workload(Workload {
+        blocks: 300,
+        spends: 15_000,
+        spends_per_wave: 600,
+        observe_mempools: true,
+        measure_mass_and_disk: true,
+        early_wake_guard: false,
+        in_flight: 32,
+        fan_out: 8,
+        tx_relay_interval_ms: Some(100),
+        stop_when_drained: true,
     })
     .await;
 }
@@ -256,7 +441,7 @@ async fn run_workload(workload: Workload) {
         serde_json::json!({"skip_proof_of_work": false, "shielded_coinbase": false, "blockrate": blockrate}).to_string(),
     )
     .unwrap();
-    let tx_relay_interval_ms = tx_relay_interval_override();
+    let tx_relay_interval_ms = tx_relay_interval_override().or(workload.tx_relay_interval_ms);
     println!(
         "phase6_native_signed_throughput_config tx_relay_interval_ms={}",
         tx_relay_interval_ms.map_or_else(|| "default".to_string(), |ms| ms.to_string())
@@ -283,30 +468,58 @@ async fn run_workload(workload: Workload) {
     for node in nodes {
         wait_for_sink(node, SIMNET_GENESIS.hash).await;
     }
+    assert!(workload.fan_out >= 1 && workload.in_flight >= 1);
+    let funding_coinbases = workload.spends.div_ceil(workload.fan_out);
     let mut anchor = SIMNET_GENESIS.hash;
-    for height in 0..workload.spends + MATURITY as usize + 3 {
+    for height in 0..funding_coinbases + MATURITY as usize + 3 {
         let start = Instant::now();
         anchor = submit_native_block(&leader_rpc, &miner, height == 0).await;
         sleep_until(start + BLOCK_INTERVAL).await;
     }
+    let funding_ids = if workload.fan_out > 1 {
+        Some(fan_out_funding(&leader_rpc, &miner, key, funding_coinbases, workload.fan_out, &mut anchor).await)
+    } else {
+        None
+    };
     for node in nodes {
         wait_for_sink(node, anchor).await;
         assert!(node.get_server_info().await.unwrap().is_synced);
+        assert!(node.get_mempool_entries(false, false).await.unwrap().is_empty(), "funding must leave every mempool empty");
     }
     let fee_amount = fee::calc_for_plain_standard_tx(1, 1);
     let spends = utils::fetch_spendable_utxos(&submitter_rpc, miner.clone(), MATURITY)
         .await
         .into_iter()
-        .filter(|(_, entry)| entry.is_coinbase)
+        .filter(|(input, entry)| match &funding_ids {
+            Some(ids) => !entry.is_coinbase && ids.contains(&input.transaction_id),
+            None => entry.is_coinbase,
+        })
         .take(workload.spends)
-        .map(|(input, entry)| Spend {
-            input,
-            amount: entry.amount.checked_sub(fee_amount).unwrap(),
-            transaction: signed_spend(input, entry, &destination, key, fee_amount),
+        .map(|(input, entry)| {
+            let amount = entry.amount.checked_sub(fee_amount).unwrap();
+            let transaction = if entry.is_coinbase {
+                signed_spend(input, entry, &destination, key, fee_amount)
+            } else {
+                let output = TransactionOutput::new(amount, pay_to_address_script(&destination));
+                signed_native_transaction(input, entry, vec![output], key)
+            };
+            Spend { input, amount, transaction }
         })
         .collect::<Vec<_>>();
     let spends_by_id = spends.iter().map(|spend| (spend.transaction.id(), spend)).collect::<HashMap<_, _>>();
     assert_eq!(spends_by_id.len(), workload.spends);
+    println!(
+        "phase6_native_signed_throughput_offer spends={} spends_per_wave={} wave_interval_us={} nominal_offered_tps={:.3} in_flight={} fan_out={} funding_coinbases={} block_bound={} stop_when_drained={}",
+        workload.spends,
+        workload.spends_per_wave,
+        WAVE_INTERVAL.as_micros(),
+        workload.spends_per_wave as f64 / WAVE_INTERVAL.as_secs_f64(),
+        workload.in_flight,
+        workload.fan_out,
+        funding_coinbases,
+        workload.blocks,
+        workload.stop_when_drained,
+    );
     sample_resources(nodes, "before").await;
     if workload.measure_mass_and_disk {
         report_disk_usage([&leader, &submitter, &follower], "before");
@@ -317,8 +530,8 @@ async fn run_workload(workload: Workload) {
     let start = Instant::now();
     let paced_work = async {
         tokio::join!(
-            submit_waves(&submitter_rpc, &spends, workload.spends_per_wave),
-            mine_workload(&leader_rpc, &miner, &spends_by_id, workload.blocks, workload.early_wake_guard)
+            submit_waves(&submitter_rpc, &spends, workload.spends_per_wave, workload.in_flight),
+            mine_workload(&leader_rpc, &miner, &spends_by_id, workload.blocks, workload.early_wake_guard, workload.stop_when_drained)
         )
     };
     let mut mempools: [MempoolSamples; 3] = std::array::from_fn(|_| MempoolSamples::default());
@@ -331,7 +544,11 @@ async fn run_workload(workload: Workload) {
         paced_work.await
     };
     assert_eq!(submissions.len(), workload.spends);
-    assert_eq!(native.len(), workload.blocks);
+    if workload.stop_when_drained {
+        assert!(!native.is_empty() && native.len() <= workload.blocks);
+    } else {
+        assert_eq!(native.len(), workload.blocks);
+    }
     assert!(native.windows(2).all(|pair| pair[1].started.duration_since(pair[0].started) >= BLOCK_INTERVAL));
 
     for (block, sample) in native.iter().enumerate() {
@@ -346,6 +563,15 @@ async fn run_workload(workload: Workload) {
     if workload.observe_mempools {
         for (name, sample) in NODE_NAMES.into_iter().zip(mempools) {
             assert!(sample.samples > 0);
+            let final_depth = sample.depth.last().map_or(0, |(_, depth)| *depth);
+            println!(
+                "phase6_native_signed_throughput_backlog_summary node={name} samples={} peak={} final={final_depth}",
+                sample.samples, sample.peak
+            );
+            for (observed, depth) in &sample.depth {
+                let elapsed_us = observed.duration_since(start).as_micros();
+                println!("phase6_native_signed_throughput_backlog node={name} elapsed_us={elapsed_us} depth={depth}");
+            }
             let propagation = spends
                 .iter()
                 .zip(&submissions)
@@ -363,6 +589,11 @@ async fn run_workload(workload: Workload) {
         }
     }
 
+    // The child that settles the final measured block must also respect the
+    // minimum mining-start interval, even though it is outside the BPS window.
+    let closing_deadline = native.last().unwrap().started + BLOCK_INTERVAL;
+    sleep_until(closing_deadline).await;
+    assert!(Instant::now() >= closing_deadline);
     let tip = submit_native_block(&leader_rpc, &miner, false).await;
     let fanout_started = Instant::now();
     // Use the accepted next block as the fee-settlement observation, then
@@ -374,6 +605,14 @@ async fn run_workload(workload: Workload) {
             assert!(included_and_settled.insert(*id, (block.accepted, settled)).is_none(), "fixture spend included twice");
         }
     }
+    println!(
+        "phase6_native_signed_throughput_accounting offered={} included={} unsettled={} blocks={} block_bound={}",
+        workload.spends,
+        included_and_settled.len(),
+        workload.spends - included_and_settled.len(),
+        native.len(),
+        workload.blocks
+    );
     assert_eq!(included_and_settled.len(), workload.spends, "all offered spends must settle within the bounded native block workload");
     assert!(native.iter().filter(|block| !block.included.is_empty()).count() >= 3, "workload must settle across distinct blocks");
     for node in nodes {
@@ -404,18 +643,22 @@ async fn run_workload(workload: Workload) {
         assert!(history.removed_chain_block_hashes.is_empty());
         assert_eq!(history.added_chain_block_hashes, selected);
         let utxos = node.get_utxos_by_addresses(vec![miner.clone(), destination.clone()]).await.unwrap();
+        let utxos_by_outpoint =
+            utxos.iter().map(|entry| (TransactionOutpoint::from(entry.outpoint), entry)).collect::<HashMap<_, _>>();
+        assert_eq!(utxos_by_outpoint.len(), utxos.len(), "UTXO response contains duplicate outpoints");
         for spend in &spends {
             let output = TransactionOutpoint::new(spend.transaction.id(), 0);
-            let entry = utxos.iter().find(|item| item.outpoint == output.into()).expect("spend must settle on all three nodes");
+            let entry = utxos_by_outpoint.get(&output).expect("spend must settle on all three nodes");
             assert_eq!(entry.address.as_ref(), Some(&destination));
             assert_eq!(entry.utxo_entry.amount, spend.amount);
             assert!(!entry.utxo_entry.is_coinbase);
-            assert!(!utxos.iter().any(|item| item.outpoint == spend.input.into()));
+            assert!(!utxos_by_outpoint.contains_key(&spend.input));
         }
         assert!(node.get_mempool_entries(false, false).await.unwrap().is_empty());
     }
     let mass_calculator = MassCalculator::new_with_consensus_params(params);
     let mass_limits = params.block_mass_limits();
+    let mut compute_utilization = Vec::with_capacity(native.len());
     for (block, (source, &child_hash)) in native.iter().zip(&selected[1..]).enumerate() {
         let parent = leader_rpc.get_block(source.hash, true).await.unwrap();
         let child = leader_rpc.get_block(child_hash, true).await.unwrap();
@@ -437,6 +680,7 @@ async fn run_workload(workload: Workload) {
             }
             let limits = mass_limits.get(parent.header.daa_score);
             assert!(compute <= limits.compute && transient <= limits.transient && storage <= limits.storage);
+            compute_utilization.push(compute as f64 / limits.compute as f64);
             println!(
                 "phase6_native_signed_throughput_mass block={block} hash={} compute={compute} compute_limit={} transient={transient} transient_limit={} storage={storage} storage_limit={}",
                 source.hash, limits.compute, limits.transient, limits.storage,
@@ -457,7 +701,8 @@ async fn run_workload(workload: Workload) {
         );
     }
     let span = native.last().unwrap().accepted.duration_since(native[0].accepted);
-    let last_submission = submissions.last().unwrap();
+    let last_attempt = submissions.iter().map(|sample| sample.started).max().unwrap();
+    let last_admission = submissions.iter().map(|sample| sample.accepted).max().unwrap();
     let settlement = latency_us(
         spends
             .iter()
@@ -467,19 +712,60 @@ async fn run_workload(workload: Workload) {
     );
     println!(
         "phase6_native_signed_throughput_summary blocks={} submitted={} accepted={} settled={} rejected=0 fees={} measured_bps={:.6} measured_submitted_tps={:.6} measured_accepted_tps={:.6} measured_inclusion_tps={:.6} measured_fee_settlement_tps={:.6} workload_start_to_last_inclusion_us={} workload_start_to_last_fee_settlement_us={} fee_settlement_us_p50_p95_max={settlement:?} all_tip_observation_us={} tip={tip}",
-        workload.blocks,
+        native.len(),
         submissions.len(),
         submissions.len(),
         included_and_settled.len(),
         workload.spends as u64 * fee_amount,
-        (workload.blocks - 1) as f64 / span.as_secs_f64(),
-        submissions.len() as f64 / last_submission.started.duration_since(start).as_secs_f64(),
-        submissions.len() as f64 / last_submission.accepted.duration_since(start).as_secs_f64(),
+        (native.len() - 1) as f64 / span.as_secs_f64(),
+        submissions.len() as f64 / last_attempt.duration_since(start).as_secs_f64(),
+        submissions.len() as f64 / last_admission.duration_since(start).as_secs_f64(),
         included_and_settled.len() as f64 / last_inclusion.as_secs_f64(),
         included_and_settled.len() as f64 / last_settlement.as_secs_f64(),
         last_inclusion.as_micros(),
         last_settlement.as_micros(),
         observed_convergence.as_micros()
+    );
+    // In-window view: blocks mined from the first submission attempt up to and
+    // including the block that carried the last inclusion. Trailing blocks
+    // mined after the last inclusion are excluded from every window metric.
+    let first_attempt = submissions.iter().map(|sample| sample.started).min().unwrap();
+    let window_end = native.iter().rposition(|block| !block.included.is_empty()).unwrap();
+    let window = &native[..=window_end];
+    let window_empty = window.iter().filter(|block| block.included.is_empty()).count();
+    let window_span = window[window_end].accepted.duration_since(first_attempt);
+    let window_utilization = compute_utilization.iter().take(window.len()).copied().collect::<Vec<_>>();
+    let window_full = window_utilization.iter().filter(|utilization| **utilization >= 0.99).count();
+    let since_attempt = |at: Instant| at.duration_since(first_attempt).as_secs_f64();
+    let admission_latency =
+        latency_tail_us(submissions.iter().map(|sample| sample.accepted.duration_since(sample.started).as_micros()).collect());
+    let inclusion_latency = latency_tail_us(
+        spends
+            .iter()
+            .zip(&submissions)
+            .map(|(spend, submission)| included_and_settled[&spend.transaction.id()].0.duration_since(submission.started).as_micros())
+            .collect(),
+    );
+    let fee_settlement_latency = latency_tail_us(
+        spends
+            .iter()
+            .zip(&submissions)
+            .map(|(spend, submission)| included_and_settled[&spend.transaction.id()].1.duration_since(submission.started).as_micros())
+            .collect(),
+    );
+    println!(
+        "phase6_native_signed_throughput_window window_blocks={} empty_blocks={window_empty} full_blocks_ge_99pct={window_full} window_us={} window_bps={:.6} nominal_offered_tps={:.3} offered_tps={:.6} admission_tps={:.6} inclusion_tps={:.6} fee_settlement_tps={:.6} admission_us_p50_p95_p99_max={admission_latency:?} inclusion_us_p50_p95_p99_max={inclusion_latency:?} fee_settlement_us_p50_p95_p99_max={fee_settlement_latency:?} compute_utilization_mean_p50_p95_max={:?} rejected=0 fee_conserved=true tx_relay_interval_ms={} in_flight={}",
+        window.len(),
+        window_span.as_micros(),
+        window.len() as f64 / window_span.as_secs_f64(),
+        workload.spends_per_wave as f64 / WAVE_INTERVAL.as_secs_f64(),
+        submissions.len() as f64 / since_attempt(last_attempt),
+        submissions.len() as f64 / since_attempt(last_admission),
+        included_and_settled.len() as f64 / since_attempt(window[window_end].accepted),
+        included_and_settled.len() as f64 / since_attempt(included_and_settled.values().map(|(_, settled)| *settled).max().unwrap()),
+        utilization_summary(window_utilization),
+        tx_relay_interval_ms.map_or_else(|| "default".to_string(), |ms| ms.to_string()),
+        workload.in_flight,
     );
     for node in nodes {
         node.disconnect().await.unwrap();
