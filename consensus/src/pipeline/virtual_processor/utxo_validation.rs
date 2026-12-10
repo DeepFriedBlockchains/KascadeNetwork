@@ -5,17 +5,21 @@ use crate::{
     errors::{
         BlockProcessResult,
         RuleError::{
-            BadAcceptedIDMerkleRoot, BadCoinbaseTransaction, BadUTXOCommitment, InvalidShieldedState,
+            BadAcceptedIDMerkleRoot, BadCoinbaseTransaction, BadSimnetIssuanceCommitment, BadUTXOCommitment, InvalidShieldedState,
             InvalidTransactionsInUtxoContext, WrongHeaderPruningPoint, WrongSelectedParentOrder,
         },
     },
     model::stores::{
         block_transactions::BlockTransactionsStoreReader,
         daa::DaaStoreReader,
+        ghostdag::GhostdagStoreReader,
         ghostdag::{CompactGhostdagData, GhostdagData},
         headers::HeaderStoreReader,
+        simnet_issuance_replay::SimnetIssuanceReplayRecord,
     },
     processes::{
+        coinbase::CoinbaseClaimContext,
+        issuance_commitment_rule::{self, IssuanceRuleError},
         pruning::PruningPointReply,
         transaction_validator::{
             errors::{TxResult, TxRuleError},
@@ -29,8 +33,10 @@ use kaspa_consensus_core::{
     acceptance_data::{AcceptedTxEntry, MergesetBlockAcceptanceData},
     api::args::TransactionValidationArgs,
     coinbase::*,
+    constants::MAX_SOMPI,
     hashing,
     header::Header,
+    issuance_checkpoint::{DeveloperPayoutRelease, IssuanceClaim},
     muhash::MuHashExtensions,
     tx::{MutableTransaction, PopulatedTransaction, Transaction, ValidatedTransaction, VerifiableTransaction},
     utxo::{
@@ -108,6 +114,9 @@ pub(super) struct UtxoProcessingContext<'a> {
     /// the per-block cuts are known — and persisted at commit alongside the shielded
     /// state. Always `0` before dev-fee accrual activates.
     pub dev_accrued: u64,
+    /// Owner decision H-2 (Simnet only): this chain block's locally attributed
+    /// issuance settlement, persisted at commit. Always `None` when the rule is off.
+    pub issuance_replay: Option<crate::model::stores::simnet_issuance_replay::SimnetIssuanceReplayRecord>,
     /// Per-transaction keep/drop detail, populated only when `--consensus-diag` is on and
     /// read only if this block goes on to fail. Empty otherwise, so the cost is one atomic
     /// load per block with shielded activity.
@@ -133,6 +142,7 @@ impl<'a> UtxoProcessingContext<'a> {
             shielded_scan: Vec::new(),
             shielded_computed: None,
             dev_accrued: 0,
+            issuance_replay: None,
             diag_decisions: Vec::new(),
             diag_anchors: Vec::new(),
         }
@@ -411,6 +421,11 @@ impl VirtualStateProcessor {
         let mergeset_non_daa = self.daa_excluded_store.get_mergeset_non_daa(header.hash).unwrap();
         ctx.dev_accrued = self.verify_coinbase_transaction(&txs[0], header.hash, header.daa_score, ctx, &mergeset_non_daa)?;
 
+        // Owner decision H-2: isolated Simnet-only issuance commitment rule. A no-op
+        // unless enabled on Simnet. Runs after the coinbase is known to be exactly
+        // the expected one, so attribution sees only consensus-validated payouts.
+        ctx.issuance_replay = self.verify_simnet_issuance_commitment(&txs[0], header, ctx, &mergeset_non_daa)?;
+
         // Verify the header pruning point
         let reply = self.verify_header_pruning_point(header, ctx.ghostdag_data.to_compact())?;
         ctx.pruning_sample_from_pov = Some(reply.pruning_sample);
@@ -601,6 +616,98 @@ impl VirtualStateProcessor {
             return Err(WrongHeaderPruningPoint(reply.pruning_point, header.pruning_point));
         }
         Ok(reply)
+    }
+
+    /// Owner decision H-2 (isolated Simnet only). Attribute this block's settlement
+    /// for later replay and, if its coinbase carries an issuance commitment field,
+    /// require that field to equal the checkpoint this node derives by replaying
+    /// every block on the selected chain from genesis through the selected parent.
+    /// Returns the record to persist with the block, or `None` when the rule is off
+    /// or the selected chain cannot be replayed locally.
+    fn verify_simnet_issuance_commitment(
+        &self,
+        coinbase: &Transaction,
+        header: &Header,
+        ctx: &UtxoProcessingContext,
+        mergeset_non_daa: &BlockHashSet,
+    ) -> BlockProcessResult<Option<SimnetIssuanceReplayRecord>> {
+        if !self.simnet_issuance_rule {
+            return Ok(None);
+        }
+        let block = header.hash;
+        let selected_parent = ctx.selected_parent();
+        let miner_data = self.coinbase_manager.deserialize_coinbase_payload(&coinbase.payload).unwrap().miner_data;
+        let field = issuance_commitment_rule::extract_field(miner_data.extra_data);
+
+        let parent_index = if selected_parent == self.genesis.hash {
+            Some(0)
+        } else {
+            self.simnet_issuance_replay_store.get(selected_parent).unwrap().map(|record| record.selected_index)
+        };
+        let record = parent_index.and_then(|parent_index| {
+            let selected_index = parent_index.checked_add(1)?;
+            let template = CoinbaseTransactionTemplate { tx: coinbase.clone(), has_red_reward: false, dev_accrued: ctx.dev_accrued };
+            let context = CoinbaseClaimContext {
+                settlement_block: block,
+                selected_index,
+                daa_score: header.daa_score,
+                deferred_before: self.shielded_state_manager.dev_accrued_at(selected_parent).unwrap(),
+            };
+            let ghostdag_data: &GhostdagData = &ctx.ghostdag_data;
+            let attributed = self.coinbase_manager.attribute_settlement_claims(
+                &template,
+                ghostdag_data,
+                &ctx.mergeset_rewards,
+                mergeset_non_daa,
+                context,
+            )?;
+            SimnetIssuanceReplayRecord::from_attributed(block, selected_index, &attributed.claims, attributed.deferred_payout.as_ref())
+        });
+
+        if let Some(field) = field {
+            let reject = |error: IssuanceRuleError| BadSimnetIssuanceCommitment(block, error.to_string());
+            let (path, claims, releases) = self.replay_simnet_selected_chain(selected_parent).map_err(reject)?;
+            issuance_commitment_rule::verify_against_replay(
+                field,
+                self.genesis.hash,
+                selected_parent,
+                MAX_SOMPI,
+                &path,
+                &claims,
+                &releases,
+            )
+            .map_err(reject)?;
+        }
+        Ok(record)
+    }
+
+    /// Collect this node's own attributed settlements along the selected chain of
+    /// `selected_parent`, back to genesis. Any gap fails closed.
+    fn replay_simnet_selected_chain(
+        &self,
+        selected_parent: Hash,
+    ) -> Result<(Vec<Hash>, Vec<IssuanceClaim>, Vec<DeveloperPayoutRelease>), IssuanceRuleError> {
+        let mut path = Vec::new();
+        let mut claims = Vec::new();
+        let mut releases = Vec::new();
+        let mut current = selected_parent;
+        while current != self.genesis.hash {
+            let record = self
+                .simnet_issuance_replay_store
+                .get(current)
+                .map_err(|error| IssuanceRuleError::MissingReplay(format!("store error at {current}: {error}")))?
+                .ok_or_else(|| IssuanceRuleError::MissingReplay(format!("chain block {current} was not attributed locally")))?;
+            claims.extend(record.claims(current));
+            releases.extend(record.release(current));
+            path.push(current);
+            current = self
+                .ghostdag_store
+                .get_selected_parent(current)
+                .map_err(|error| IssuanceRuleError::MissingReplay(format!("selected parent of {current} unavailable: {error}")))?;
+        }
+        path.push(current);
+        path.reverse();
+        Ok((path, claims, releases))
     }
 
     fn verify_coinbase_transaction(

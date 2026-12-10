@@ -6,6 +6,7 @@ pub mod emission_candidate;
 pub mod ghostdag;
 #[cfg(test)]
 mod issuance_checkpoint_model;
+pub mod issuance_commitment_rule;
 pub mod parents_builder;
 pub mod past_median_time;
 pub mod pruning;

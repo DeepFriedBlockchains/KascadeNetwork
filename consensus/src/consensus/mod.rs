@@ -7,6 +7,8 @@ pub mod test_consensus;
 
 #[cfg(test)]
 mod signed_fee_settlement_tests;
+#[cfg(test)]
+mod simnet_issuance_rule_tests;
 
 #[cfg(feature = "devnet-prealloc")]
 mod utxo_set_override;
@@ -353,6 +355,7 @@ impl Consensus {
             notification_root.clone(),
             counters.clone(),
             mining_rules,
+            crate::processes::issuance_commitment_rule::rule_active(config.simnet_issuance_commitment_rule, params.net.network_type),
         ));
 
         let pruning_processor = Arc::new(PruningProcessor::new(

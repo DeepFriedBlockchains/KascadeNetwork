@@ -160,6 +160,11 @@ pub enum RuleError {
     #[error("block {0} has an invalid shielded state transition: {1}")]
     InvalidShieldedState(Hash, String),
 
+    /// Owner decision H-2, isolated Simnet only: a carried issuance commitment
+    /// does not match this node's own replay of the selected chain.
+    #[error("block {0} has an invalid Simnet issuance commitment: {1}")]
+    BadSimnetIssuanceCommitment(Hash, String),
+
     #[error("invalid transactions in new block template")]
     InvalidTransactionsInNewBlock(HashMap<TransactionId, TxRuleError>),
 

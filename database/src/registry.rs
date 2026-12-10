@@ -157,6 +157,9 @@ pub enum DatabaseStorePrefixes {
 
     /// Data written through the inactive branch authority lease.
     KascadeBranchAuthorityData = 97,
+    /// Owner decision H-2: per-chain-block issuance replay records for the isolated
+    /// Simnet-only issuance commitment rule. Never written on other networks.
+    KascadeSimnetIssuanceReplay = 98,
 
     // ---- Separator ----
     /// Reserved as a separator

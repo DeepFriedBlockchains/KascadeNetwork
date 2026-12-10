@@ -86,6 +86,10 @@ pub struct Config {
 
     /// The number of days to keep data for
     pub retention_period_days: Option<f64>,
+
+    /// Owner decision H-2: enable the isolated issuance commitment rule. Honoured
+    /// only on Simnet; every other network ignores it. Not exposed by kaspad.
+    pub simnet_issuance_commitment_rule: bool,
 }
 
 impl Config {
@@ -143,6 +147,7 @@ impl Config {
             disable_upnp: false,
             ram_scale: 1.0,
             retention_period_days: None,
+            simnet_issuance_commitment_rule: false,
         }
     }
 
@@ -202,6 +207,13 @@ impl ConfigBuilder {
 
     pub fn skip_proof_of_work(mut self) -> Self {
         self.config.params.skip_proof_of_work = true;
+        self
+    }
+
+    /// Owner decision H-2: isolated Simnet-only issuance commitment rule. Ignored
+    /// on every other network.
+    pub fn enable_simnet_issuance_commitment_rule(mut self) -> Self {
+        self.config.simnet_issuance_commitment_rule = true;
         self
     }
 
