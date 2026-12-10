@@ -55,6 +55,25 @@ Owner ruling 09:43 UTC: #178 is preserved as an isolated Simnet experiment. Keep
 - **V2 local head `3bccd04`** (rebased onto `b8f4235`, not pushed; same wait applied to the two V2 pruning tests): 238 passed, 0 failed, 2 ignored. Patches: `/mnt/project-files/h2-v2/rebased-on-b8f4235/`.
 - **Immediate next actions:** when the b8f4235 Test Suite is green, push the V2 commits to `claude/project-thread-33p76s` (one CI run) and keep #178 draft. Then: real P2P fresh-pruned IBD (P2P message + IBD step + daemon test with a forging syncer); prune states/records below the pruning point; independent review of V2.
 
+### Address identity `kcade*` (owner N-4), draft #181, updated 2026-12-10 ~11:15 UTC
+
+- Branch `claude/address-identity-kcade-20261210` @ `462ffd8`, stacked on #165 (`428286c`). Draft. Not active on any network.
+- Non-default feature `kaspa-addresses/kascade-address-identity`:
+  - `kcade`/`kcadetest`/`kcadesim`/`kcadedev` are canonical
+  - `zkas*`/`firecash*` are refused (`LegacyPrefix`), never aliased
+  - `convert_inherited_address()` is the only explicit conversion
+  - `kaspa:` is kept for merge-mining
+  - borsh discriminants are unchanged
+- Default build is unchanged (5/5 tests). Feature build 8/8, with independent vectors.
+- Live run, 11/11: release kaspad built with the feature mines to `kcadesim:` and refuses `zkassim:` payout and balance queries, and the desktop wallet (with its matching feature) reads balances equal to the observer. Control: the default kaspad refuses `kcadesim:`.
+- Audit and migration plan: `docs/development/ADDRESS_IDENTITY_KCADE_PLAN_2026-12-10.md` on #181.
+- **Must not change** with this work: the genesis payload ASCII (`zkas-simnet`, …) and the shielded BLAKE2 personalizations.
+- Network-id string `zkas-<net>` (P2P handshake, datadir) is open question Q1. It needs the final network-identity approval.
+- Next:
+  - F-3: feature-mode vectors for wallet core, keys, sdk and shielded.
+  - F-4: open a copy of an existing Simnet datadir with the feature build.
+  - Multi-node mixed-identity peering test.
+
 Updated December 3, 2026.
 
 ## December 3 combined Simnet qualification
