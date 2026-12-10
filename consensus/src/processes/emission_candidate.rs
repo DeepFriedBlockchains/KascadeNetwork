@@ -117,6 +117,7 @@ mod tests {
     /// quotient/remainder updates, and check the running totals, monotonicity across every
     /// boundary (including the join) and agreement with `subsidy_kazmi` at sampled slots.
     #[test]
+    #[ignore = "exhaustive 5.5B-slot walk; run once by the focused finite-emission CI step"]
     fn emission_candidate_exhaustive_walk_conserves_budgets_and_never_increases() {
         let mut total = 0u128;
         let mut previous = u64::MAX;
