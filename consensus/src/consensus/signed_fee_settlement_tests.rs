@@ -12,7 +12,7 @@ use kaspa_consensus_core::{
     coinbase::{CoinbaseTransactionTemplate, MinerData},
     config::{ConfigBuilder, params::SIMNET_PARAMS},
     constants::TX_VERSION_TOCCATA,
-    issuance_checkpoint::{IssuanceCheckpoint, IssuanceClaim, IssuanceCommitmentField},
+    issuance_checkpoint::{IssuanceCheckpoint, IssuanceClaim, IssuanceCommitmentField, VerificationError},
     sign::sign,
     subnets::SUBNETWORK_ID_NATIVE,
     tx::{MutableTransaction, Transaction, TransactionInput, TransactionOutpoint, TransactionOutput},
@@ -410,4 +410,114 @@ async fn locally_attributed_issuance_replay_replaces_a_selected_spend_fork() {
     let utxos = reopened.get_virtual_utxos(None, 32, false);
     assert!(!utxos.iter().any(|(outpoint, _)| *outpoint == out_a));
     assert!(utxos.iter().any(|(outpoint, entry)| *outpoint == out_b && entry.amount == value_b && !entry.is_coinbase));
+}
+
+#[tokio::test]
+async fn fresh_receiver_authenticates_pruning_point_issuance_and_rejects_forged_exports() {
+    let config = ConfigBuilder::new(SIMNET_PARAMS.clone())
+        .edit_consensus_params(|params| {
+            params.blockrate.coinbase_maturity = 2;
+            params.blockrate.finality_depth = 3;
+            params.blockrate.pruning_depth = 12;
+            params.skip_proof_of_work = true;
+        })
+        .set_archival()
+        .build();
+    let genesis = config.genesis.hash;
+    let sender = TestConsensus::new(&config);
+    let sender_workers = sender.init();
+    let key = secp256k1::Keypair::from_seckey_slice(secp256k1::SECP256K1, &[9; 32]).unwrap();
+    let address = Address::new(Prefix::Simnet, Version::PubKey, &key.x_only_public_key().0.serialize());
+    let miner = MinerData::new(pay_to_address_script(&address), vec![]);
+
+    // The sender settles nonzero issuance through the candidate pruning point.
+    let mut path = vec![genesis];
+    let mut claims = Vec::new();
+    let mut history = Vec::new();
+    for _ in 0..3 {
+        let (block, attributed) = append_selected_block(&sender, &miner, &mut path, vec![]).await;
+        claims.extend(attributed.claims);
+        history.push(block);
+    }
+    let point = history[2].hash();
+    let checkpoint = IssuanceCheckpoint::derive_from_claims(genesis, point, CAP, &path, &claims).unwrap();
+    assert!(checkpoint.minted > 0);
+
+    // Its selected child carries the field, then the chain buries the point past pruning depth.
+    let field = IssuanceCommitmentField::from_checkpoint(&checkpoint).encode().to_vec();
+    let carrier_miner = MinerData::new(miner.script_public_key.clone(), field);
+    let (carrier, attributed) = append_selected_block(&sender, &carrier_miner, &mut path, vec![]).await;
+    claims.extend(attributed.claims);
+    history.push(carrier.clone());
+    for _ in 0..13 {
+        let (block, attributed) = append_selected_block(&sender, &miner, &mut path, vec![]).await;
+        claims.extend(attributed.claims);
+        history.push(block);
+    }
+    let sender_processor = &sender.virtual_processor;
+    sender_processor.verify_preview_pruning_point_issuance(&carrier, point, CAP, &checkpoint).unwrap();
+    // The carrier is no longer the selected tip, so only the pruning-point check applies.
+    assert!(sender_processor.verify_preview_selected_parent_issuance(&carrier, point, CAP, &checkpoint).is_err());
+
+    // A receiver that holds only the post-pruning suffix cannot re-derive the committed value.
+    assert_eq!(IssuanceCheckpoint::derive_from_claims(genesis, point, CAP, &path[3..4], &[]), Err(VerificationError::WrongContext));
+
+    // Forged pruning exports: balanced inflation, relabelled point, substituted or missing body.
+    let mut inflated = checkpoint;
+    inflated.minted += 1;
+    inflated.deferred += 1;
+    assert_eq!(inflated.verify(genesis, point, CAP, checkpoint.commitment()), Err(VerificationError::CommitmentMismatch));
+    assert!(sender_processor.verify_preview_pruning_point_issuance(&carrier, point, CAP, &inflated).is_err());
+    let mut relabelled = checkpoint;
+    relabelled.pruning_point = history[1].hash();
+    assert!(sender_processor.verify_preview_pruning_point_issuance(&carrier, point, CAP, &relabelled).is_err());
+    assert!(sender_processor.verify_preview_pruning_point_issuance(&carrier, history[1].hash(), CAP, &relabelled).is_err());
+    let substituted = Block::from_arcs(carrier.header.clone(), history[4].transactions.clone());
+    assert!(sender_processor.verify_preview_pruning_point_issuance(&substituted, point, CAP, &checkpoint).is_err());
+    let header_only = Block::from_header_arc(carrier.header.clone());
+    assert!(sender_processor.verify_preview_pruning_point_issuance(&header_only, point, CAP, &checkpoint).is_err());
+    // A deeper selected child without the field cannot stand in for the carrier.
+    assert!(sender_processor.verify_preview_pruning_point_issuance(&history[4], carrier.hash(), CAP, &checkpoint).is_err());
+
+    // A fresh receiver replays from genesis without the sender's checkpoint.
+    let receiver = TestConsensus::new(&config);
+    let receiver_workers = receiver.init();
+    assert_eq!(receiver.get_sink(), genesis);
+    let mut receiver_path = vec![genesis];
+    let mut receiver_claims = Vec::new();
+    let mut replayed = None;
+    for block in &history {
+        let attributed = validate_and_attribute_selected_block(&receiver, &mut receiver_path, block).await;
+        receiver_claims.extend(attributed.claims);
+        if block.hash() == point {
+            replayed = Some(IssuanceCheckpoint::derive_from_claims(genesis, point, CAP, &receiver_path, &receiver_claims).unwrap());
+        }
+    }
+    let replayed = replayed.unwrap();
+    assert_eq!(receiver_path, path);
+    assert_eq!(receiver_claims, claims);
+    assert_eq!(replayed, checkpoint);
+    let receiver_processor = &receiver.virtual_processor;
+    receiver_processor.verify_preview_pruning_point_issuance(&carrier, point, CAP, &replayed).unwrap();
+    assert!(receiver_processor.verify_preview_pruning_point_issuance(&carrier, point, CAP, &inflated).is_err());
+
+    // A miner can commit the forged value in a consensus-valid block. The field is
+    // self-consistent with the forged export and is rejected only by independent replay.
+    let forger = TestConsensus::new(&config);
+    let forger_workers = forger.init();
+    let mut forged_path = vec![genesis];
+    for block in &history[..3] {
+        validate_and_attribute_selected_block(&forger, &mut forged_path, block).await;
+    }
+    let forged_field = IssuanceCommitmentField::from_checkpoint(&inflated).encode().to_vec();
+    let forged_miner = MinerData::new(miner.script_public_key.clone(), forged_field);
+    let (forged_carrier, _) = append_selected_block(&forger, &forged_miner, &mut forged_path, vec![]).await;
+    assert_ne!(forged_carrier.hash(), carrier.hash());
+    let forger_processor = &forger.virtual_processor;
+    forger_processor.verify_preview_selected_parent_issuance(&forged_carrier, point, CAP, &inflated).unwrap();
+    assert!(forger_processor.verify_preview_selected_parent_issuance(&forged_carrier, point, CAP, &replayed).is_err());
+
+    forger.shutdown(forger_workers);
+    receiver.shutdown(receiver_workers);
+    sender.shutdown(sender_workers);
 }

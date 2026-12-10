@@ -147,6 +147,13 @@ jobs:
           github.head_ref == 'validation/phase6-unified-core-ops-20261128' || github.ref_name == 'validation/phase6-unified-core-ops-20261128'
         run: cargo nextest run -p kaspa-consensus --lib -E 'test(=consensus::signed_fee_settlement_tests::locally_attributed_issuance_replay_replaces_a_selected_spend_fork)'
 
+      - name: Verify pruning-point issuance carrier against fresh replay and forged exports
+        if: github.head_ref == 'feat/phase6-pruned-issuance-authentication-20261210' || github.ref_name == 'feat/phase6-pruned-issuance-authentication-20261210'
+        run: >-
+          cargo nextest run -p kaspa-consensus --lib
+          -E 'test(=consensus::signed_fee_settlement_tests::fresh_receiver_authenticates_pruning_point_issuance_and_rejects_forged_exports) |
+          test(=consensus::signed_fee_settlement_tests::locally_attributed_issuance_replay_replaces_a_selected_spend_fork)'
+
       - name: Verify selected developer release commitments and coinbase settlement
         if: github.head_ref == 'feat/phase6-issuance-developer-release-20261123' || github.ref_name == 'feat/phase6-issuance-developer-release-20261123'
         run: >-

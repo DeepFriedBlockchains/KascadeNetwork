@@ -2692,14 +2692,48 @@ impl VirtualStateProcessor {
         supply_cap: u64,
         checkpoint: &kaspa_consensus_core::issuance_checkpoint::IssuanceCheckpoint,
     ) -> kaspa_database::prelude::StoreResult<()> {
-        use kaspa_consensus_core::issuance_checkpoint::{ISSUANCE_COMMITMENT_FIELD_SIZE, IssuanceCommitmentField};
-
         let selected = self.selected_chain_store.read();
         let (_, tip) = selected.get_tip()?;
         if child.hash() != tip {
             return Err(StoreError::DataInconsistency("issuance preview child is not the selected tip".into()));
         }
         let coinbase = super::import_shielded_readiness::authenticated_selected_child_coinbase(&self.db, selected_parent, child, tip)?;
+        self.verify_preview_issuance_coinbase(coinbase, selected_parent, supply_cap, checkpoint)
+    }
+
+    /// Check a buried selected child once its parent is a valid pruning point
+    /// of the selected tip. The checkpoint must come from independent replay.
+    #[cfg(test)]
+    pub(crate) fn verify_preview_pruning_point_issuance(
+        &self,
+        child: &kaspa_consensus_core::block::Block,
+        pruning_point: Hash,
+        supply_cap: u64,
+        checkpoint: &kaspa_consensus_core::issuance_checkpoint::IssuanceCheckpoint,
+    ) -> kaspa_database::prelude::StoreResult<()> {
+        // Release the selected-chain lock before taking pruning and reachability locks.
+        let (_, tip) = self.selected_chain_store.read().get_tip()?;
+        let coinbase =
+            super::import_shielded_readiness::authenticated_selected_child_coinbase(&self.db, pruning_point, child, child.hash())?;
+        if !self.pruning_point_manager.is_valid_pruning_point(pruning_point, tip) {
+            return Err(StoreError::DataInconsistency("issuance preview parent is not a valid pruning point".into()));
+        }
+        if !self.reachability_service.is_chain_ancestor_of(child.hash(), tip) {
+            return Err(StoreError::DataInconsistency("issuance preview child is not on the selected chain".into()));
+        }
+        self.verify_preview_issuance_coinbase(coinbase, pruning_point, supply_cap, checkpoint)
+    }
+
+    #[cfg(test)]
+    fn verify_preview_issuance_coinbase(
+        &self,
+        coinbase: &kaspa_consensus_core::tx::Transaction,
+        selected_parent: Hash,
+        supply_cap: u64,
+        checkpoint: &kaspa_consensus_core::issuance_checkpoint::IssuanceCheckpoint,
+    ) -> kaspa_database::prelude::StoreResult<()> {
+        use kaspa_consensus_core::issuance_checkpoint::{ISSUANCE_COMMITMENT_FIELD_SIZE, IssuanceCommitmentField};
+
         let data = self
             .coinbase_manager
             .deserialize_coinbase_payload(&coinbase.payload)
