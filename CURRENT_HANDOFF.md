@@ -2,6 +2,10 @@
 
 Updated December 10, 2026. Owner decisions and superseded proposals: [`docs/OWNER_DECISIONS.md`](docs/OWNER_DECISIONS.md).
 
+## 2026-12-10 controlled closeout — START HERE
+
+Work stopped at owner-ordered closeout (~11:40 UTC). Master handoff: [`KASCADE_MASTER_HANDOFF_2026-12-10.md`](KASCADE_MASTER_HANDOFF_2026-12-10.md). Standalone task packages and continuation prompts: [`handoffs/2026-12-10/00_MASTER_INDEX.md`](handoffs/2026-12-10/00_MASTER_INDEX.md). Pending CI at closeout: 48530409665, 48529295961, 48532060790, 48533764757, 48534020847/48534026781. Historical checkpoints below are kept unchanged.
+
 ## December 10 checkpoint (Claude Code) — session stop point
 
 Stopped 2026-12-10 ~08:35 UTC for usage limits. Owner decisions: [`docs/OWNER_DECISIONS.md`](docs/OWNER_DECISIONS.md) (K-2..K-7, H-2, M-7, N-3 added today). Private wallet and Phase 7 state is recorded in the private repository, not here.
