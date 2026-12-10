@@ -55,11 +55,66 @@ application across the 1,500 boundary; fallback mapping mirrors `finite_emission
 (#173); outpoint and service-key reuse rules across unbonding and release; per-state
 heartbeat/unbond transition table.
 
+## K-6: DAA-score drift under hashrate changes (simulation)
+
+`tools/krn-model/daa_drift.py` simulates the sampled DAA of
+`consensus/src/processes/difficulty.rs` (2,641 samples, one per 20 blocks at 5 BPS, average
+target excluding the earliest sample, measured/expected timespan) on a linear chain with
+exponential block intervals, then reports how many wall-clock hours each DAA-measured KRN window
+lasts when it starts at a hashrate change. It also counts how many honest heartbeats sent every
+30 minutes (and every 10 minutes) of wall-clock time land more than 18,000 DAA apart, which is
+the K-4 lapse that restarts 72 h qualification.
+
+Simplifications: linear chain (DAA score = block count), honest timestamps, floating-point
+targets, no launch ceiling or genesis floor, 3 seeds. This is a model, not node evidence.
+
+```
+K-6 DAA drift simulation (linear chain, sampled DAA 2641x20 blocks, 5 BPS target)
+seeds=3; wall-clock hours for each DAA-measured window starting at the hashrate change
+
+scenario                 |               grace 1h |             verify 30m | abandon/activation 24h |      qualification 72h | lapses/72h @30m | @10m | first-hour BPS
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------
+steady 1x                |       0.997h (  -0.3%) |       0.497h (  -0.6%) |      24.002h (  +0.0%) |      72.006h (  +0.0%) |     0..0     |  0..0  |   5.02
+step x2 at t=0           |       0.548h ( -45.2%) |       0.260h ( -48.0%) |      23.062h (  -3.9%) |      71.065h (  -1.3%) |     0..0     |  0..0  |   8.42
+step x4 at t=0           |       0.291h ( -70.9%) |       0.133h ( -73.4%) |      22.254h (  -7.3%) |      70.257h (  -2.4%) |     1..1     |  0..0  |  12.26
+step x10 at t=0          |       0.121h ( -87.9%) |       0.054h ( -89.2%) |      21.342h ( -11.1%) |      69.346h (  -3.7%) |     1..1     |  1..1  |  16.24
+step x0.5 at t=0         |       1.729h ( +72.9%) |       0.921h ( +84.2%) |      25.108h (  +4.6%) |      73.112h (  +1.5%) |     0..0     |  0..0  |   2.74
+step x0.25 at t=0        |       2.851h (+185.1%) |       1.636h (+227.3%) |      26.418h ( +10.1%) |      74.421h (  +3.4%) |     0..0     |  0..0  |   1.42
+step x0.1 at t=0         |       5.122h (+412.2%) |       3.250h (+549.9%) |      28.546h ( +18.9%) |      76.549h (  +6.3%) |     0..0     |  0..0  |   0.57
+6h on/off x3 rental      |       0.380h ( -62.0%) |       0.176h ( -64.8%) |      24.317h (  +1.3%) |      73.327h (  +1.8%) |     7..7     |  0..0  |  10.69
+6h on/off x10 rental     |       0.121h ( -87.9%) |       0.054h ( -89.2%) |      24.930h (  +3.9%) |      78.055h (  +8.4%) |     7..7     |  7..7  |  16.24
+```
+
+Command: `python3 -I tools/krn-model/daa_drift.py 3` (about 15 s).
+
+**Finding K6-1 (High if wired; owner decision C1).** Long windows drift moderately. 24 h and
+72 h drift by at most about 19% and 6% even for a 10× hashrate drop. The **1 h grace does
+not hold up**. The DAA window takes about 2.9 h of samples to retarget, so a sudden 4×
+hashrate increase squeezes the first 18,000 DAA into about 17 minutes. Every honest KRN
+heartbeating every 30 minutes then lapses once and restarts its 72 h qualification. In the
+model, all eligible KRNs drop out together and the 8% goes to the community fallback for
+about 72 h. A miner who rents ×3 hashrate for 6 h out of every 12 causes 7 lapses every 72 h, so
+no 30-minute KRN can qualify while it continues. At ×10, even a 10-minute cadence lapses.
+This needs no KRN keys, only hashrate. It is a griefing vector against K-1/K-4 as currently
+modelled.
+
+Options for the owner (not decided here):
+- (a) Measure grace (only) in past median time, C1 option (b). Its manipulation bound has to
+  be set for 5 BPS.
+- (b) Make grace a larger DAA multiple than the cadence. The cost is slower detection of
+  offline KRNs.
+- (c) Treat a lapse as a pause rather than a restart when the gap is explained by block-rate
+  excess.
+- (d) Keep DAA timing and accept the griefing risk.
+
+Gaps not measured: real DAG with parallel blues, timestamp manipulation, and difficulty-floor
+interactions.
+
 ## Next executable work
 
-1. K-6: measure DAA-score drift of the 24 h / 72 h / 1 h windows under hashrate steps
-   using the #162 difficulty fixtures (pure model).
-2. Owner rulings needed: intra-block event order (F2), unbond authorization via the bond
+1. K-6 follow-up: if grace timing changes, re-run `daa_drift.py` with the chosen rule. Then
+   confirm on a real Simnet node with a forced hashrate step, using the #162 retarget harness.
+2. Owner rulings needed: C1 clock for grace (K6-1), intra-block event order (F2), unbond authorization via the bond
    format (F3), heartbeat rate policy (F4), per-unit seed derivation (F7), and the open
    #174 options (C1, V1, R1, S1, E1, M1) and the M-7 rule.
 3. Replace the placeholder id hash once a domain tag is approved.
