@@ -128,3 +128,40 @@ V2's consensus logic is sound for an isolated experiment. Fix V2R-1, V2R-2 and
 V2R-3 in the audit before stacking more integration work. Keep V2 off any
 profile that relies on pruning-point sync until V2R-4 is closed by a real P2P
 state offer. Genesis-replay qualification remains the independent reference.
+
+## Re-review of the fixes at `7ff0671` (2026-12-10, ~19:40 UTC)
+
+Checked on a detached checkout of `7ff0671` (author branch, which carries my
+V2 tests as `7928294`). Local run:
+`cargo test -p kaspa-consensus --lib simnet_issuance -- --include-ignored`,
+23 passed, 1 failed (`v2r1_…`, still ignored on the author branch; see below).
+
+| Finding | Status at 7ff0671 |
+|---|---|
+| V2R-1 | **Safe, not yet recoverable.** The audit no longer overwrites the authentic sink state. A sink disagreement is resolved only when the recomputed state alone matches consensus dev accrual; otherwise the node refuses to start. `v2r1_…` still fails because it asks for recovery without a resync, as intended. |
+| V2R-2 | **Fixed (refuse).** An unusable sink record makes the audit refuse to start; `v2r2_…` passes. |
+| V2R-3 | **Fixed.** The anchor search is clamped at the pruning point, and V2 states and records below it are pruned; `v2r3_…` passes. |
+| V2R-5 | **Fixed.** The exemption applies only when the predecessor state is absent (`Ok(None)`), with a dedicated test. |
+| V2R-6 | **Fixed.** The template is refused, with an error log, on a local fault. |
+| V2R-4, V2R-7 | Open, as the author states. |
+
+Residual notes:
+
+1. **The tie-break rarely helps on stock Simnet.** Simnet ships with the dev fee
+   off, so `deferred` and accrual are always 0 and the dev-accrual tie-break
+   never separates the two candidates. Every sink disagreement becomes a
+   refusal to start. That is safe, but recovery then means a resync.
+2. **"Resync" depends on V2R-4.** On a network older than the pruning depth, a
+   resync is a pruning-point IBD, which still crash-loops under V2. Until V2R-4
+   is closed, a refused start has no working recovery path there. Re-deriving
+   the sink record from local block data (V2R-1's remaining item) would avoid
+   the resync entirely and is the cheaper fix.
+3. **The pruning point's state is authenticated only at startup.** Once its
+   predecessor is pruned, validation of a child of the pruning point uses the
+   exemption, and the state is checked against its child's field only by the
+   startup audit. That is acceptable, because children of the pruning point are
+   validated almost only during import, but it belongs in the V2 doc's trust
+   list.
+
+No new defects found in the 7ff0671 changes (pruning hook, audit floor,
+sink resolution, exemption, template refusal).
