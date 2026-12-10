@@ -21,6 +21,20 @@ const FUNDING_DRAIN_BLOCKS: usize = 64;
 /// Opt-in override of the P2P transaction relay batching interval (ms) for
 /// throughput runs. Unset keeps the node default, so existing runs are unchanged.
 const TX_RELAY_INTERVAL_ENV: &str = "KASCADE_SIMNET_TX_RELAY_INTERVAL_MS";
+/// Opt-in override of concurrent RPC submissions in flight per wave, for
+/// locating the submitter-side ceiling. Unset keeps each workload's value.
+const IN_FLIGHT_ENV: &str = "KASCADE_SIMNET_THROUGHPUT_IN_FLIGHT";
+/// Upper bound on the in-flight override, so a typo cannot open thousands of
+/// concurrent submissions against a test node.
+const MAX_IN_FLIGHT_OVERRIDE: usize = 1024;
+
+fn in_flight_override() -> Option<usize> {
+    let value = std::env::var(IN_FLIGHT_ENV).ok()?;
+    let in_flight =
+        value.trim().parse::<usize>().unwrap_or_else(|_| panic!("{IN_FLIGHT_ENV} must be a positive integer, got `{value}`"));
+    assert!((1..=MAX_IN_FLIGHT_OVERRIDE).contains(&in_flight), "{IN_FLIGHT_ENV}={in_flight} is outside 1..={MAX_IN_FLIGHT_OVERRIDE}");
+    Some(in_flight)
+}
 
 fn tx_relay_interval_override() -> Option<u64> {
     let value = std::env::var(TX_RELAY_INTERVAL_ENV).ok()?;
@@ -430,7 +444,10 @@ async fn phase6_measures_15000_native_signed_spends_at_1500_offered_tps() {
     .await;
 }
 
-async fn run_workload(workload: Workload) {
+async fn run_workload(mut workload: Workload) {
+    if let Some(in_flight) = in_flight_override() {
+        workload.in_flight = in_flight;
+    }
     kaspa_alloc::init_allocator_with_default_settings();
     let temp = tempfile::tempdir().unwrap();
     let params = temp.path().join("native-signed-throughput.json");

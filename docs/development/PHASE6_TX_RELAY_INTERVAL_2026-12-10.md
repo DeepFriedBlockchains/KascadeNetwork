@@ -32,7 +32,7 @@ round trips grow roughly in proportion to 500 / interval when inventory flows st
 The total number of transaction IDs and transaction bodies stays the same. A full message
 (`MAX_INV_PER_TX_INV_MSG`) still flushes right away, whatever the interval.
 
-## How to measure (not done yet)
+## How to measure
 
 Run the ignored Phase 6 native signed throughput workloads in Simnet, once with the
 default and once with, for example, `KASCADE_SIMNET_TX_RELAY_INTERVAL_MS=50`. Compare:
@@ -44,10 +44,11 @@ default and once with, for example, `KASCADE_SIMNET_TX_RELAY_INTERVAL_MS=50`. Co
 
 Also record the number of inventory messages and the bytes per node.
 
-**Nothing has been measured with this change yet.** Do not change the production default
-until these numbers exist.
+Throughput and latency for both intervals are now measured locally (see Results below).
+Inventory message counts and bytes per node are still unmeasured. Do not change the
+production default until they are.
 
-## 1,000 and 1,500 offered TPS workloads (results pending)
+## 1,000 and 1,500 offered TPS workloads
 
 Two ignored-by-default tests in `testing/integration/tests/support/native_signed_throughput.rs`
 supply the workload configurations mentioned above. Consensus code and mass limits do not change:
@@ -84,4 +85,69 @@ supply the workload configurations mentioned above. Consensus code and mass limi
   and evidence upload (`phase6-native-signed-1000-tps` and `phase6-native-signed-1500-tps`).
   Each step is bounded at 30 or 35 minutes.
 
-**Results are pending.** No run of these workloads exists yet.
+## Results: local runs, 2026-12-10
+
+**Where:** one cloud container (4 vCPU Intel Xeon @ 2.10 GHz, 15 GiB, rustc 1.97.0). All
+three daemons run in one process, so this is a single-host Simnet, one transaction shape
+(1-in/1-out signed, same fee). These are **local runs, not CI**. No GitHub Actions run of these
+steps exists yet. Raw lines and log hashes are in
+`docs/development/evidence/phase6-tps-1000-1500-local-20261210.txt`.
+
+Every run passed every correctness assertion: all spends were admitted, included and
+fee-settled, no submission was rejected (any rejection panics the test, so the printed
+`rejected=0` is enforced, not just printed), fees were conserved per block, and the three
+nodes agreed on the tip.
+
+### Release build (`cargo test --release`): the real node numbers
+
+| Nominal offer | Relay | Offered TPS | Inclusion TPS | Fee-settled TPS | Window blocks (empty / ≥99% full) | Mean compute use | Inclusion p50 / p95 / max | Peak backlog (submitter) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1,000 | 100 ms | 1,021.1 | 989.5 | 971.5 | 51 (1 / 23) | 64% | 246 / 437 / 478 ms | 400 |
+| 1,500 | 100 ms | 1,519.2 | 1,455.9 | 1,429.2 | 52 (1 / 37) | 94% | 309 / 569 / 1,352 ms | 740 |
+| 1,500 | 500 ms (default) | 1,503.4 | 1,401.9 | 1,378.0 | 54 (2 / 44) | 90% | 667 / 1,225 / 2,459 ms | 1,349 |
+
+- At a 1,500 TPS offer the chain runs at its compute-mass ceiling: 37 of 52 window blocks are
+  at least 99% full and mean utilization is 94%. Inclusion (1,456 TPS) is about 96% of the
+  offer. The rest drains in the few blocks after the offer ends. The ~1,520 TPS ceiling is a
+  property of this transaction shape at 5 BPS, not a node bottleneck.
+- At a 1,000 TPS offer inclusion tracks the offer (99%) with headroom: most blocks are not full.
+
+### Debug build (`cargo test`, the profile CI uses)
+
+| Nominal offer | Relay | In flight | Offered TPS | Inclusion TPS | Window blocks (empty / ≥99% full) | Admission p50 | Inclusion p50 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1,000 | 100 ms | 32 | 446.1 | 443.0 | 112 (1 / 0) | 69 ms | 344 ms |
+| 1,500 | 100 ms | 32 | 498.0 | 493.8 | 151 (1 / 0) | 62 ms | 356 ms |
+| 1,000 | 500 ms | 32 | 479.8 | 466.0 | 103 (59 / 2) | 52 ms | 682 ms |
+| 1,000 | 100 ms | 128 | 484.2 | 473.9 | 105 (1 / 0) | 239 ms | 506 ms |
+
+- In the debug build the submitter could not offer more than about 450–500 TPS. Raising
+  in-flight RPC submissions from 32 to 128 left throughput flat and quadrupled admission
+  latency, so the limit is the debug node's RPC admission path, not the client. The release
+  build removes it (admission p50 9–11 ms).
+- **Consequence for CI:** the CI steps on this branch use the debug profile. They will
+  pass, but they measure about 450–500 TPS, not 1,000 or 1,500. They should not be read
+  as 1,000/1,500 TPS evidence unless the steps are changed to a release build.
+
+### Relay interval comparison
+
+- With the default 500 ms relay, transactions reach the miner in bursts. In the debug
+  1,000 TPS run, 59 of 103 window blocks were empty, and inclusion p50 was 682 ms against
+  344 ms at 100 ms.
+- At 1,500 TPS in release, 500 ms relay gave lower inclusion TPS (1,402 vs 1,456),
+  inclusion p50 667 ms vs 309 ms, and a peak submitter backlog of 1,349 vs 740.
+- The 100 ms setting cuts first-inclusion latency roughly in half under load. Inventory
+  message counts and bytes per node were **not** measured. The bandwidth cost in the section
+  above is still unquantified, so the production default stays 500 ms.
+
+### Harness change
+
+`KASCADE_SIMNET_THROUGHPUT_IN_FLIGHT` (1..=1024) overrides the per-wave in-flight
+submission count for the native signed throughput workloads. Unset keeps each workload's
+value. It was used for the 128 in-flight run above. No node or consensus code changed.
+
+### Not covered
+
+- Multiple hosts, real network latency, and mixed transaction shapes or fees.
+- A single run per configuration. No repeat runs, so no variance estimate.
+- CI confirmation. No GitHub Actions run of these steps exists yet.

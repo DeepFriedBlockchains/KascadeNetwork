@@ -1,0 +1,87 @@
+# Local runs 2026-12-10, cloud container, 4 vCPU Intel(R) Xeon(R) Processor @ 2.10GHz, 15 GiB RAM, rustc 1.97.0
+# Source: branch tip 47bc8a6 plus the KASCADE_SIMNET_THROUGHPUT_IN_FLIGHT harness override (uncommitted at run time; no node code change)
+# Full driver logs (gzip) kept outside the repo; sha256 of each uncompressed log below.
+
+## run=1000-r100
+sha256=8c5cd3da5ae05cfe4979ac52d6cfe3bd3c950f67b2420bcdc56833dfd29ca870
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 305.34s
+phase6_native_signed_throughput_config tx_relay_interval_ms=100
+phase6_native_signed_throughput_offer spends=10000 spends_per_wave=400 wave_interval_us=400000 nominal_offered_tps=1000.000 in_flight=32 fan_out=8 funding_coinbases=1250 block_bound=250 stop_when_drained=true
+phase6_native_signed_throughput_backlog_summary node=miner samples=222 peak=174 final=126
+phase6_native_signed_throughput_backlog_summary node=submitter samples=222 peak=245 final=126
+phase6_native_signed_throughput_backlog_summary node=follower samples=222 peak=165 final=47
+phase6_native_signed_throughput_accounting offered=10000 included=10000 unsettled=0 blocks=112 block_bound=250
+phase6_native_signed_throughput_summary blocks=112 submitted=10000 accepted=10000 settled=10000 rejected=0 fees=1651350000 measured_bps=4.920171 measured_submitted_tps=446.062371 measured_accepted_tps=445.554977 measured_inclusion_tps=442.943512 measured_fee_settlement_tps=440.209474 workload_start_to_last_inclusion_us=22576242 workload_start_to_last_fee_settlement_us=22716457 fee_settlement_us_p50_p95_max=Some([544093, 668589, 750236]) all_tip_observation_us=13086 tip=94975ce69d700927d6b8695f180df1ebf3f96c8fb3a0dcc647855ca4c320114a
+phase6_native_signed_throughput_window window_blocks=112 empty_blocks=1 full_blocks_ge_99pct=0 window_us=22575354 window_bps=4.961162 nominal_offered_tps=1000.000 offered_tps=446.080038 admission_tps=445.572604 inclusion_tps=442.960933 fee_settlement_tps=440.226681 admission_us_p50_p95_p99_max=Some([68980, 113237, 136873, 184288]) inclusion_us_p50_p95_p99_max=Some([344136, 475412, 529643, 581058]) fee_settlement_us_p50_p95_p99_max=Some([544093, 668589, 702428, 750236]) compute_utilization_mean_p50_p95_max=Some([0.29035714285714287, 0.282924, 0.409752, 0.55284]) rejected=0 fee_conserved=true tx_relay_interval_ms=100 in_flight=32
+
+## run=1500-r100
+sha256=ac6ef11443dbdeaa5753fb57af3423b5a089a5258951273745da0733c6f457e0
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 449.34s
+phase6_native_signed_throughput_config tx_relay_interval_ms=100
+phase6_native_signed_throughput_offer spends=15000 spends_per_wave=600 wave_interval_us=400000 nominal_offered_tps=1500.000 in_flight=32 fan_out=8 funding_coinbases=1875 block_bound=300 stop_when_drained=true
+phase6_native_signed_throughput_backlog_summary node=miner samples=298 peak=186 final=55
+phase6_native_signed_throughput_backlog_summary node=submitter samples=298 peak=233 final=55
+phase6_native_signed_throughput_backlog_summary node=follower samples=298 peak=149 final=0
+phase6_native_signed_throughput_accounting offered=15000 included=15000 unsettled=0 blocks=151 block_bound=300
+phase6_native_signed_throughput_summary blocks=151 submitted=15000 accepted=15000 settled=15000 rejected=0 fees=2477025000 measured_bps=4.940012 measured_submitted_tps=497.974146 measured_accepted_tps=496.912834 measured_inclusion_tps=493.775022 measured_fee_settlement_tps=490.765988 workload_start_to_last_inclusion_us=30378207 workload_start_to_last_fee_settlement_us=30564465 fee_settlement_us_p50_p95_max=Some([560189, 679883, 752665]) all_tip_observation_us=16956 tip=cf123b1c7a1422dba9b447b2e72ff6d79c0c34a373fbb743654482ce1d83e051
+phase6_native_signed_throughput_window window_blocks=151 empty_blocks=1 full_blocks_ge_99pct=0 window_us=30377276 window_bps=4.970821 nominal_offered_tps=1500.000 offered_tps=497.989536 admission_tps=496.928158 inclusion_tps=493.790154 fee_settlement_tps=490.780936 admission_us_p50_p95_p99_max=Some([62302, 104517, 121878, 154837]) inclusion_us_p50_p95_p99_max=Some([356387, 477905, 521363, 565919]) fee_settlement_us_p50_p95_p99_max=Some([560189, 679883, 712735, 752665]) compute_utilization_mean_p50_p95_max=Some([0.3230463576158941, 0.328452, 0.393492, 0.526824]) rejected=0 fee_conserved=true tx_relay_interval_ms=100 in_flight=32
+
+## run=1000-r500
+sha256=a73f7f54aad1306cf0c3cf7ad340b3a3ae5413d4ec743383dfb943a4a1afa89d
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 304.31s
+phase6_native_signed_throughput_config tx_relay_interval_ms=500
+phase6_native_signed_throughput_offer spends=10000 spends_per_wave=400 wave_interval_us=400000 nominal_offered_tps=1000.000 in_flight=32 fan_out=8 funding_coinbases=1250 block_bound=250 stop_when_drained=true
+phase6_native_signed_throughput_backlog_summary node=miner samples=161 peak=404 final=206
+phase6_native_signed_throughput_backlog_summary node=submitter samples=161 peak=622 final=206
+phase6_native_signed_throughput_backlog_summary node=follower samples=161 peak=404 final=0
+phase6_native_signed_throughput_accounting offered=10000 included=10000 unsettled=0 blocks=103 block_bound=250
+phase6_native_signed_throughput_summary blocks=103 submitted=10000 accepted=10000 settled=10000 rejected=0 fees=1651350000 measured_bps=4.756248 measured_submitted_tps=479.803739 measured_accepted_tps=476.890290 measured_inclusion_tps=465.953510 measured_fee_settlement_tps=464.369916 workload_start_to_last_inclusion_us=21461368 workload_start_to_last_fee_settlement_us=21534556 fee_settlement_us_p50_p95_max=Some([766178, 1085506, 1528003]) all_tip_observation_us=21731 tip=d378114842b6ebdbcc907237ed21c72b49dbd54fdd48a0213104f607e84c8f53
+phase6_native_signed_throughput_window window_blocks=103 empty_blocks=59 full_blocks_ge_99pct=2 window_us=21460380 window_bps=4.799542 nominal_offered_tps=1000.000 offered_tps=479.826489 admission_tps=476.912764 inclusion_tps=465.974965 fee_settlement_tps=464.391225 admission_us_p50_p95_p99_max=Some([51918, 147323, 183407, 242143]) inclusion_us_p50_p95_p99_max=Some([682413, 999845, 1208722, 1464604]) fee_settlement_us_p50_p95_p99_max=Some([766178, 1085506, 1396843, 1528003]) compute_utilization_mean_p50_p95_max=Some([0.31572815533980586, 0.0, 0.917064, 0.998364]) rejected=0 fee_conserved=true tx_relay_interval_ms=500 in_flight=32
+
+## run=1000-r100-if128
+sha256=475ef96299aa93d8ed8c285560e61511fc248e832cc53d579abf43b2cb648f52
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 304.65s
+phase6_native_signed_throughput_config tx_relay_interval_ms=100
+phase6_native_signed_throughput_offer spends=10000 spends_per_wave=400 wave_interval_us=400000 nominal_offered_tps=1000.000 in_flight=128 fan_out=8 funding_coinbases=1250 block_bound=250 stop_when_drained=true
+phase6_native_signed_throughput_backlog_summary node=miner samples=206 peak=184 final=76
+phase6_native_signed_throughput_backlog_summary node=submitter samples=206 peak=222 final=76
+phase6_native_signed_throughput_backlog_summary node=follower samples=206 peak=156 final=76
+phase6_native_signed_throughput_accounting offered=10000 included=10000 unsettled=0 blocks=105 block_bound=250
+phase6_native_signed_throughput_summary blocks=105 submitted=10000 accepted=10000 settled=10000 rejected=0 fees=1651350000 measured_bps=4.932034 measured_submitted_tps=484.164703 measured_accepted_tps=479.209249 measured_inclusion_tps=473.852446 measured_fee_settlement_tps=470.587731 workload_start_to_last_inclusion_us=21103615 workload_start_to_last_fee_settlement_us=21250022 fee_settlement_us_p50_p95_max=Some([703468, 831757, 943242]) all_tip_observation_us=14256 tip=ad513d17befafb902b20aa79c23d67eee2de05b65ffc5090f8f8f0469b32afc4
+phase6_native_signed_throughput_window window_blocks=105 empty_blocks=1 full_blocks_ge_99pct=0 window_us=21102487 window_bps=4.975717 nominal_offered_tps=1000.000 offered_tps=484.191144 admission_tps=479.235152 inclusion_tps=473.877773 fee_settlement_tps=470.612710 admission_us_p50_p95_p99_max=Some([238755, 314685, 342562, 386710]) inclusion_us_p50_p95_p99_max=Some([506228, 625051, 665886, 734032]) fee_settlement_us_p50_p95_p99_max=Some([703468, 831757, 885767, 943242]) compute_utilization_mean_p50_p95_max=Some([0.3097142857142856, 0.3252, 0.383736, 0.432516]) rejected=0 fee_conserved=true tx_relay_interval_ms=100 in_flight=128
+
+## run=rel-1000-r100
+sha256=45675535b977e0f98ff005a87a83c0902a7e315b4941d2b554d8f15b1558b535
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 280.87s
+phase6_native_signed_throughput_config tx_relay_interval_ms=100
+phase6_native_signed_throughput_offer spends=10000 spends_per_wave=400 wave_interval_us=400000 nominal_offered_tps=1000.000 in_flight=32 fan_out=8 funding_coinbases=1250 block_bound=250 stop_when_drained=true
+phase6_native_signed_throughput_backlog_summary node=miner samples=156 peak=399 final=92
+phase6_native_signed_throughput_backlog_summary node=submitter samples=156 peak=400 final=92
+phase6_native_signed_throughput_backlog_summary node=follower samples=156 peak=399 final=92
+phase6_native_signed_throughput_accounting offered=10000 included=10000 unsettled=0 blocks=51 block_bound=250
+phase6_native_signed_throughput_summary blocks=51 submitted=10000 accepted=10000 settled=10000 rejected=0 fees=1651350000 measured_bps=4.950122 measured_submitted_tps=1021.029312 measured_accepted_tps=1019.998771 measured_inclusion_tps=989.467643 measured_fee_settlement_tps=971.463513 workload_start_to_last_inclusion_us=10106444 workload_start_to_last_fee_settlement_us=10293747 fee_settlement_us_p50_p95_max=Some([424806, 660539, 700081]) all_tip_observation_us=4085 tip=ad9b95b35f989b2ce0397c7e06fd5b4dd1dd239fb0f9fa0a610f1da589f1f7b1
+phase6_native_signed_throughput_window window_blocks=51 empty_blocks=1 full_blocks_ge_99pct=23 window_us=10106084 window_bps=5.046465 nominal_offered_tps=1000.000 offered_tps=1021.066815 admission_tps=1020.036198 inclusion_tps=989.502863 fee_settlement_tps=971.497462 admission_us_p50_p95_p99_max=Some([8721, 25689, 32363, 44667]) inclusion_us_p50_p95_p99_max=Some([245889, 437050, 463221, 477753]) fee_settlement_us_p50_p95_p99_max=Some([424806, 660539, 688490, 700081]) compute_utilization_mean_p50_p95_max=Some([0.6376470588235292, 0.435768, 0.998364, 0.998364]) rejected=0 fee_conserved=true tx_relay_interval_ms=100 in_flight=32
+
+## run=rel-1500-r100
+sha256=a49a8ae05d92ce02b7eede6f0869263f0847a7a50b8b30deb3cf6e4546f8d9a5
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 411.88s
+phase6_native_signed_throughput_config tx_relay_interval_ms=100
+phase6_native_signed_throughput_offer spends=15000 spends_per_wave=600 wave_interval_us=400000 nominal_offered_tps=1500.000 in_flight=32 fan_out=8 funding_coinbases=1875 block_bound=300 stop_when_drained=true
+phase6_native_signed_throughput_backlog_summary node=miner samples=139 peak=572 final=72
+phase6_native_signed_throughput_backlog_summary node=submitter samples=139 peak=740 final=72
+phase6_native_signed_throughput_backlog_summary node=follower samples=139 peak=473 final=72
+phase6_native_signed_throughput_accounting offered=15000 included=15000 unsettled=0 blocks=52 block_bound=300
+phase6_native_signed_throughput_summary blocks=52 submitted=15000 accepted=15000 settled=15000 rejected=0 fees=2477025000 measured_bps=4.954312 measured_submitted_tps=1519.164668 measured_accepted_tps=1518.756913 measured_inclusion_tps=1455.818420 measured_fee_settlement_tps=1429.115104 workload_start_to_last_inclusion_us=10303482 workload_start_to_last_fee_settlement_us=10496005 fee_settlement_us_p50_p95_max=Some([514095, 763712, 1537458]) all_tip_observation_us=5888 tip=d50e158571665d27a6cf20b7134104699e5c2091524241386f4e363d36e680ae
+phase6_native_signed_throughput_window window_blocks=52 empty_blocks=1 full_blocks_ge_99pct=37 window_us=10303185 window_bps=5.046983 nominal_offered_tps=1500.000 offered_tps=1519.210421 admission_tps=1518.802641 inclusion_tps=1455.860437 fee_settlement_tps=1429.155594 admission_us_p50_p95_p99_max=Some([11129, 44939, 56905, 71256]) inclusion_us_p50_p95_p99_max=Some([308738, 569182, 712924, 1351620]) fee_settlement_us_p50_p95_p99_max=Some([514095, 763712, 913891, 1537458]) compute_utilization_mean_p50_p95_max=Some([0.9380769230769235, 0.998364, 0.998364, 0.998364]) rejected=0 fee_conserved=true tx_relay_interval_ms=100 in_flight=32
+
+## run=rel-1500-r500
+sha256=c5d253d6114bc6dd69b6f73c25aabac30058cbb4a067fd2943f1c491dcedfedd
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 412.55s
+phase6_native_signed_throughput_config tx_relay_interval_ms=500
+phase6_native_signed_throughput_offer spends=15000 spends_per_wave=600 wave_interval_us=400000 nominal_offered_tps=1500.000 in_flight=32 fan_out=8 funding_coinbases=1875 block_bound=300 stop_when_drained=true
+phase6_native_signed_throughput_backlog_summary node=miner samples=118 peak=1065 final=114
+phase6_native_signed_throughput_backlog_summary node=submitter samples=118 peak=1349 final=114
+phase6_native_signed_throughput_backlog_summary node=follower samples=118 peak=1012 final=114
+phase6_native_signed_throughput_accounting offered=15000 included=15000 unsettled=0 blocks=54 block_bound=300
+phase6_native_signed_throughput_summary blocks=54 submitted=15000 accepted=15000 settled=15000 rejected=0 fees=2477025000 measured_bps=4.956871 measured_submitted_tps=1503.278784 measured_accepted_tps=1502.390836 measured_inclusion_tps=1401.772397 measured_fee_settlement_tps=1377.932081 workload_start_to_last_inclusion_us=10700738 workload_start_to_last_fee_settlement_us=10885877 fee_settlement_us_p50_p95_max=Some([870519, 1424499, 2648837]) all_tip_observation_us=3907 tip=b9268a3d5d2b1e1b13e82a74a5e64d5486df93ce3c13013f2e724f839827c164
+phase6_native_signed_throughput_window window_blocks=54 empty_blocks=2 full_blocks_ge_99pct=44 window_us=10700131 window_bps=5.046667 nominal_offered_tps=1500.000 offered_tps=1503.370210 admission_tps=1502.482154 inclusion_tps=1401.851893 fee_settlement_tps=1378.008896 admission_us_p50_p95_p99_max=Some([8616, 57954, 78792, 100578]) inclusion_us_p50_p95_p99_max=Some([666998, 1225251, 1563364, 2458606]) fee_settlement_us_p50_p95_p99_max=Some([870519, 1424499, 1763657, 2648837]) compute_utilization_mean_p50_p95_max=Some([0.9033333333333338, 0.998364, 0.998364, 0.998364]) rejected=0 fee_conserved=true tx_relay_interval_ms=500 in_flight=32
