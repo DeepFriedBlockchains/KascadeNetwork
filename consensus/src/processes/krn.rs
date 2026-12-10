@@ -181,10 +181,53 @@ pub enum KrnError {
     NonCanonicalEligibleSet,
     TooManyEligible,
     EmptyEligibleSet,
+    /// A deadline (`score + duration`) does not fit in a `u64` DAA score.
+    ScoreOverflow,
+    /// A persisted registry encoding is malformed or violates a registry invariant.
+    BadEncoding(&'static str),
+}
+
+/// `base + duration` as a deadline; `None` means the deadline is unreachable (overflow).
+fn deadline(base: u64, duration: u64) -> Option<u64> {
+    base.checked_add(duration)
+}
+
+/// Whether an optional deadline has been reached at `daa`. Unreachable deadlines never fire.
+fn due(deadline: Option<u64>, daa: u64) -> bool {
+    deadline.is_some_and(|d| d <= daa)
+}
+
+/// One KRN-relevant event carried by a block. All events of a block share the block's DAA
+/// score and are applied in the canonical order of [`KrnEvent::canonical_key`], so the result
+/// never depends on the order in which a miner placed them (replay determinism).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KrnEvent {
+    Register { outpoint: Outpoint, collateral: u64, service_key: [u8; 32], reward_script: Vec<u8> },
+    Heartbeat { id: KrnId, service_key: [u8; 32] },
+    Unbond { id: KrnId },
+}
+
+impl KrnEvent {
+    /// Total order over events: registrations, then heartbeats, then unbonds; within a kind,
+    /// byte-wise by KRN id, then by the remaining fields. MODEL PROPOSAL: the consensus
+    /// intra-block order is not yet an owner decision.
+    pub fn canonical_key(&self) -> (u8, KrnId, Vec<u8>) {
+        match self {
+            KrnEvent::Register { outpoint, collateral, service_key, reward_script } => {
+                let mut rest = Vec::with_capacity(8 + 32 + reward_script.len());
+                rest.extend_from_slice(&collateral.to_be_bytes());
+                rest.extend_from_slice(service_key);
+                rest.extend_from_slice(reward_script);
+                (0, krn_id(outpoint), rest)
+            }
+            KrnEvent::Heartbeat { id, service_key } => (1, *id, service_key.to_vec()),
+            KrnEvent::Unbond { id } => (2, *id, Vec::new()),
+        }
+    }
 }
 
 /// Deterministic KRN registry driven by events in non-decreasing DAA order.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KrnRegistry {
     params: KrnParams,
     now: u64,
@@ -231,27 +274,34 @@ impl KrnRegistry {
                 }
                 KrnState::Qualifying { streak_start: Some(start) } => {
                     // Lapse: gap since the last heartbeat exceeds grace. Ties go to the lapse.
-                    let lapse = r.last_heartbeat.expect("streak implies heartbeat") + p.grace + 1;
-                    let qualified = start + p.qualification;
-                    if lapse <= daa && lapse <= qualified {
+                    let last = r.last_heartbeat.expect("streak implies heartbeat");
+                    let lapse = deadline(last, p.grace).and_then(|d| deadline(d, 1));
+                    let qualified = deadline(start, p.qualification);
+                    // `None` (overflow) is later than every reachable score.
+                    let lapse_first = match (lapse, qualified) {
+                        (Some(l), Some(q)) => l <= q,
+                        (Some(_), None) => true,
+                        (None, _) => false,
+                    };
+                    if due(lapse, daa) && lapse_first {
                         r.state = KrnState::Qualifying { streak_start: None };
-                    } else if qualified <= daa {
-                        r.state = KrnState::Qualified { since: qualified };
+                    } else if let Some(q) = qualified.filter(|&q| q <= daa) {
+                        r.state = KrnState::Qualified { since: q };
                     } else {
                         return;
                     }
                 }
                 KrnState::Qualifying { streak_start: None } => {
                     let seen = r.last_seen().expect("activated");
-                    if seen + p.abandonment <= daa {
+                    if due(deadline(seen, p.abandonment), daa) {
                         r.state = KrnState::Abandoned;
                     } else {
                         return;
                     }
                 }
                 KrnState::Qualified { .. } => {
-                    let lapse = r.last_heartbeat.expect("qualified implies heartbeat") + p.grace + 1;
-                    if lapse <= daa {
+                    let last = r.last_heartbeat.expect("qualified implies heartbeat");
+                    if due(deadline(last, p.grace).and_then(|d| deadline(d, 1)), daa) {
                         // K-4: exceeding grace restarts qualification.
                         r.state = KrnState::Qualifying { streak_start: None };
                     } else {
@@ -277,6 +327,7 @@ impl KrnRegistry {
         if collateral != KRN_COLLATERAL_KAZMI {
             return Err(KrnError::CollateralMismatch { expected: KRN_COLLATERAL_KAZMI, got: collateral });
         }
+        let until = deadline(daa, self.params.activation).ok_or(KrnError::ScoreOverflow)?;
         let id = krn_id(outpoint);
         // Ids are permanent: one collateral outpoint can back at most one position, ever.
         if self.records.contains_key(&id) {
@@ -293,7 +344,7 @@ impl KrnRegistry {
                 collateral,
                 service_key,
                 reward_script,
-                state: KrnState::Activating { until: daa + self.params.activation },
+                state: KrnState::Activating { until },
                 last_heartbeat: None,
                 activated_at: None,
                 queue_seq,
@@ -348,7 +399,8 @@ impl KrnRegistry {
         match r.state {
             KrnState::Unbonding { .. } | KrnState::Released => Err(KrnError::NotBonded),
             _ => {
-                r.state = KrnState::Unbonding { release_at: daa + unbonding };
+                let release_at = deadline(daa, unbonding).ok_or(KrnError::ScoreOverflow)?;
+                r.state = KrnState::Unbonding { release_at };
                 Ok(())
             }
         }
@@ -384,6 +436,208 @@ impl KrnRegistry {
     /// Qualified KRNs beyond the cap, in promotion order.
     pub fn waiting_queue(&self) -> Vec<KrnId> {
         self.qualified_in_priority_order().into_iter().skip(MAX_ELIGIBLE_KRNS).map(|r| r.id).collect()
+    }
+
+    /// Apply every KRN event of one block at the block's DAA score, in canonical order.
+    ///
+    /// Returns one result per event, in canonical order. A rejected event changes nothing; the
+    /// accepted events of the block are still applied. (Whether a block carrying a rejected KRN
+    /// event is itself invalid is a consensus-wiring decision outside this model.)
+    pub fn apply_block(&mut self, daa: u64, events: &[KrnEvent]) -> Result<Vec<Result<(), KrnError>>, KrnError> {
+        self.advance(daa)?;
+        let mut ordered: Vec<&KrnEvent> = events.iter().collect();
+        ordered.sort_by_cached_key(|e| e.canonical_key());
+        Ok(ordered
+            .into_iter()
+            .map(|e| match e {
+                KrnEvent::Register { outpoint, collateral, service_key, reward_script } => {
+                    self.register(daa, outpoint, *collateral, *service_key, reward_script.clone()).map(|_| ())
+                }
+                KrnEvent::Heartbeat { id, service_key } => self.heartbeat(daa, id, service_key),
+                KrnEvent::Unbond { id } => self.request_unbond(daa, id),
+            })
+            .collect())
+    }
+
+    /// Check every structural invariant the state machine relies on. Holds after every
+    /// accepted or rejected operation; [`KrnRegistry::decode`] enforces it on untrusted bytes.
+    pub fn check_invariants(&self) -> Result<(), KrnError> {
+        let bad = KrnError::BadEncoding;
+        let mut keys = std::collections::BTreeSet::new();
+        let mut seqs = std::collections::BTreeSet::new();
+        for (k, r) in &self.records {
+            if *k != r.id {
+                return Err(bad("record key differs from id"));
+            }
+            if r.collateral != KRN_COLLATERAL_KAZMI {
+                return Err(bad("collateral is not exactly 30,000 KCADE"));
+            }
+            if r.queue_seq >= self.next_queue_seq || !seqs.insert(r.queue_seq) {
+                return Err(bad("queue sequence out of range or duplicated"));
+            }
+            if r.state != KrnState::Released && !keys.insert(r.service_key) {
+                return Err(bad("service key shared by two bonded KRNs"));
+            }
+            if r.last_heartbeat.is_some_and(|h| h > self.now) || r.activated_at.is_some_and(|a| a > self.now) {
+                return Err(bad("record timestamp is in the future"));
+            }
+            match r.state {
+                KrnState::Activating { until } => {
+                    if until <= self.now || r.last_heartbeat.is_some() || r.activated_at.is_some() {
+                        return Err(bad("activating record is inconsistent"));
+                    }
+                }
+                KrnState::Qualifying { streak_start: Some(start) } => {
+                    if r.activated_at.is_none() || r.last_heartbeat.is_none_or(|h| h < start) || start > self.now {
+                        return Err(bad("qualifying streak is inconsistent"));
+                    }
+                }
+                KrnState::Qualifying { streak_start: None } | KrnState::Abandoned => {
+                    if r.activated_at.is_none() {
+                        return Err(bad("post-activation record has no activation score"));
+                    }
+                }
+                KrnState::Qualified { since } => {
+                    if r.activated_at.is_none() || r.last_heartbeat.is_none() || since > self.now {
+                        return Err(bad("qualified record is inconsistent"));
+                    }
+                }
+                KrnState::Unbonding { release_at } => {
+                    if release_at <= self.now {
+                        return Err(bad("unbonding record is past its release score"));
+                    }
+                }
+                KrnState::Released => {}
+            }
+        }
+        // Every due timeout must already have been applied at `now`.
+        let mut copy = self.clone();
+        copy.advance(self.now)?;
+        if copy.records != self.records {
+            return Err(bad("record has an unapplied timeout"));
+        }
+        Ok(())
+    }
+
+    /// Canonical byte encoding of the full registry (restart / per-block persistence model).
+    /// MODEL FORMAT ONLY: not an approved consensus or storage format. Little-endian integers;
+    /// records in ascending id order; parameters are not encoded and must be supplied on decode.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.push(REGISTRY_ENCODING_VERSION);
+        out.extend_from_slice(&self.now.to_le_bytes());
+        out.extend_from_slice(&self.next_queue_seq.to_le_bytes());
+        out.extend_from_slice(&(self.records.len() as u32).to_le_bytes());
+        for r in self.records.values() {
+            out.extend_from_slice(&r.id);
+            out.extend_from_slice(&r.collateral.to_le_bytes());
+            out.extend_from_slice(&r.service_key);
+            out.extend_from_slice(&(r.reward_script.len() as u32).to_le_bytes());
+            out.extend_from_slice(&r.reward_script);
+            let (tag, a): (u8, Option<u64>) = match r.state {
+                KrnState::Activating { until } => (0, Some(until)),
+                KrnState::Qualifying { streak_start } => (if streak_start.is_some() { 1 } else { 2 }, streak_start),
+                KrnState::Qualified { since } => (3, Some(since)),
+                KrnState::Abandoned => (4, None),
+                KrnState::Unbonding { release_at } => (5, Some(release_at)),
+                KrnState::Released => (6, None),
+            };
+            out.push(tag);
+            if let Some(a) = a {
+                out.extend_from_slice(&a.to_le_bytes());
+            }
+            for opt in [r.last_heartbeat, r.activated_at] {
+                match opt {
+                    None => out.push(0),
+                    Some(v) => {
+                        out.push(1);
+                        out.extend_from_slice(&v.to_le_bytes());
+                    }
+                }
+            }
+            out.extend_from_slice(&r.queue_seq.to_le_bytes());
+        }
+        out
+    }
+
+    /// Strict inverse of [`KrnRegistry::encode`]: rejects unknown versions or tags, truncation,
+    /// trailing bytes, non-ascending ids and any state violating [`KrnRegistry::check_invariants`].
+    pub fn decode(params: KrnParams, bytes: &[u8]) -> Result<Self, KrnError> {
+        let mut c = Cursor { b: bytes };
+        if c.u8()? != REGISTRY_ENCODING_VERSION {
+            return Err(KrnError::BadEncoding("unknown encoding version"));
+        }
+        let now = c.u64()?;
+        let next_queue_seq = c.u64()?;
+        let n = c.u32()? as usize;
+        let mut records = BTreeMap::new();
+        let mut prev: Option<KrnId> = None;
+        for _ in 0..n {
+            let id: KrnId = c.take(32)?.try_into().unwrap();
+            if prev.is_some_and(|p| p >= id) {
+                return Err(KrnError::BadEncoding("record ids not strictly ascending"));
+            }
+            prev = Some(id);
+            let collateral = c.u64()?;
+            let service_key: [u8; 32] = c.take(32)?.try_into().unwrap();
+            let len = c.u32()? as usize;
+            let reward_script = c.take(len)?.to_vec();
+            let state = match c.u8()? {
+                0 => KrnState::Activating { until: c.u64()? },
+                1 => KrnState::Qualifying { streak_start: Some(c.u64()?) },
+                2 => KrnState::Qualifying { streak_start: None },
+                3 => KrnState::Qualified { since: c.u64()? },
+                4 => KrnState::Abandoned,
+                5 => KrnState::Unbonding { release_at: c.u64()? },
+                6 => KrnState::Released,
+                _ => return Err(KrnError::BadEncoding("unknown state tag")),
+            };
+            let mut opt = || -> Result<Option<u64>, KrnError> {
+                match c.u8()? {
+                    0 => Ok(None),
+                    1 => Ok(Some(c.u64()?)),
+                    _ => Err(KrnError::BadEncoding("bad option tag")),
+                }
+            };
+            let last_heartbeat = opt()?;
+            let activated_at = opt()?;
+            let queue_seq = c.u64()?;
+            records
+                .insert(id, KrnRecord { id, collateral, service_key, reward_script, state, last_heartbeat, activated_at, queue_seq });
+        }
+        if !c.b.is_empty() {
+            return Err(KrnError::BadEncoding("trailing bytes"));
+        }
+        let reg = Self { params, now, next_queue_seq, records };
+        reg.check_invariants()?;
+        Ok(reg)
+    }
+}
+
+/// Version byte of the model registry encoding.
+pub const REGISTRY_ENCODING_VERSION: u8 = 0;
+
+struct Cursor<'a> {
+    b: &'a [u8],
+}
+
+impl<'a> Cursor<'a> {
+    fn take(&mut self, n: usize) -> Result<&'a [u8], KrnError> {
+        if self.b.len() < n {
+            return Err(KrnError::BadEncoding("truncated"));
+        }
+        let (h, t) = self.b.split_at(n);
+        self.b = t;
+        Ok(h)
+    }
+    fn u8(&mut self) -> Result<u8, KrnError> {
+        Ok(self.take(1)?[0])
+    }
+    fn u32(&mut self) -> Result<u32, KrnError> {
+        Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()))
+    }
+    fn u64(&mut self) -> Result<u64, KrnError> {
+        Ok(u64::from_le_bytes(self.take(8)?.try_into().unwrap()))
     }
 }
 
@@ -441,6 +695,30 @@ pub fn krn_reward_state(
     }
     let winner = select_index(seed, eligible.len() as u64) as usize;
     Ok((KrnRewardState::Eligible(eligible[winner].1.clone()), true))
+}
+
+/// Reward states for `count` consecutive reward units starting at `first_unit`, as paid by one
+/// chain block under the M-7 proposal (#176: a chain block pays each blue of its mergeset, and
+/// the `i`-th paid blue owns unit `first_unit + i`). Each unit draws its own winner from
+/// `seed_for(unit)`; seed derivation (K-7 / E1) is not decided and is supplied by the caller.
+/// The Standard Mode flag is threaded through the units in order, so the result equals applying
+/// [`krn_reward_state`] one unit at a time. Returns the per-unit states and the flag after the
+/// last unit.
+pub fn krn_reward_states_for_units(
+    first_unit: u64,
+    count: u64,
+    mut standard_mode_entered: bool,
+    eligible: &[(KrnId, Vec<u8>)],
+    seed_for: &dyn Fn(u64) -> [u8; 32],
+) -> Result<(Vec<KrnRewardState>, bool), KrnError> {
+    let mut states = Vec::with_capacity(count.min(1 << 16) as usize);
+    for i in 0..count {
+        let unit = first_unit.checked_add(i).ok_or(KrnError::ScoreOverflow)?;
+        let (st, entered) = krn_reward_state(unit, standard_mode_entered, eligible, &seed_for(unit))?;
+        standard_mode_entered = entered;
+        states.push(st);
+    }
+    Ok((states, standard_mode_entered))
 }
 
 #[cfg(test)]
@@ -896,6 +1174,601 @@ mod tests {
         let (st, entered) = krn_reward_state(5_000, false, &e, &splitmix_seed(3)).unwrap();
         assert!(entered);
         assert!(matches!(st, KrnRewardState::Eligible(ref s) if s.len() == 1));
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Continuation tests (2026-12-10 restart): overflow, block application, replay, restart,
+    // decoding, uptime, queue, fairness, unit attribution and adversarial identity.
+    // ---------------------------------------------------------------------------------------
+
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+        fn below(&mut self, n: u64) -> u64 {
+            self.next() % n
+        }
+    }
+
+    fn ev_reg(n: u32) -> KrnEvent {
+        KrnEvent::Register { outpoint: op(n), collateral: KRN_COLLATERAL_KAZMI, service_key: key(n), reward_script: vec![n as u8] }
+    }
+    fn ev_beat(n: u32) -> KrnEvent {
+        KrnEvent::Heartbeat { id: krn_id(&op(n)), service_key: key(n) }
+    }
+
+    /// Random block schedule over `ids` KRN slots. Includes invalid events (wrong collateral,
+    /// wrong key, unknown id, duplicate registration, double heartbeat) on purpose.
+    fn random_blocks(seed: u64, ids: u32, blocks: usize) -> Vec<(u64, Vec<KrnEvent>)> {
+        let mut rng = Rng(seed);
+        let mut t = 0u64;
+        let mut out = Vec::new();
+        for _ in 0..blocks {
+            t += rng.below(2 * H);
+            let mut evs = Vec::new();
+            for _ in 0..rng.below(6) {
+                let n = rng.below(ids as u64) as u32;
+                evs.push(match rng.below(20) {
+                    0..=1 => ev_reg(n),
+                    2 => KrnEvent::Register {
+                        outpoint: op(n),
+                        collateral: KRN_COLLATERAL_KAZMI - 1,
+                        service_key: key(n),
+                        reward_script: vec![],
+                    },
+                    3 => KrnEvent::Register {
+                        outpoint: op(n),
+                        collateral: KRN_COLLATERAL_KAZMI,
+                        service_key: key(n + 1),
+                        reward_script: vec![],
+                    },
+                    4 => KrnEvent::Unbond { id: krn_id(&op(n)) },
+                    5 => KrnEvent::Heartbeat { id: krn_id(&op(n)), service_key: key(n + 1) },
+                    6 => KrnEvent::Heartbeat { id: [0xee; 32], service_key: key(n) },
+                    _ => ev_beat(n),
+                });
+            }
+            out.push((t, evs));
+        }
+        out
+    }
+
+    fn replay(blocks: &[(u64, Vec<KrnEvent>)]) -> KrnRegistry {
+        let mut r = KrnRegistry::new(P);
+        for (t, evs) in blocks {
+            r.apply_block(*t, evs).unwrap();
+        }
+        r
+    }
+
+    #[test]
+    fn krn_overflowing_scores_fail_closed_without_panicking() {
+        let mut r = KrnRegistry::new(P);
+        assert_eq!(r.register(u64::MAX - 1, &op(1), KRN_COLLATERAL_KAZMI, key(1), vec![]), Err(KrnError::ScoreOverflow));
+        assert!(r.get(&krn_id(&op(1))).is_none(), "rejected registration leaves no record");
+        // Activation ends exactly at u64::MAX; every later deadline is unreachable.
+        let mut r = KrnRegistry::new(P);
+        let id = r.register(u64::MAX - P.activation, &op(2), KRN_COLLATERAL_KAZMI, key(2), vec![]).unwrap();
+        r.advance(u64::MAX).unwrap();
+        assert_eq!(state(&r, &id), KrnState::Qualifying { streak_start: None });
+        r.heartbeat(u64::MAX, &id, &key(2)).unwrap();
+        r.advance(u64::MAX).unwrap();
+        assert_eq!(state(&r, &id), KrnState::Qualifying { streak_start: Some(u64::MAX) });
+        assert_eq!(r.request_unbond(u64::MAX, &id), Err(KrnError::ScoreOverflow));
+        assert_eq!(state(&r, &id), KrnState::Qualifying { streak_start: Some(u64::MAX) });
+        r.check_invariants().unwrap();
+        // Lapse deadline overflowing (last + grace + 1 > MAX) never fires, and does not let
+        // a qualification deadline that does fit be skipped.
+        let mut r = KrnRegistry::new(P);
+        let id = reg(&mut r, 0, 3);
+        let start = u64::MAX - P.qualification;
+        r.heartbeat(start, &id, &key(3)).unwrap();
+        // Long silence is a lapse even near the top of the range.
+        r.advance(start + P.grace + 1).unwrap();
+        assert_eq!(state(&r, &id), KrnState::Qualifying { streak_start: None });
+    }
+
+    #[test]
+    fn krn_apply_block_is_independent_of_event_order() {
+        for seed in 1..=40u64 {
+            let blocks = random_blocks(seed * 7919, 12, 120);
+            let mut fwd = KrnRegistry::new(P);
+            let mut rev = KrnRegistry::new(P);
+            let mut rot = KrnRegistry::new(P);
+            for (t, evs) in &blocks {
+                let a = fwd.apply_block(*t, evs).unwrap();
+                let mut r2 = evs.clone();
+                r2.reverse();
+                let b = rev.apply_block(*t, &r2).unwrap();
+                let mut r3 = evs.clone();
+                if !r3.is_empty() {
+                    let k = (*t as usize) % r3.len();
+                    r3.rotate_left(k);
+                }
+                let c = rot.apply_block(*t, &r3).unwrap();
+                assert_eq!(a, b);
+                assert_eq!(a, c);
+                assert_eq!(fwd, rev);
+                assert_eq!(fwd, rot);
+            }
+            assert_eq!(fwd.encode(), rev.encode());
+        }
+    }
+
+    #[test]
+    fn krn_conflicting_registrations_in_one_block_resolve_canonically() {
+        // Same collateral outpoint, two different service keys in one block: the canonical
+        // order decides, not the miner's placement.
+        let a = KrnEvent::Register { outpoint: op(5), collateral: KRN_COLLATERAL_KAZMI, service_key: key(9), reward_script: vec![9] };
+        let b = KrnEvent::Register { outpoint: op(5), collateral: KRN_COLLATERAL_KAZMI, service_key: key(8), reward_script: vec![8] };
+        let mut r1 = KrnRegistry::new(P);
+        let mut r2 = KrnRegistry::new(P);
+        let res1 = r1.apply_block(10, &[a.clone(), b.clone()]).unwrap();
+        let res2 = r2.apply_block(10, &[b, a]).unwrap();
+        assert_eq!(res1, vec![Ok(()), Err(KrnError::DuplicateId)]);
+        assert_eq!(res1, res2);
+        assert_eq!(r1, r2);
+        // key(8) < key(9) byte-wise, so the key(8) registration wins.
+        assert_eq!(r1.get(&krn_id(&op(5))).unwrap().service_key, key(8));
+    }
+
+    #[test]
+    fn krn_abandoned_requalification_queue_order_is_canonical_within_a_block() {
+        // Two abandoned KRNs heartbeat in the same block; their new queue positions follow
+        // id order whatever the event order.
+        let mut base = KrnRegistry::new(P);
+        base.apply_block(0, &[ev_reg(1), ev_reg(2)]).unwrap();
+        base.advance(48 * H).unwrap();
+        let mut x = base.clone();
+        let mut y = base.clone();
+        x.apply_block(48 * H, &[ev_beat(1), ev_beat(2)]).unwrap();
+        y.apply_block(48 * H, &[ev_beat(2), ev_beat(1)]).unwrap();
+        assert_eq!(x, y);
+    }
+
+    #[test]
+    fn krn_reorg_to_competing_branch_equals_fresh_replay() {
+        for seed in 1..=20u64 {
+            let prefix = random_blocks(seed, 10, 80);
+            let fork_t = prefix.last().unwrap().0;
+            let shift = |bs: Vec<(u64, Vec<KrnEvent>)>| bs.into_iter().map(|(t, e)| (t + fork_t + 1, e)).collect::<Vec<_>>();
+            let branch_a = shift(random_blocks(seed ^ 0xaaaa, 10, 60));
+            let branch_b = shift(random_blocks(seed ^ 0xbbbb, 10, 60));
+
+            let at_fork = replay(&prefix);
+            let stored_fork = at_fork.encode();
+            let mut live = at_fork.clone();
+            for (t, evs) in &branch_a {
+                live.apply_block(*t, evs).unwrap();
+            }
+            let a_tip = live.clone();
+            // Reorg: restore the fork-point state from its persisted bytes and apply B.
+            let mut reorged = KrnRegistry::decode(P, &stored_fork).unwrap();
+            for (t, evs) in &branch_b {
+                reorged.apply_block(*t, evs).unwrap();
+            }
+            let fresh_b = replay(&[prefix.clone(), branch_b.clone()].concat());
+            assert_eq!(reorged, fresh_b);
+            assert_eq!(reorged.encode(), fresh_b.encode());
+            // Reorg back to A reproduces the earlier A tip exactly.
+            let mut back = KrnRegistry::decode(P, &stored_fork).unwrap();
+            for (t, evs) in &branch_a {
+                back.apply_block(*t, evs).unwrap();
+            }
+            assert_eq!(back, a_tip);
+        }
+    }
+
+    #[test]
+    fn krn_restart_at_every_block_matches_uninterrupted_run() {
+        let blocks = random_blocks(0x5eed, 16, 400);
+        let mut restarted = KrnRegistry::new(P);
+        for (t, evs) in &blocks {
+            restarted.apply_block(*t, evs).unwrap();
+            let bytes = restarted.encode();
+            restarted = KrnRegistry::decode(P, &bytes).unwrap();
+            assert_eq!(restarted.encode(), bytes, "encoding is canonical");
+        }
+        assert_eq!(restarted, replay(&blocks));
+    }
+
+    #[test]
+    fn krn_invariants_hold_under_random_schedules() {
+        for seed in 1..=30u64 {
+            let mut r = KrnRegistry::new(P);
+            for (t, evs) in random_blocks(seed * 104_729, 24, 300) {
+                r.apply_block(t, &evs).unwrap();
+                r.check_invariants().unwrap();
+                let qualified = r.records().filter(|x| matches!(x.state, KrnState::Qualified { .. })).count();
+                let eligible = r.eligible_set();
+                let waiting = r.waiting_queue();
+                assert!(eligible.len() <= MAX_ELIGIBLE_KRNS);
+                assert_eq!(eligible.len() + waiting.len(), qualified);
+                assert!(eligible.windows(2).all(|w| w[0].0 < w[1].0));
+                for (id, _) in &eligible {
+                    assert!(matches!(state(&r, id), KrnState::Qualified { .. }));
+                    assert!(!waiting.contains(id));
+                }
+                assert!(r.records().all(|x| x.collateral == KRN_COLLATERAL_KAZMI));
+            }
+        }
+    }
+
+    fn sample_registry() -> KrnRegistry {
+        let (mut r, ids, last) = qualified_registry(4);
+        r.request_unbond(last + 1, &ids[3]).unwrap();
+        reg(&mut r, last + 2, 10);
+        r.advance(last + 3).unwrap();
+        r
+    }
+
+    fn rejects(r: &KrnRegistry) {
+        assert!(matches!(KrnRegistry::decode(P, &r.encode()), Err(KrnError::BadEncoding(_))), "{r:?}");
+    }
+
+    #[test]
+    fn krn_decode_rejects_malformed_or_inconsistent_state() {
+        let good = sample_registry();
+        let bytes = good.encode();
+        assert_eq!(KrnRegistry::decode(P, &bytes).unwrap(), good);
+        // Every truncation and any trailing byte is rejected, never a panic.
+        for cut in 0..bytes.len() {
+            assert!(KrnRegistry::decode(P, &bytes[..cut]).is_err(), "prefix {cut}");
+        }
+        let mut long = bytes.clone();
+        long.push(0);
+        assert_eq!(KrnRegistry::decode(P, &long), Err(KrnError::BadEncoding("trailing bytes")));
+        let mut v = bytes.clone();
+        v[0] = 1;
+        assert_eq!(KrnRegistry::decode(P, &v), Err(KrnError::BadEncoding("unknown encoding version")));
+        // Single-byte corruption anywhere never panics.
+        for i in 0..bytes.len() {
+            let mut m = bytes.clone();
+            m[i] ^= 0x5a;
+            let _ = KrnRegistry::decode(P, &m);
+        }
+
+        let first = *good.records.keys().next().unwrap();
+        let mut bad = good.clone();
+        bad.records.get_mut(&first).unwrap().collateral -= 1; // slashing-like reduction
+        rejects(&bad);
+        let mut bad = good.clone();
+        let rec = bad.records.get_mut(&first).unwrap();
+        rec.state = KrnState::Qualified { since: 0 };
+        rec.last_heartbeat = None;
+        rejects(&bad);
+        let mut bad = good.clone();
+        bad.records.get_mut(&first).unwrap().queue_seq = bad.next_queue_seq;
+        rejects(&bad);
+        let mut bad = good.clone();
+        let keys: Vec<KrnId> = bad.records.keys().copied().collect();
+        let k0 = bad.records[&keys[0]].service_key;
+        let other = keys.iter().find(|k| bad.records[*k].state != KrnState::Released && **k != keys[0]).copied().unwrap();
+        bad.records.get_mut(&other).unwrap().service_key = k0;
+        rejects(&bad);
+        let mut bad = good.clone();
+        bad.records.get_mut(&first).unwrap().state = KrnState::Activating { until: bad.now };
+        rejects(&bad);
+        let mut bad = good.clone();
+        bad.records.get_mut(&first).unwrap().last_heartbeat = Some(bad.now + 1);
+        rejects(&bad);
+        // A Qualified record whose grace already expired (unapplied timeout) is rejected.
+        let mut bad = good.clone();
+        let qid = *bad.records.iter().find(|(_, x)| matches!(x.state, KrnState::Qualified { .. })).unwrap().0;
+        bad.records.get_mut(&qid).unwrap().last_heartbeat = Some(0);
+        rejects(&bad);
+        // Records out of canonical order in the byte stream are rejected.
+        let mut swapped = good.clone();
+        let ids: Vec<KrnId> = swapped.records.keys().copied().collect();
+        let mut enc = swapped.encode();
+        let hdr = 1 + 8 + 8 + 4;
+        let rec_len = |r: &KrnRecord| {
+            32 + 8
+                + 32
+                + 4
+                + r.reward_script.len()
+                + 1
+                + {
+                    match r.state {
+                        KrnState::Abandoned | KrnState::Released | KrnState::Qualifying { streak_start: None } => 0,
+                        _ => 8,
+                    }
+                }
+                + 2
+                + r.last_heartbeat.map_or(0, |_| 8)
+                + r.activated_at.map_or(0, |_| 8)
+                + 8
+        };
+        let l0 = rec_len(&swapped.records[&ids[0]]);
+        let l1 = rec_len(&swapped.records[&ids[1]]);
+        let r0 = enc[hdr..hdr + l0].to_vec();
+        let r1 = enc[hdr + l0..hdr + l0 + l1].to_vec();
+        enc.splice(hdr..hdr + l0 + l1, r1.into_iter().chain(r0));
+        assert_eq!(KrnRegistry::decode(P, &enc), Err(KrnError::BadEncoding("record ids not strictly ascending")));
+        swapped.records.clear();
+        assert!(KrnRegistry::decode(P, &swapped.encode()).is_ok());
+    }
+
+    /// Heartbeats at `cadence` from activation until `until`; returns the final state.
+    fn run_cadence(cadence: u64, until: u64) -> (KrnRegistry, KrnId) {
+        let mut r = KrnRegistry::new(P);
+        let id = reg(&mut r, 0, 1);
+        let mut t = 24 * H;
+        while t <= until {
+            r.heartbeat(t, &id, &key(1)).unwrap();
+            t += cadence;
+        }
+        r.advance(until).unwrap();
+        (r, id)
+    }
+
+    #[test]
+    fn krn_uptime_nominal_cadence_holds_qualification_for_30_days() {
+        let end = 24 * H + 30 * 24 * H;
+        let (r, id) = run_cadence(P.verification_interval, end);
+        assert_eq!(state(&r, &id), KrnState::Qualified { since: 24 * H + 72 * H });
+        assert_eq!(r.eligible_set().len(), 1);
+    }
+
+    #[test]
+    fn krn_uptime_cadence_at_exact_grace_qualifies_and_one_past_never_does() {
+        // Spacing is not enforced; only the 1 h grace is. Exactly-grace spacing keeps the streak.
+        let (r, id) = run_cadence(P.grace, 24 * H + 80 * H);
+        assert_eq!(state(&r, &id), KrnState::Qualified { since: 24 * H + 72 * H });
+        let (r, id) = run_cadence(P.grace + 1, 24 * H + 200 * H);
+        assert!(matches!(state(&r, &id), KrnState::Qualifying { .. }));
+        assert!(r.eligible_set().is_empty());
+    }
+
+    #[test]
+    fn krn_uptime_jittered_heartbeats_within_grace_qualify() {
+        let mut rng = Rng(42);
+        let mut r = KrnRegistry::new(P);
+        let id = reg(&mut r, 0, 1);
+        let mut t = 24 * H;
+        let target = 24 * H + 72 * H;
+        while t < target + H {
+            r.heartbeat(t, &id, &key(1)).unwrap();
+            t += 1 + rng.below(P.grace); // gap in 1..=grace
+        }
+        assert!(r.now() >= target);
+        assert_eq!(state(&r, &id), KrnState::Qualified { since: target });
+    }
+
+    #[test]
+    fn krn_heartbeat_spam_gives_no_advantage() {
+        let mut r = KrnRegistry::new(P);
+        let spam = reg(&mut r, 0, 1);
+        let honest = reg(&mut r, 0, 2);
+        let s = 24 * H;
+        let mut t = s;
+        while t <= s + 72 * H {
+            r.heartbeat(t, &honest, &key(2)).unwrap();
+            for k in 0..P.verification_interval.min(50) {
+                r.heartbeat(t + k, &spam, &key(1)).unwrap();
+            }
+            t += P.verification_interval;
+        }
+        r.advance(r.now().max(s + 72 * H)).unwrap();
+        assert_eq!(state(&r, &spam), KrnState::Qualified { since: s + 72 * H });
+        assert_eq!(state(&r, &spam), state(&r, &honest));
+        // Equal service: priority falls to the registration queue, not heartbeat volume.
+        let order: Vec<KrnId> = r.qualified_in_priority_order().iter().map(|x| x.id).collect();
+        assert_eq!(order, vec![spam, honest]);
+    }
+
+    #[test]
+    fn krn_queue_exactly_300_has_no_waiting_and_unbond_promotes_next() {
+        let (mut r, ids, last) = qualified_registry(301);
+        assert_eq!(r.waiting_queue(), vec![ids[300]]);
+        // Unbonding an eligible KRN removes it immediately; the head of the queue is promoted.
+        r.request_unbond(last + 1, &ids[17]).unwrap();
+        assert!(r.waiting_queue().is_empty());
+        let e: Vec<KrnId> = r.eligible_set().into_iter().map(|x| x.0).collect();
+        assert_eq!(e.len(), 300);
+        assert!(e.contains(&ids[300]) && !e.contains(&ids[17]));
+    }
+
+    #[test]
+    fn krn_priority_keys_are_unique_so_id_never_decides_priority() {
+        let (r, _, _) = qualified_registry(50);
+        let keys: Vec<(u64, u64)> = r
+            .qualified_in_priority_order()
+            .iter()
+            .map(|x| match x.state {
+                KrnState::Qualified { since } => (since, x.queue_seq),
+                _ => unreachable!(),
+            })
+            .collect();
+        assert!(keys.windows(2).all(|w| w[0] < w[1]), "(since, queue_seq) strictly increasing");
+    }
+
+    #[test]
+    fn krn_waiting_queue_promotes_longest_service_first() {
+        // 300 incumbents, then three late KRNs qualifying at different scores. When two
+        // incumbents leave, the two earliest-qualified late KRNs are promoted, in that order.
+        let (mut r, ids, last) = qualified_registry(300);
+        let late: Vec<KrnId> = (0..3).map(|n| reg(&mut r, last + 1, 1_000 + n)).collect();
+        let s = last + 1 + 24 * H;
+        let mut t = s;
+        while t <= s + 72 * H + 20 {
+            for (n, id) in ids.iter().enumerate() {
+                r.heartbeat(t, id, &key(n as u32)).unwrap();
+            }
+            for (i, id) in late.iter().enumerate().rev() {
+                r.heartbeat(t + 10 * (2 - i as u64) + 1, id, &key(1_000 + i as u32)).unwrap();
+            }
+            t += P.verification_interval;
+        }
+        assert_eq!(r.waiting_queue(), vec![late[2], late[1], late[0]]);
+        let now = r.now();
+        r.request_unbond(now, &ids[0]).unwrap();
+        r.request_unbond(now, &ids[1]).unwrap();
+        assert_eq!(r.waiting_queue(), vec![late[0]]);
+    }
+
+    fn chi_square(counts: &[u32], expected: f64) -> f64 {
+        counts.iter().map(|&c| (c as f64 - expected).powi(2) / expected).sum()
+    }
+
+    #[test]
+    fn krn_lottery_chi_square_across_set_sizes() {
+        for n in [2u64, 3, 5, 64, 255, 299, 300] {
+            let draws = 2_000 * n;
+            let mut b = vec![0u32; n as usize];
+            for i in 0..draws {
+                b[select_index(&splitmix_seed(i ^ (n << 40)), n) as usize] += 1;
+            }
+            let df = (n - 1) as f64;
+            let stat = chi_square(&b, 2_000.0);
+            // Mean df, sd sqrt(2 df); 6 sd is far beyond any plausible honest deviation.
+            assert!(stat < df + 6.0 * (2.0 * df).sqrt(), "n={n} chi2={stat}");
+        }
+        assert_eq!(select_index(&splitmix_seed(9), 1), 0);
+    }
+
+    #[test]
+    fn krn_shared_reward_script_wins_in_proportion_to_ticket_count() {
+        // 7 KRNs share one reward script, 3 have their own: one ticket per KRN, so the shared
+        // destination wins ~70% (no per-destination bonus or penalty).
+        let e: Vec<(KrnId, Vec<u8>)> = (0..10u8).map(|i| ([i; 32], if i < 7 { vec![0xaa] } else { vec![i] })).collect();
+        let draws = 100_000u64;
+        let shared = (0..draws)
+            .filter(|&i| matches!(krn_reward_state(5_000, true, &e, &splitmix_seed(i)).unwrap().0, KrnRewardState::Eligible(ref s) if s == &vec![0xaa]))
+            .count() as f64;
+        let p = shared / draws as f64;
+        assert!((p - 0.7).abs() < 0.01, "{p}");
+    }
+
+    #[test]
+    fn krn_units_for_block_match_unit_by_unit_and_cross_bootstrap_boundary() {
+        let e: Vec<(KrnId, Vec<u8>)> = (0..5u8).map(|i| ([i; 32], vec![i])).collect();
+        let seed_for = |u: u64| splitmix_seed(u.wrapping_mul(31));
+        let (states, entered) = krn_reward_states_for_units(1_498, 6, false, &e, &seed_for).unwrap();
+        let mut flag = false;
+        for (i, st) in states.iter().enumerate() {
+            let (exp, f) = krn_reward_state(1_498 + i as u64, flag, &e, &seed_for(1_498 + i as u64)).unwrap();
+            flag = f;
+            assert_eq!(*st, exp);
+        }
+        assert_eq!(entered, flag);
+        assert_eq!(states[..3], vec![KrnRewardState::NoneRegistered; 3][..]);
+        assert!(states[3..].iter().all(|s| matches!(s, KrnRewardState::Eligible(_))));
+        // Each unit draws independently: one chain block paying many blues may pay several KRNs.
+        let (many, _) = krn_reward_states_for_units(10_000, 200, true, &e, &seed_for).unwrap();
+        assert!(many.iter().any(|s| *s != many[0]));
+        // Once latched, an empty eligible set pays the community fallback, never NoneRegistered.
+        let (fb, f) = krn_reward_states_for_units(2_000, 3, true, &[], &seed_for).unwrap();
+        assert_eq!(fb, vec![KrnRewardState::AllOffline; 3]);
+        assert!(f);
+        assert_eq!(krn_reward_states_for_units(u64::MAX, 2, true, &e, &seed_for), Err(KrnError::ScoreOverflow));
+    }
+
+    /// Mirror of `finite_emission::reward_mode` (#173) so the KRN state → fallback mapping is
+    /// pinned here: no KRN ever eligible → developer keeps 10%; latched but none eligible →
+    /// 8% community; eligible → 8% to the single winner. Amount arithmetic is owned by the
+    /// reward-accounting workstream, not this module.
+    #[test]
+    fn krn_fallback_paths_match_finite_emission_modes() {
+        #[derive(Debug, PartialEq)]
+        enum Mode {
+            Bootstrap,
+            StandardKrn,
+            StandardCommunity,
+        }
+        fn mode(unit: u64, st: &KrnRewardState) -> Mode {
+            if unit <= BOOTSTRAP_UNITS {
+                return Mode::Bootstrap;
+            }
+            match st {
+                KrnRewardState::NoneRegistered => Mode::Bootstrap,
+                KrnRewardState::AllOffline => Mode::StandardCommunity,
+                KrnRewardState::Eligible(_) => Mode::StandardKrn,
+            }
+        }
+        let e = vec![([1u8; 32], vec![1])];
+        let cases = [
+            (1_500, false, &e[..], Mode::Bootstrap),
+            (1_500, true, &e[..], Mode::Bootstrap),
+            (1_501, false, &[][..], Mode::Bootstrap),
+            (1_501, false, &e[..], Mode::StandardKrn),
+            (1_501, true, &[][..], Mode::StandardCommunity),
+        ];
+        for (unit, entered, el, want) in cases {
+            let (st, _) = krn_reward_state(unit, entered, el, &[7; 32]).unwrap();
+            assert_eq!(mode(unit, &st), want, "unit {unit} entered {entered}");
+        }
+    }
+
+    #[test]
+    fn krn_collateral_outpoint_and_service_key_reuse_is_rejected_until_release() {
+        let mut r = KrnRegistry::new(P);
+        let id = reg(&mut r, 0, 1);
+        r.request_unbond(5, &id).unwrap();
+        // While unbonding, neither the outpoint nor the service key can back a new position.
+        assert_eq!(r.register(6, &op(1), KRN_COLLATERAL_KAZMI, key(7), vec![]), Err(KrnError::DuplicateId));
+        assert_eq!(r.register(6, &op(2), KRN_COLLATERAL_KAZMI, key(1), vec![]), Err(KrnError::DuplicateServiceKey));
+        r.advance(5 + P.unbonding).unwrap();
+        // After release the service key is free but the outpoint id stays burned.
+        assert_eq!(r.register(5 + P.unbonding, &op(1), KRN_COLLATERAL_KAZMI, key(7), vec![]), Err(KrnError::DuplicateId));
+        assert!(r.register(5 + P.unbonding, &op(2), KRN_COLLATERAL_KAZMI, key(1), vec![]).is_ok());
+        // A KRN cannot heartbeat with another KRN's key.
+        let other = reg(&mut r, 5 + P.unbonding, 3);
+        r.advance(5 + P.unbonding + P.activation).unwrap();
+        assert_eq!(r.heartbeat(5 + P.unbonding + P.activation, &other, &key(1)), Err(KrnError::ServiceKeyMismatch));
+        r.check_invariants().unwrap();
+    }
+
+    #[test]
+    fn krn_every_state_rejects_or_accepts_each_event_as_specified() {
+        // Drive one KRN into each state and apply each event kind; check the transition table.
+        let mut base = KrnRegistry::new(P);
+        let id = reg(&mut base, 0, 1);
+        let at = |r: &KrnRegistry| r.now();
+        let mut states: Vec<(&str, KrnRegistry)> = vec![("activating", base.clone())];
+        let mut q = base.clone();
+        q.advance(24 * H).unwrap();
+        states.push(("qualifying-none", q.clone()));
+        let mut qs = q.clone();
+        qs.heartbeat(24 * H, &id, &key(1)).unwrap();
+        states.push(("qualifying-streak", qs));
+        let (qd, _) = run_cadence(P.verification_interval, 24 * H + 72 * H);
+        states.push(("qualified", qd));
+        let mut ab = base.clone();
+        ab.advance(48 * H).unwrap();
+        states.push(("abandoned", ab));
+        let mut ub = base.clone();
+        ub.request_unbond(1, &id).unwrap();
+        states.push(("unbonding", ub.clone()));
+        let mut rel = ub;
+        rel.advance(1 + P.unbonding).unwrap();
+        states.push(("released", rel));
+        for (name, reg0) in states {
+            let t = at(&reg0) + 1;
+            let mut hb = reg0.clone();
+            let hb_res = hb.heartbeat(t, &id, &key(1));
+            let mut un = reg0.clone();
+            let un_res = un.request_unbond(t, &id);
+            let (want_hb, want_un) = match name {
+                "activating" => (Err(KrnError::NotActivated), Ok(())),
+                "unbonding" | "released" => (Err(KrnError::NotBonded), Err(KrnError::NotBonded)),
+                _ => (Ok(()), Ok(())),
+            };
+            assert_eq!(hb_res, want_hb, "{name} heartbeat");
+            assert_eq!(un_res, want_un, "{name} unbond");
+            if hb_res.is_err() {
+                let mut adv = reg0.clone();
+                adv.advance(t).unwrap();
+                assert_eq!(hb, adv, "{name}: rejected heartbeat must not change state");
+            }
+            hb.check_invariants().unwrap();
+            un.check_invariants().unwrap();
+            assert!(un.get(&id).unwrap().collateral == KRN_COLLATERAL_KAZMI);
+        }
     }
 
     trait MinMax {
