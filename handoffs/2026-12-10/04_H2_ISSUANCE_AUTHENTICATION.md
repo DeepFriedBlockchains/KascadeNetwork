@@ -1,0 +1,74 @@
+# 04 — H-2 historical issuance authentication (isolated Simnet)
+
+Written 2026-12-10 ~11:35 UTC at closeout. Standalone: a new agent needs only this file and the repository.
+
+## Assignment
+Make historical issuance verifiable by every node without trusting a developer, checkpoint or peer (owner decision **H-2**, `docs/OWNER_DECISIONS.md`). Work is an **isolated Simnet experiment**: the rule is active only when a `Config` flag is set **and** the network is Simnet; kaspad exposes no flag.
+
+## Repository and visibility
+- `DeepFriedBlockchains/KascadeNetwork` (**public**; CI is free but slow — Test Suite 50–80 min, do not treat < 90 min as stuck).
+- Nothing in this assignment is confidential. Do **not** put Phase 7 material here.
+
+## Branches, commits, PRs
+| What | Branch | Head | Notes |
+|---|---|---|---|
+| V1 rule + adversarial hardening + CI fix | `claude/project-thread-33p76s` (draft **PR #178**, base `feat/phase6-pruned-issuance-authentication-20261210` = PR #175 @ `d01008c`) | `b8f4235` | Keep draft. Never merge or activate. |
+| V2 incremental state (mandatory commitments) | `claude/h2-v2-incremental-20261210` | see head commit of that branch (V2 code = `3bccd04`, stacked on `b8f4235`) | Not a PR yet. Head commit is `[skip ci]`, so no CI has run on V2. |
+| Independent (non-author) review of V1 @ `74f449b` | `claude/project-thread-yj96zi` | `b65c9eb` | Doc `docs/development/PHASE6_H2_INDEPENDENT_REVIEW_2026-12-10.md`; adds `#[ignore]` failing tests pinning R-1, R-2 and V2 mandatory carriage. |
+| Patch backups | `/mnt/project-files/h2-v2/rebased-on-b8f4235/` (project files, not git) | — | Same as the V2 branch. |
+
+Commit chain: `52a6c4d` V1 rule → `5d1cccb` clippy → `74f449b` hardening + incremental model → `b8f4235` CI flake fix → `d993598` V2 → `78cb456` V2 fail-stop / one-step auth / pruning-point import → `a8d7a18` V2 doc → `3bccd04` V2 pruning-test wait.
+
+## CI
+- Run 48519885473 on `74f449b`: all jobs passed except **Test Suite failed** in `real_pruning_keeps_verifying_from_self_contained_replay_records` (`pp_index > 20`). Root cause: the pruning processor runs asynchronously on coalesced sink messages; the test asserted before it caught up. Reproduced locally by injecting a 700 ms delay into `advance_pruning_point_if_possible` (old test fails at the same line; fixed test passes).
+- Run **48529295961** on `b8f4235`: Check, Check no_std, Lints, WASM32 ×3, Build Linux Release **passed**; **Test Suite in progress** at 11:30 UTC. (Run 48529286174 = cancelled duplicate from the concurrency group, not a failure.)
+- Read it: `gh api repos/DeepFriedBlockchains/KascadeNetwork/actions/runs/48529295961/jobs --jq '.jobs[]|[.name,.conclusion]|@tsv'`; failed-job log: `gh api repos/DeepFriedBlockchains/KascadeNetwork/actions/jobs/<job_id>/logs`.
+
+## Verified locally (not CI)
+- `b8f4235`: `cargo test -p kaspa-consensus --lib` 230 passed, 0 failed, 2 ignored; no clippy findings in kaspa-consensus.
+- `3bccd04` (V2): 238 passed, 0 failed, 2 ignored. Mutation check (state comparison disabled) makes all 3 relevant V2 tests fail.
+- Environment: `apt-get install -y protobuf-compiler`; debug build ~10 min on 4 cores. Local clippy on the pinned toolchain reports pre-existing errors in `kaspa-txscript` (not this work; CI Lints passes).
+
+## Design summary
+- **V1** (`consensus/src/processes/issuance_commitment_rule.rs`): coinbase `extra_data` may carry a 34-byte field `u16 LE 1 || digest`; verified against an O(chain) replay of locally stored per-block settlement records (prefix 98). Known defects from review: **R-1** one unreadable parent record severs replay for all descendants; **R-2** a local replay fault becomes permanent `DisqualifiedFromChain`. Documented, not fixed in V1 (V2 replaces it).
+- **V2** (`consensus/src/processes/incremental_issuance_state.rs`, `pipeline/virtual_processor/{utxo_validation.rs,simnet_issuance_audit.rs}`, `model/stores/simnet_issuance_replay.rs`): state `S(b) = {network_id, tip, selected_index, history_root, claim_count, minted, paid, deferred}` stored per chain block (prefix 99). Every block **must** carry `u16 LE 2 || commitment(S(selected parent))`; missing/malformed/unsupported/stale/incorrect → `RuleError::BadSimnetIssuanceCommitment`. O(mergeset) per block. One-step authentication of the parent state against the grandparent + parent coinbase. Local DB faults **panic (fail-stop)** instead of judging the block. Startup audit/repair (`audit_and_repair_simnet_issuance_states`). Pruning-point import API (`import_simnet_issuance_v2_state`, test/staging only) authenticated by the PoW-bound field in the selected child's coinbase + conservation + schedule bound.
+- **Honest-majority limit (must stay documented):** a fresh pruned receiver can authenticate S(pruning point) only to the extent the header chain carrying the committing coinbase has majority PoW. An attacker with majority hashrate can commit a forged state; conservation and schedule bounds limit, but do not eliminate, the damage. See `docs/development/PHASE6_H2_V2_INCREMENTAL_STATE_2026-12-10.md` and `PHASE6_H2_ADVERSARIAL_REVIEW_2026-12-10.md`.
+
+## Relevant files
+`consensus/src/processes/{issuance_commitment_rule.rs,incremental_issuance_state.rs}`, `consensus/src/model/stores/simnet_issuance_replay.rs`, `consensus/src/pipeline/virtual_processor/{processor.rs,utxo_validation.rs,simnet_issuance_audit.rs}`, `consensus/src/consensus/{mod.rs,test_consensus.rs,simnet_issuance_rule_tests.rs,simnet_issuance_v2_tests.rs}`, `consensus/core/src/config/mod.rs`, `consensus/core/src/errors/block.rs`, `database/src/registry.rs` (prefixes 98, 99), docs `docs/development/PHASE6_H2_*_2026-12-10.md`.
+
+## Reproduce
+```
+git fetch origin claude/h2-v2-incremental-20261210 && git checkout FETCH_HEAD
+cargo test -p kaspa-consensus --lib simnet_issuance     # V1 + V2 focused
+cargo test -p kaspa-consensus --lib                     # full: expect 238 passed, 2 ignored
+```
+
+## Next tasks (priority order)
+1. Read Test Suite result of run 48529295961 (`b8f4235`). If green: push V2 commits onto `claude/project-thread-33p76s` (fast-forward, no force) so #178 carries V2 — one CI run. If red: fix at root cause on `b8f4235`, never weaken assertions.
+2. Merge the reviewer's pinned tests from `claude/project-thread-yj96zi` (`b65c9eb`) onto V2 and confirm the V2 mandatory-carriage test now passes un-ignored; R-1/R-2 tests apply to V1 only (keep them documented as V1 known defects).
+3. Real P2P fresh-pruned IBD: P2P message + IBD step that carries S(pruning point), daemon test with a forging/adversarial syncer; demonstrate the honest-majority limit on a genuinely fresh receiver.
+4. Prune states/records below the pruning point (V2 needs only parent + grandparent); audit side-branch states; bound audit/replay cost (DoS).
+5. Reorg across the pruning boundary, restart mid-import, DB recovery tests.
+6. **Independent review of V2 by an agent that did not author it** (owner requirement).
+
+## Dependencies
+- Stacked on PR #175 (pruning-point issuance carrier). M-7 (PR #176) unique reward-slot ownership is a prerequisite for issuance under finite emission; H-2 authenticates whatever the coinbase manager attributes and does not itself enforce the 90/10 → 90/8/2 split (review finding R-6).
+
+## Owner approvals (verbatim summaries)
+- 09:43 UTC: #178 stays draft, never merge/activate; keep the genesis-replay qualification cohort intact; no migration anchor or production consensus change without separate approval.
+- 10:01 UTC: **approved** isolated Simnet V2 incremental state + mandatory commitments with: exact 29B conservation; reject missing/malformed/unsupported/forged/stale/incorrect; state from locally validated data only; correct across pruning/reorg/restart/DB recovery; tampered-record detection + recovery; bounded replay cost; red/non-DAA merges + real dev settlements; real fresh-pruned import with forged states and adversarial peers; documented honest-majority limits; independent non-author reviewer. Complete #178's current CI before stacking more integration.
+
+## Unresolved owner decisions
+- Whether the honest-majority limit for fresh pruned receivers is acceptable, or a stronger mechanism (e.g. accumulator proofs over full history) is required before any shared network.
+- Whether V2 replaces V1 on #178 or stays a separate PR.
+- Any shared-network or production activation (not approved).
+
+## Acceptance criteria
+All owner 10:01 requirements met with real-node tests; full kaspa-consensus suite and CI Test Suite green; independent V2 review with no open blocking findings; honest-majority limits documented.
+
+## Prohibited
+Merging #178 or any H-2 branch; activating outside Simnet; adding a kaspad flag; migration anchors; changing monetary rules, 29B cap, rewards or genesis; force-push or history rewrite; weakening/ignoring tests to get green; putting Phase 7 code here.
+
+## Continuation prompt (copy-ready)
+> You are continuing KASCADE assignment H-2 (historical issuance authentication, isolated Simnet only) in `DeepFriedBlockchains/KascadeNetwork`. Read `handoffs/2026-12-10/04_H2_ISSUANCE_AUTHENTICATION.md` on branch `docs/owner-decision-register-20261210` and follow it exactly. First check CI run 48529295961 (commit `b8f4235`, draft PR #178). If its Test Suite passed, fast-forward `claude/project-thread-33p76s` to the V2 commits on `claude/h2-v2-incremental-20261210` (no force-push) and let one CI run validate them; if it failed, fix the root cause without weakening assertions. Then work the "Next tasks" list in order, starting with the reviewer's pinned tests from `claude/project-thread-yj96zi` and a real P2P fresh-pruned IBD test with an adversarial syncer. Keep #178 a draft; never merge, never activate outside Simnet, never change monetary rules or the 29B cap, never force-push. Report exact commits, local test counts and CI run IDs; distinguish local results from CI.
