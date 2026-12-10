@@ -46,7 +46,7 @@ cargo test -p kaspa-consensus --lib                     # full: expect 238 passe
 ```
 
 ## Next tasks (priority order)
-1. **Done 12:30 UTC:** `claude/project-thread-33p76s` (#178) fast-forwarded to V2 `3bccd04`; one CI run started on it. Read that run (`gh api "repos/DeepFriedBlockchains/KascadeNetwork/actions/runs?head_sha=$(git rev-parse 3bccd04)"`). If red, fix at root cause; never weaken assertions.
+1. **Done:** #178 (`claude/project-thread-33p76s`) now at V2 `3bccd04`; CI run 48545837232 **all 8 jobs green** (13:17 UTC). Keep #178 draft.
 2. Merge the reviewer's pinned tests from `claude/project-thread-yj96zi` (`b65c9eb`) onto V2 and confirm the V2 mandatory-carriage test now passes un-ignored; R-1/R-2 tests apply to V1 only (keep them documented as V1 known defects).
 3. Real P2P fresh-pruned IBD: P2P message + IBD step that carries S(pruning point), daemon test with a forging/adversarial syncer; demonstrate the honest-majority limit on a genuinely fresh receiver.
 4. Prune states/records below the pruning point (V2 needs only parent + grandparent); audit side-branch states; bound audit/replay cost (DoS).
