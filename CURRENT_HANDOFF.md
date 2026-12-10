@@ -36,7 +36,7 @@ Pushed without PR: `validation/phase6-tps-1000-1500-profiles-20261210` @ `47bc8a
 5. **H-2**: done as an isolated Simnet experiment in draft **#178** (see the H-2 section below). Keep it draft; do not merge or activate. Next H-2 work is listed there.
 6. Integrate validated #170/#168 into the unified 5-BPS candidate; physical three-host preparation (#159 operator package) — no physical-host evidence exists yet.
 
-### H-2 isolated Simnet issuance rule — draft #178 (updated 2026-12-10 ~10:45 UTC)
+### H-2 isolated Simnet issuance rule — draft #178 (updated 2026-12-10 ~09:57 UTC)
 
 Owner ruling 09:43 UTC: #178 is preserved as an isolated Simnet experiment. Keep it draft; do not merge or activate. No migration anchor, no production consensus change; the genesis-replay qualification cohort is unchanged.
 
