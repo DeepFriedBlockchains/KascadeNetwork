@@ -42,6 +42,9 @@ Activation of any consensus or monetary rule needs separate owner approval.
 | ID | Decision | Status |
 | --- | --- | --- |
 | K-1 | Collateral 30,000 KCADE; at most 300 KRNs; 24-hour activation; 7-day unbonding; 72-hour uptime qualification; ~30-minute verification interval; 1-hour grace; 24-hour abandonment threshold; no slashing; one eligible KRN selected per block by lottery for the 8% allocation. | Approved. Not implemented. |
+| K-2 | No KRN reward and no Standard Mode latch during reward units 1–1,500; the KRN reward-state function takes the reward unit as an input. | Approved 2026-12-10. Reference model only, unwired. |
+| K-3 | 14-day minimum commitment before voluntary unbonding (`KASCADE-SPEC.md` section 8, present since the 2026-11-04 public snapshot). | Open. Not in the owner-approved KRN list; no explicit approval found. |
+| K-4 | Lifecycle details, liveness proof, registration format, identity, snapshot, 300-cap ordering, lottery seed and winner mapping. | Open. See `docs/development/KRN_DESIGN_REVIEW_2026-12-10.md` (PR #174). Selection must not be implemented in consensus until the design is approved (spec section 9). |
 
 ## Network
 
