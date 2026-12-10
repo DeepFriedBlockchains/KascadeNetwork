@@ -160,6 +160,9 @@ pub enum DatabaseStorePrefixes {
     /// Owner decision H-2: per-chain-block issuance replay records for the isolated
     /// Simnet-only issuance commitment rule. Never written on other networks.
     KascadeSimnetIssuanceReplay = 98,
+    /// Owner decision H-2 V2: per-chain-block incremental issuance state for the
+    /// isolated Simnet-only mandatory commitment rule. Never written elsewhere.
+    KascadeSimnetIssuanceStateV2 = 99,
 
     // ---- Separator ----
     /// Reserved as a separator

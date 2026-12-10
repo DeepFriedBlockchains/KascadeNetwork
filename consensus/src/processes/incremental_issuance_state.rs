@@ -1,4 +1,7 @@
-//! Research model (unwired, not consensus): incremental authenticated issuance state.
+//! Incremental authenticated issuance state (owner decision H-2 V2, 2026-12-10).
+//!
+//! Wired only behind the isolated Simnet V2 rule (`Config::simnet_issuance_v2_mandatory`
+//! AND Simnet). Never active on any other network.
 //!
 //! The H-2 Simnet rule re-derives the v1 `IssuanceCheckpoint` from every claim on
 //! the selected chain, which costs O(chain length) per field-carrying block and
@@ -21,13 +24,50 @@
 
 use kaspa_consensus_core::issuance_checkpoint::{DeveloperPayoutRelease, IssuanceClaim, VerificationError};
 use kaspa_hashes::{Hash, HasherBase, TransactionHash};
+use kaspa_utils::mem_size::MemSizeEstimator;
+use serde::{Deserialize, Serialize};
+
+/// Size of the mandatory V2 coinbase field: u16 LE version 2 + 32-byte digest.
+pub const ISSUANCE_STATE_FIELD_SIZE: usize = 34;
+pub const ISSUANCE_STATE_FIELD_VERSION: u16 = 2;
+
+/// Why a coinbase does not carry a usable V2 field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StateFieldError {
+    /// Fewer than two bytes: no version tag at all.
+    Missing,
+    /// Any version other than 2, including the v1 checkpoint field.
+    Unsupported(u16),
+    /// Version 2 but not followed by a full digest.
+    Malformed,
+}
+
+/// Encode the field for a selected child of the block whose state is `state`.
+pub fn encode_state_field(state: &IncrementalIssuanceState) -> [u8; ISSUANCE_STATE_FIELD_SIZE] {
+    let mut field = [0; ISSUANCE_STATE_FIELD_SIZE];
+    field[..2].copy_from_slice(&ISSUANCE_STATE_FIELD_VERSION.to_le_bytes());
+    field[2..].copy_from_slice(&state.commitment().as_bytes());
+    field
+}
+
+/// Parse the mandatory field from the start of the miner extra data. Every
+/// deviation is an error: with the V2 rule enabled the field is required.
+pub fn parse_state_field(extra_data: &[u8]) -> Result<Hash, StateFieldError> {
+    let tag = extra_data.get(..2).ok_or(StateFieldError::Missing)?;
+    let version = u16::from_le_bytes([tag[0], tag[1]]);
+    if version != ISSUANCE_STATE_FIELD_VERSION {
+        return Err(StateFieldError::Unsupported(version));
+    }
+    let digest: [u8; 32] = extra_data.get(2..ISSUANCE_STATE_FIELD_SIZE).ok_or(StateFieldError::Malformed)?.try_into().unwrap();
+    Ok(Hash::from_bytes(digest))
+}
 
 const STATE_DOMAIN: &[u8] = b"KASCADE/issuance-state/v2";
 const STEP_DOMAIN: &[u8] = b"KASCADE/issuance-state-step/v2";
 const CLAIM_DOMAIN: &[u8] = b"KASCADE/issuance-state-claim/v2";
 const RELEASE_DOMAIN: &[u8] = b"KASCADE/issuance-state-release/v2";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IncrementalIssuanceState {
     pub network_id: Hash,
     pub tip: Hash,
@@ -39,6 +79,8 @@ pub struct IncrementalIssuanceState {
     pub paid: u64,
     pub deferred: u64,
 }
+
+impl MemSizeEstimator for IncrementalIssuanceState {}
 
 impl IncrementalIssuanceState {
     pub fn genesis(network_id: Hash) -> Self {
@@ -201,6 +243,24 @@ mod tests {
             state = state.apply(*block, &claims[position], releases[position].as_ref(), CAP).unwrap();
         }
         state
+    }
+
+    #[test]
+    fn state_field_codec_rejects_every_non_v2_shape() {
+        let state = IncrementalIssuanceState::genesis(h(0));
+        let wire = encode_state_field(&state);
+        assert_eq!(parse_state_field(&wire), Ok(state.commitment()));
+        let mut suffixed = wire.to_vec();
+        suffixed.extend_from_slice(b"miner");
+        assert_eq!(parse_state_field(&suffixed), Ok(state.commitment()));
+        assert_eq!(parse_state_field(&[]), Err(StateFieldError::Missing));
+        assert_eq!(parse_state_field(&[2]), Err(StateFieldError::Missing));
+        assert_eq!(parse_state_field(&wire[..33]), Err(StateFieldError::Malformed));
+        assert_eq!(parse_state_field(&wire[..2]), Err(StateFieldError::Malformed));
+        let mut v1 = wire;
+        v1[0] = 1;
+        assert_eq!(parse_state_field(&v1), Err(StateFieldError::Unsupported(1)));
+        assert_eq!(parse_state_field(b"kaspad/1.0"), Err(StateFieldError::Unsupported(u16::from_le_bytes(*b"ka"))));
     }
 
     #[test]

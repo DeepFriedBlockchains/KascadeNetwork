@@ -9,6 +9,8 @@ pub mod test_consensus;
 mod signed_fee_settlement_tests;
 #[cfg(test)]
 mod simnet_issuance_rule_tests;
+#[cfg(test)]
+mod simnet_issuance_v2_tests;
 
 #[cfg(feature = "devnet-prealloc")]
 mod utxo_set_override;
@@ -356,6 +358,7 @@ impl Consensus {
             counters.clone(),
             mining_rules,
             crate::processes::issuance_commitment_rule::rule_active(config.simnet_issuance_commitment_rule, params.net.network_type),
+            crate::processes::issuance_commitment_rule::rule_active(config.simnet_issuance_v2_mandatory, params.net.network_type),
         ));
 
         let pruning_processor = Arc::new(PruningProcessor::new(
@@ -372,6 +375,20 @@ impl Consensus {
         header_processor.init();
         // Ensure that some pruning point is registered
         virtual_processor.init();
+
+        // Owner decision H-2 V2 (Simnet only): repair corrupted issuance states over
+        // the reorg-relevant window before any block is processed, and refuse to run
+        // on a state that cannot be recovered locally.
+        {
+            let window = params.finality_depth().saturating_mul(2).max(64);
+            let report = virtual_processor.audit_and_repair_simnet_issuance_states(window).unwrap();
+            if let Some((block, reason)) = &report.unrecoverable {
+                panic!("H-2 V2 issuance state cannot be recovered at {block}: {reason}; resync this node");
+            }
+            if !report.repaired.is_empty() || !report.inconsistent_records.is_empty() {
+                kaspa_core::warn!("H-2 V2 issuance audit: {report:?}");
+            }
+        }
 
         // Ensure that genesis was processed
         if config.process_genesis {

@@ -1,0 +1,516 @@
+//! Owner decision H-2 V2 (approved 2026-12-10): Simnet exercises for mandatory
+//! incremental issuance-state commitments.
+//!
+//! Roles:
+//! - `node`: V2 rule on. Mines its own blocks (the template inserts the field)
+//!   and validates everything it receives.
+//! - `witness`: rule off. Replays the same blocks, attributes each settlement from
+//!   its own validated virtual state and derives the expected states with the
+//!   model, independently of the node's stores. It also builds forged blocks,
+//!   since with the rule off it copies miner extra data verbatim.
+
+use super::test_consensus::TestConsensus;
+use crate::processes::{
+    coinbase::CoinbaseClaimContext,
+    incremental_issuance_state::{ISSUANCE_STATE_FIELD_SIZE, IncrementalIssuanceState, encode_state_field},
+};
+use kaspa_addresses::{Address, Prefix, Version};
+use kaspa_consensus_core::{
+    api::ConsensusApi,
+    block::Block,
+    blockhash,
+    blockstatus::{
+        BlockStatus,
+        BlockStatus::{StatusDisqualifiedFromChain, StatusUTXOValid},
+    },
+    coinbase::{CoinbaseTransactionTemplate, MinerData},
+    config::{Config, ConfigBuilder, params::Params, params::SIMNET_PARAMS},
+    constants::MAX_SOMPI,
+    issuance_checkpoint::IssuanceCommitmentField,
+};
+use kaspa_database::prelude::ConnBuilder;
+use kaspa_hashes::Hash;
+use kaspa_txscript::pay_to_address_script;
+use std::collections::HashMap;
+
+fn base_config(edit: impl Fn(&mut Params)) -> Config {
+    ConfigBuilder::new(SIMNET_PARAMS.clone())
+        .edit_consensus_params(|params| {
+            params.blockrate.coinbase_maturity = 2;
+            params.skip_proof_of_work = true;
+            edit(params);
+        })
+        .build()
+}
+
+fn v2(config: &Config) -> Config {
+    config.to_builder().enable_simnet_issuance_v2_rule().build()
+}
+
+fn miner(extra_data: Vec<u8>) -> MinerData {
+    let key = secp256k1::Keypair::from_seckey_slice(secp256k1::SECP256K1, &[9; 32]).unwrap();
+    let address = Address::new(Prefix::Simnet, Version::PubKey, &key.x_only_public_key().0.serialize());
+    MinerData::new(pay_to_address_script(&address), extra_data)
+}
+
+fn build(builder: &TestConsensus, parents: Vec<Hash>, index: u64, nonce: u64, extra: Vec<u8>) -> Block {
+    let mut block = builder.build_utxo_valid_block_with_parents(blockhash::NONE, parents, miner(extra), vec![]);
+    block.header.timestamp = builder.params().genesis.timestamp + index * builder.params().target_time_per_block();
+    block.header.nonce = nonce;
+    block.header.finalize();
+    block.to_immutable()
+}
+
+async fn submit(consensus: &TestConsensus, block: &Block) -> BlockStatus {
+    consensus.validate_and_insert_block(block.clone()).virtual_state_task.await.unwrap();
+    consensus.get_block_status(block.hash()).unwrap()
+}
+
+/// Independent expected states, derived on the rule-off witness.
+struct Witness {
+    consensus: TestConsensus,
+    workers: Vec<std::thread::JoinHandle<()>>,
+    states: HashMap<Hash, IncrementalIssuanceState>,
+}
+
+impl Witness {
+    fn new(config: &Config) -> Self {
+        let consensus = TestConsensus::new(config);
+        let workers = consensus.init();
+        let genesis = config.genesis.hash;
+        Self { consensus, workers, states: HashMap::from([(genesis, IncrementalIssuanceState::genesis(genesis))]) }
+    }
+
+    /// Insert a block that extends the witness's selected tip and derive its state.
+    async fn extend(&mut self, block: &Block) -> IncrementalIssuanceState {
+        let pending = self.consensus.lkg_virtual_state.load_full();
+        let parent = pending.ghostdag_data.selected_parent;
+        let parent_state = self.states[&parent];
+        assert_eq!(submit(&self.consensus, block).await, StatusUTXOValid);
+        assert_eq!(self.consensus.get_sink(), block.hash());
+        let dev_accrued = self.consensus.virtual_processor.dev_accrued_at_for_test(block.hash());
+        let coinbase = CoinbaseTransactionTemplate { tx: block.transactions[0].clone(), has_red_reward: false, dev_accrued };
+        let context = CoinbaseClaimContext {
+            settlement_block: block.hash(),
+            selected_index: parent_state.selected_index + 1,
+            daa_score: block.header.daa_score,
+            deferred_before: self.consensus.virtual_processor.dev_accrued_at_for_test(parent),
+        };
+        let attributed = self
+            .consensus
+            .services
+            .coinbase_manager
+            .attribute_settlement_claims(
+                &coinbase,
+                &pending.ghostdag_data,
+                &pending.mergeset_rewards,
+                &pending.mergeset_non_daa,
+                context,
+            )
+            .unwrap();
+        let state = parent_state.apply(block.hash(), &attributed.claims, attributed.deferred_payout.as_ref(), MAX_SOMPI).unwrap();
+        assert_eq!(state.deferred, dev_accrued, "witness: deferred liability equals consensus dev accrual");
+        self.states.insert(block.hash(), state);
+        state
+    }
+
+    fn field(&self, block: Hash) -> Vec<u8> {
+        encode_state_field(&self.states[&block]).to_vec()
+    }
+
+    /// A child of `parent` with exactly `extra` as miner extra data.
+    fn forge(&self, parent: Hash, nonce: u64, extra: Vec<u8>) -> Block {
+        let index = self.states[&parent].selected_index + 1;
+        build(&self.consensus, vec![parent], index, nonce, extra)
+    }
+
+    fn shutdown(self) {
+        self.consensus.shutdown(self.workers);
+    }
+}
+
+/// Mine `count` blocks on the V2 node and mirror them to the witness and to
+/// every other receiver. Returns the new blocks.
+async fn mine(node: &TestConsensus, witness: &mut Witness, receivers: &[&TestConsensus], count: usize) -> Vec<Block> {
+    let mut blocks = Vec::new();
+    for _ in 0..count {
+        let parent = node.get_sink();
+        let index = witness.states[&parent].selected_index + 1;
+        let block = build(node, vec![parent], index, index, b"v2-miner".to_vec());
+        assert_eq!(submit(node, &block).await, StatusUTXOValid, "V2 node accepts its own template");
+        let expected = witness.field(parent);
+        assert!(block.transactions[0].payload.windows(ISSUANCE_STATE_FIELD_SIZE).any(|w| w == expected.as_slice()));
+        witness.extend(&block).await;
+        for receiver in receivers {
+            assert_eq!(submit(receiver, &block).await, StatusUTXOValid);
+        }
+        blocks.push(block);
+    }
+    blocks
+}
+
+#[tokio::test]
+async fn v2_rejects_every_bad_commitment_and_accepts_the_exact_one() {
+    let config = base_config(|_| {});
+    let node = TestConsensus::new(&v2(&config));
+    let node_workers = node.init();
+    assert!(node.virtual_processor.simnet_issuance_v2_active());
+    let mut witness = Witness::new(&config);
+    mine(&node, &mut witness, &[], 5).await;
+    let tip = node.get_sink();
+    let tip_state = witness.states[&tip];
+    assert!(tip_state.minted > 0 && tip_state.paid == tip_state.minted);
+    let honest = witness.field(tip);
+
+    let mut inflated = tip_state;
+    inflated.minted += 1;
+    inflated.deferred += 1;
+    let parent_of_tip = node.get_block(tip).unwrap().header.direct_parents()[0];
+    let v1_field = IssuanceCommitmentField::from_checkpoint(
+        &kaspa_consensus_core::issuance_checkpoint::IssuanceCheckpoint::derive_from_claims(
+            config.genesis.hash,
+            config.genesis.hash,
+            MAX_SOMPI,
+            &[config.genesis.hash],
+            &[],
+        )
+        .unwrap(),
+    )
+    .encode()
+    .to_vec();
+    let mut unknown_version = honest.clone();
+    unknown_version[0] = 3;
+    let mut shifted = vec![0u8];
+    shifted.extend_from_slice(&honest);
+    let cases: Vec<(&str, Vec<u8>)> = vec![
+        ("missing", vec![]),
+        ("missing (one byte)", vec![2]),
+        ("malformed (truncated)", honest[..ISSUANCE_STATE_FIELD_SIZE - 1].to_vec()),
+        ("unsupported (v1 field)", v1_field),
+        ("unsupported (version 3)", unknown_version),
+        ("unsupported (shifted)", shifted),
+        ("unsupported (user agent)", b"kaspad/2.0 simnet".to_vec()),
+        ("forged (balanced inflation)", encode_state_field(&inflated).to_vec()),
+        ("stale (grandparent state)", witness.field(parent_of_tip)),
+        ("zero digest", {
+            let mut z = vec![0u8; ISSUANCE_STATE_FIELD_SIZE];
+            z[0] = 2;
+            z
+        }),
+    ];
+    for (nonce, (case, extra)) in cases.into_iter().enumerate() {
+        let forged = witness.forge(tip, 10_000 + nonce as u64, extra);
+        assert_eq!(submit(&node, &forged).await, StatusDisqualifiedFromChain, "{case} must be rejected");
+        assert_eq!(node.get_sink(), tip, "{case} must not move the sink");
+    }
+
+    // The exact field, built by the rule-off witness rather than the node's template,
+    // with miner bytes after it, is accepted.
+    let mut exact = honest;
+    exact.extend_from_slice(b"any miner bytes");
+    let accepted = witness.forge(tip, 20_000, exact);
+    assert_eq!(submit(&node, &accepted).await, StatusUTXOValid);
+    assert_eq!(node.get_sink(), accepted.hash());
+    node.shutdown(node_workers);
+    witness.shutdown();
+}
+
+#[tokio::test]
+async fn v2_state_follows_reorganization_and_survives_restart() {
+    let config = base_config(|_| {});
+    let directory = kaspa_database::utils::get_kaspa_tempdir();
+    let open_db = || ConnBuilder::default().with_files_limit(10).with_db_path(directory.path().to_owned()).build().unwrap();
+    let (sender, _notifications) = async_channel::unbounded();
+    let receiver = TestConsensus::with_db(open_db(), &v2(&config), sender);
+    let receiver_workers = receiver.init();
+
+    // Shared prefix, then branch A from the first node and a longer branch B from a second.
+    let node_a = TestConsensus::new(&v2(&config));
+    let workers_a = node_a.init();
+    let mut witness_a = Witness::new(&config);
+    let shared = mine(&node_a, &mut witness_a, &[&receiver], 3).await;
+    let node_b = TestConsensus::new(&v2(&config));
+    let workers_b = node_b.init();
+    let mut witness_b = Witness::new(&config);
+    for block in &shared {
+        assert_eq!(submit(&node_b, block).await, StatusUTXOValid);
+        witness_b.extend(block).await;
+    }
+    let branch_a = mine(&node_a, &mut witness_a, &[&receiver], 2).await;
+    assert_eq!(receiver.get_sink(), branch_a[1].hash());
+    let branch_b = mine(&node_b, &mut witness_b, &[], 4).await;
+    for block in &branch_b {
+        assert!(submit(&receiver, block).await.has_block_body());
+    }
+    assert_eq!(receiver.get_sink(), branch_b[3].hash(), "receiver reorganized onto the heavier branch");
+
+    // A's commitment on B's tip is rejected; B's exact commitment is accepted.
+    let copied = witness_b.forge(branch_b[3].hash(), 30_000, witness_a.field(branch_a[1].hash()));
+    assert_eq!(submit(&receiver, &copied).await, StatusDisqualifiedFromChain);
+
+    receiver.shutdown(receiver_workers);
+    drop(receiver);
+    let (sender, _notifications) = async_channel::unbounded();
+    let reopened = TestConsensus::with_db(open_db(), &v2(&config).to_builder().skip_adding_genesis().build(), sender);
+    let reopened_workers = reopened.init();
+    assert_eq!(reopened.get_sink(), branch_b[3].hash());
+    let forged_after_restart = witness_b.forge(branch_b[3].hash(), 30_001, witness_b.field(branch_b[2].hash()));
+    assert_eq!(submit(&reopened, &forged_after_restart).await, StatusDisqualifiedFromChain);
+    mine(&node_b, &mut witness_b, &[&reopened], 2).await;
+    // A later child of branch A, validated now, still uses A's own stored state.
+    let a_child = mine(&node_a, &mut witness_a, &[], 1).await;
+    assert!(submit(&reopened, &a_child[0]).await.has_block_body());
+
+    reopened.shutdown(reopened_workers);
+    node_a.shutdown(workers_a);
+    node_b.shutdown(workers_b);
+    witness_a.shutdown();
+    witness_b.shutdown();
+}
+
+#[tokio::test]
+async fn v2_needs_no_history_walk_and_survives_real_pruning() {
+    let config = base_config(|params| {
+        params.blockrate.finality_depth = 3;
+        params.blockrate.pruning_depth = 12;
+    });
+    let directory = kaspa_database::utils::get_kaspa_tempdir();
+    let db = ConnBuilder::default().with_files_limit(10).with_db_path(directory.path().to_owned()).build().unwrap();
+    let (sender, _notifications) = async_channel::unbounded();
+    let node = TestConsensus::with_db(db.clone(), &v2(&config), sender);
+    let node_workers = node.init();
+    let mut witness = Witness::new(&config);
+    let blocks = mine(&node, &mut witness, &[], 60).await;
+    assert!(node.get_block(blocks[0].hash()).is_err(), "early bodies must actually be pruned");
+
+    // Delete every per-block settlement record: V2 validation must not need them.
+    let records = kaspa_database::registry::DatabaseStorePrefixes::KascadeSimnetIssuanceReplay as u8;
+    let mut batch = rocksdb::WriteBatch::default();
+    batch.delete_range([records], [records + 1]);
+    db.write(batch).unwrap();
+    assert!(
+        crate::model::stores::simnet_issuance_replay::DbSimnetIssuanceReplayStore::new(db.clone())
+            .get(blocks[59].hash())
+            .unwrap()
+            .is_none()
+    );
+    let tip = node.get_sink();
+    let mut inflated = witness.states[&tip];
+    inflated.paid += 1;
+    inflated.minted += 1;
+    assert_eq!(submit(&node, &witness.forge(tip, 40_000, encode_state_field(&inflated).to_vec())).await, StatusDisqualifiedFromChain);
+    mine(&node, &mut witness, &[], 3).await;
+    let final_state = witness.states[&node.get_sink()];
+    assert!(final_state.minted <= MAX_SOMPI && final_state.paid + final_state.deferred == final_state.minted);
+    node.shutdown(node_workers);
+    witness.shutdown();
+}
+
+#[tokio::test]
+async fn v2_audit_detects_and_repairs_tampered_states_and_refuses_unrecoverable_ones() {
+    use crate::model::stores::simnet_issuance_replay::{
+        DbSimnetIssuanceReplayStore, DbSimnetIssuanceStateStore, SimnetIssuanceReplayRecord,
+    };
+    let config = base_config(|_| {});
+    let rule_config = v2(&config);
+    let directory = kaspa_database::utils::get_kaspa_tempdir();
+    let open_db = || ConnBuilder::default().with_files_limit(10).with_db_path(directory.path().to_owned()).build().unwrap();
+    let db = open_db();
+    let (sender, _notifications) = async_channel::unbounded();
+    let node = TestConsensus::with_db(db.clone(), &rule_config, sender);
+    let node_workers = node.init();
+    let mut witness = Witness::new(&config);
+    let chain: Vec<Hash> = mine(&node, &mut witness, &[], 8).await.iter().map(|block| block.hash()).collect();
+    let states = DbSimnetIssuanceStateStore::new(db.clone());
+    let records = DbSimnetIssuanceReplayStore::new(db.clone());
+    let write_state = |block: Hash, state: IncrementalIssuanceState| {
+        let mut batch = rocksdb::WriteBatch::default();
+        states.insert_batch(&mut batch, block, state).unwrap();
+        db.write(batch).unwrap();
+    };
+    let inflate =
+        |state: IncrementalIssuanceState| IncrementalIssuanceState { minted: state.minted + 1, deferred: state.deferred + 1, ..state };
+    let state_key = |block: Hash| {
+        let mut key = vec![kaspa_database::registry::DatabaseStorePrefixes::KascadeSimnetIssuanceStateV2 as u8];
+        key.extend_from_slice(&block.as_bytes());
+        key
+    };
+    let audit = || node.virtual_processor.audit_and_repair_simnet_issuance_states(1_000).unwrap();
+    let clean = audit();
+    assert_eq!((clean.checked, clean.repaired.len(), clean.sink_unverified, clean.unrecoverable.clone()), (8, 0, false, None));
+
+    // Decodable tampering mid-chain, undecodable bytes elsewhere: both repaired from
+    // records, authenticated by the next block's on-chain field.
+    write_state(chain[2], inflate(witness.states[&chain[2]]));
+    db.put(state_key(chain[4]), [0xee; 3]).unwrap();
+    let report = audit();
+    assert_eq!(report.repaired, vec![chain[2], chain[4]]);
+    assert!(report.unrecoverable.is_none());
+    for block in &chain {
+        assert_eq!(states.get(*block).unwrap(), Some(witness.states[block]));
+    }
+
+    // A tampered record with an authentic state is reported, not "repaired".
+    let original_record = records.get(chain[5]).unwrap().unwrap();
+    let bogus_record = SimnetIssuanceReplayRecord::from_attributed(
+        chain[5],
+        original_record.selected_parent,
+        original_record.selected_index,
+        &[],
+        None,
+    )
+    .unwrap();
+    let mut batch = rocksdb::WriteBatch::default();
+    records.insert_batch(&mut batch, chain[5], bogus_record).unwrap();
+    db.write(batch).unwrap();
+    let report = audit();
+    assert_eq!((report.repaired.len(), report.inconsistent_records.clone()), (0, vec![chain[5]]));
+
+    // Without an audit, a tampered sink state makes this node reject the honest child.
+    let tip = chain[7];
+    write_state(tip, inflate(witness.states[&tip]));
+    let honest_child = witness.forge(tip, 50_000, witness.field(tip));
+    assert_eq!(submit(&node, &honest_child).await, StatusDisqualifiedFromChain, "documented: corruption before audit diverges");
+    // The audit repairs the sink from its record (no child field yet: unverified), and
+    // the next honest child is accepted.
+    let report = audit();
+    assert!(report.sink_unverified);
+    assert_eq!(report.repaired, vec![tip]);
+    let honest_sibling = witness.forge(tip, 50_001, witness.field(tip));
+    assert_eq!(submit(&node, &honest_sibling).await, StatusUTXOValid);
+    witness.extend(&honest_sibling).await;
+
+    // State and record both corrupted: unrecoverable, and a restart refuses to run.
+    write_state(chain[3], inflate(witness.states[&chain[3]]));
+    let mut batch = rocksdb::WriteBatch::default();
+    let record3 = records.get(chain[3]).unwrap().unwrap();
+    records
+        .insert_batch(
+            &mut batch,
+            chain[3],
+            SimnetIssuanceReplayRecord::from_attributed(chain[3], record3.selected_parent, record3.selected_index, &[], None).unwrap(),
+        )
+        .unwrap();
+    db.write(batch).unwrap();
+    assert_eq!(audit().unrecoverable.map(|(block, _)| block), Some(chain[3]));
+    node.shutdown(node_workers);
+    drop(node);
+    drop(states);
+    drop(records);
+    drop(db);
+    let reopen = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let (sender, _notifications) = async_channel::unbounded();
+        TestConsensus::with_db(open_db(), &rule_config.to_builder().skip_adding_genesis().build(), sender)
+    }));
+    let message = reopen.err().map(|payload| payload.downcast_ref::<String>().cloned().unwrap_or_default()).unwrap_or_default();
+    assert!(message.contains("H-2 V2 issuance state cannot be recovered"), "refused to start for the wrong reason: {message:?}");
+    witness.shutdown();
+}
+
+/// Real developer-fee accrual and payout settlements: the V2 state's deferred
+/// liability tracks consensus dev accrual exactly, payouts are releases, and
+/// a forged commitment that hides a payout is rejected.
+#[tokio::test]
+async fn v2_tracks_real_developer_fee_accrual_and_payouts() {
+    let config = base_config(|params| {
+        params.dev_fee_accrual_activation = kaspa_consensus_core::config::params::ForkActivation::always();
+        params.dev_fee_payout_interval = 4;
+        params.dev_fee_permille = 50;
+        params.dev_fee_recipient = Some([7u8; 43]);
+    });
+    let node = TestConsensus::new(&v2(&config));
+    let node_workers = node.init();
+    let mut witness = Witness::new(&config);
+    let blocks = mine(&node, &mut witness, &[], 14).await;
+    let states: Vec<_> = blocks.iter().map(|block| witness.states[&block.hash()]).collect();
+    let accruals = states.windows(2).filter(|pair| pair[1].deferred > pair[0].deferred).count();
+    let payouts: Vec<_> = states.windows(2).filter(|pair| pair[1].deferred < pair[0].deferred).map(|pair| pair[1]).collect();
+    assert!(accruals >= 5, "dev fee must accrue on ordinary blocks");
+    assert!(!payouts.is_empty(), "at least one payout interval must be crossed");
+    for state in &states {
+        assert_eq!(state.deferred, node.virtual_processor.dev_accrued_at_for_test(state.tip), "deferred == consensus accrual");
+        assert_eq!(state.paid + state.deferred, state.minted);
+        assert!(state.minted <= MAX_SOMPI);
+    }
+    // Hiding the most recent payout (claiming the balance is still deferred) is rejected.
+    let tip = node.get_sink();
+    let last = witness.states[&tip];
+    let mut hidden = last;
+    hidden.deferred += 1;
+    hidden.paid -= 1;
+    assert_eq!(submit(&node, &witness.forge(tip, 60_000, encode_state_field(&hidden).to_vec())).await, StatusDisqualifiedFromChain);
+    node.shutdown(node_workers);
+    witness.shutdown();
+}
+
+/// Merged parallel blocks, including red and non-DAA ones, are attributed from the
+/// node's own validated mergeset. Ineligible (non-DAA) sources mint nothing.
+#[tokio::test]
+async fn v2_handles_red_and_non_daa_merges() {
+    let config = base_config(|params| {
+        params.blockrate.ghostdag_k = 1;
+        params.blockrate.difficulty_sample_rate = 1;
+        params.difficulty_window_size = 4;
+        params.min_difficulty_window_size = 2;
+    });
+    let node = TestConsensus::new(&v2(&config));
+    let node_workers = node.init();
+    let mut witness = Witness::new(&config);
+    mine(&node, &mut witness, &[], 3).await;
+    let fork = node.get_sink();
+
+    // Side chain from the fork point, built by the rule-off witness (side blocks are
+    // never chain blocks, so they carry no field), while the main chain advances.
+    let side_builder = TestConsensus::new(&config);
+    let side_workers = side_builder.init();
+    let mut shared_chain = Vec::new();
+    let mut cursor = fork;
+    while cursor != config.genesis.hash {
+        shared_chain.push(node.get_block(cursor).unwrap());
+        cursor = shared_chain.last().unwrap().header.direct_parents()[0];
+    }
+    for block in shared_chain.iter().rev() {
+        assert_eq!(submit(&side_builder, block).await, StatusUTXOValid);
+    }
+    let mut side = Vec::new();
+    let mut parent = fork;
+    for i in 0..3u64 {
+        let block = build(&side_builder, vec![parent], witness.states[&fork].selected_index + 1 + i, 70_000 + i, vec![0x53]);
+        assert_eq!(submit(&side_builder, &block).await, StatusUTXOValid);
+        parent = block.hash();
+        side.push(block);
+    }
+    side_builder.shutdown(side_workers);
+    mine(&node, &mut witness, &[], 8).await;
+    for block in &side {
+        assert!(submit(&witness.consensus, block).await.has_block_body());
+        assert!(submit(&node, block).await.has_block_body());
+    }
+    let main_tip = node.get_sink();
+    let index = witness.states[&main_tip].selected_index + 1;
+    let pending = witness.consensus.lkg_virtual_state.load_full();
+    assert_eq!(pending.ghostdag_data.selected_parent, main_tip);
+    let reds = pending.ghostdag_data.mergeset_reds.len();
+    let non_daa = pending.mergeset_non_daa.len();
+    let merger = build(&node, vec![main_tip, side[2].hash()], index, index, b"merger".to_vec());
+    assert_eq!(submit(&node, &merger).await, StatusUTXOValid);
+    let before = witness.states[&main_tip];
+    let after = witness.extend(&merger).await;
+    assert!(reds > 0, "expected red merged blocks (k = 1)");
+    assert!(non_daa > 0, "expected non-DAA merged blocks (window 4)");
+    let eligible = pending.ghostdag_data.mergeset_blues.len() + reds - non_daa;
+    assert_eq!(after.claim_count - before.claim_count, eligible as u64, "one claim per eligible source");
+
+    // A commitment that counts the non-DAA blocks as minted is rejected.
+    let mut overcounted = after;
+    overcounted.minted += 1;
+    overcounted.paid += 1;
+    assert_eq!(
+        submit(&node, &witness.forge(merger.hash(), 80_000, encode_state_field(&overcounted).to_vec())).await,
+        StatusDisqualifiedFromChain
+    );
+    let next = mine(&node, &mut witness, &[], 1).await;
+    assert_eq!(node.get_sink(), next[0].hash());
+    node.shutdown(node_workers);
+    witness.shutdown();
+}
