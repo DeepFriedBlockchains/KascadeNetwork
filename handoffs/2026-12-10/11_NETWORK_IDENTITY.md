@@ -19,7 +19,7 @@ Qualify the KASCADE-native address identity (`kcade:`, `kcadetest:`, `kcadesim:`
   - `cargo test -p kaspa-addresses --lib`: 5/5 default, and 8/8 with `--features kascade-address-identity`. Vectors come from an independent Python encoder.
   - clippy clean in both modes.
   - Live Simnet run, 11/11. A feature-built release kaspad mines to `kcadesim:` and refuses `zkassim:` payout and balance queries. The default kaspad refuses `kcadesim:`.
-- CI on `75716fa`: run **48532060790** (pull_request). At closeout, Check, Check no_std, Lints, and the WASM jobs passed, while Test Suite and Build Linux Release were still running. Test Suite normally takes 50 to 80 minutes.
+- CI on `75716fa`: run **48532060790** (pull_request): **all 8 jobs passed**, including Test Suite, on 2026-12-10 ~12:06 UTC.
   - The earlier Lints failure on `462ffd8` was rustfmt only, and `75716fa` fixed it.
 
 ## Unresolved owner decisions (do not infer approval)
