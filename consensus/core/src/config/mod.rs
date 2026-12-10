@@ -90,6 +90,10 @@ pub struct Config {
     /// Owner decision H-2: enable the isolated issuance commitment rule. Honoured
     /// only on Simnet; every other network ignores it. Not exposed by kaspad.
     pub simnet_issuance_commitment_rule: bool,
+
+    /// Owner decision H-2 V2: require an incremental issuance-state commitment in
+    /// every chain block's coinbase. Honoured only on Simnet. Not exposed by kaspad.
+    pub simnet_issuance_v2_mandatory: bool,
 }
 
 impl Config {
@@ -148,6 +152,7 @@ impl Config {
             ram_scale: 1.0,
             retention_period_days: None,
             simnet_issuance_commitment_rule: false,
+            simnet_issuance_v2_mandatory: false,
         }
     }
 
@@ -212,6 +217,11 @@ impl ConfigBuilder {
 
     /// Owner decision H-2: isolated Simnet-only issuance commitment rule. Ignored
     /// on every other network.
+    pub fn enable_simnet_issuance_v2_rule(mut self) -> Self {
+        self.config.simnet_issuance_v2_mandatory = true;
+        self
+    }
+
     pub fn enable_simnet_issuance_commitment_rule(mut self) -> Self {
         self.config.simnet_issuance_commitment_rule = true;
         self

@@ -110,6 +110,38 @@ impl DbSimnetIssuanceReplayStore {
     }
 }
 
+/// Owner decision H-2 V2: one incremental issuance state per locally validated
+/// chain block, keyed by block hash. Read for the selected parent of every block
+/// validated while the V2 rule is active. Uncached, so on-disk corruption is
+/// always observed.
+#[derive(Clone)]
+pub struct DbSimnetIssuanceStateStore {
+    access: CachedDbAccess<Hash, crate::processes::incremental_issuance_state::IncrementalIssuanceState, BlockHasher>,
+}
+
+impl DbSimnetIssuanceStateStore {
+    pub fn new(db: Arc<DB>) -> Self {
+        Self { access: CachedDbAccess::new(db, CachePolicy::Empty, DatabaseStorePrefixes::KascadeSimnetIssuanceStateV2.into()) }
+    }
+
+    pub fn get(&self, block: Hash) -> StoreResult<Option<crate::processes::incremental_issuance_state::IncrementalIssuanceState>> {
+        match self.access.read(block) {
+            Ok(state) => Ok(Some(state)),
+            Err(StoreError::KeyNotFound(_)) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub fn insert_batch(
+        &self,
+        batch: &mut WriteBatch,
+        block: Hash,
+        state: crate::processes::incremental_issuance_state::IncrementalIssuanceState,
+    ) -> StoreResult<()> {
+        self.access.write(BatchDbWriter::new(batch), block, state)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

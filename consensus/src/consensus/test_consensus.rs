@@ -294,6 +294,37 @@ impl TestConsensus {
         self.consensus.shutdown(wait_handles)
     }
 
+    /// Pruning runs on its own processor, asynchronously to block processing. Waits
+    /// until it has fully caught up with the current sink: the pruning point equals
+    /// the one the sink implies, the pruning UTXO set sits at it, and the data prune
+    /// below it has completed. The target is computed, not guessed, so a test that
+    /// calls this observes the same pruned state on any machine. Blocks the calling
+    /// thread (pruning runs on its own OS thread). Panics on timeout.
+    pub fn wait_for_pruning_to_settle(&self, timeout: std::time::Duration) {
+        use crate::model::stores::{ghostdag::GhostdagStoreReader, pruning::PruningStoreReader};
+        use kaspa_consensus_core::api::ConsensusApi;
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            let sink = self.consensus.get_sink();
+            let sink_ghostdag = self.consensus.storage.ghostdag_store.get_compact_data(sink).unwrap();
+            let (pruning_point, retention_checkpoint, retention_root) = {
+                let read = self.consensus.storage.pruning_point_store.read();
+                (read.pruning_point().unwrap(), read.retention_checkpoint().unwrap(), read.retention_period_root().unwrap())
+            };
+            let utxoset_position = self.consensus.storage.pruning_meta_stores.read().utxoset_position().unwrap();
+            let target_reached =
+                self.consensus.services.pruning_point_manager.next_pruning_points(sink_ghostdag, pruning_point).is_empty();
+            let settled = target_reached
+                && utxoset_position == pruning_point
+                && (self.consensus.config.is_archival || retention_checkpoint == retention_root);
+            if settled {
+                return;
+            }
+            assert!(std::time::Instant::now() < deadline, "pruning did not settle within {timeout:?} (pruning point {pruning_point})");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
     pub fn window_manager(&self) -> &DbWindowManager {
         &self.consensus.services.window_manager
     }
