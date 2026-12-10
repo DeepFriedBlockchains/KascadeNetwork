@@ -99,7 +99,23 @@ impl From<&VirtualState> for VirtualStateStats {
             daa_score: state.daa_score,
             bits: state.bits,
             past_median_time: state.past_median_time,
+            sink: state.ghostdag_data.selected_parent,
         }
+    }
+}
+
+#[cfg(test)]
+mod virtual_state_stats_tests {
+    use super::*;
+
+    #[test]
+    fn stats_snapshot_pairs_sink_with_daa_score_from_one_state() {
+        let mut state = VirtualState::default();
+        state.daa_score = 2;
+        state.ghostdag_data.selected_parent = Hash::from_u64_word(2);
+        let stats = VirtualStateStats::from(&state);
+        assert_eq!(stats.daa_score, 2);
+        assert_eq!(stats.sink, Hash::from_u64_word(2));
     }
 }
 
