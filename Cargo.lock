@@ -6912,6 +6912,7 @@ dependencies = [
  "rand_distr 0.4.3",
  "rayon",
  "secp256k1",
+ "serde_json",
  "tokio",
 ]
 
