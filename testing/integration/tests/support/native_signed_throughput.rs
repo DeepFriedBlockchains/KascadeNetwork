@@ -9,6 +9,7 @@ const MATURITY: u64 = 2;
 const BLOCK_INTERVAL: Duration = Duration::from_millis(200);
 const WAVE_INTERVAL: Duration = Duration::from_millis(400);
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(50);
+const PROCESS_SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
 const EARLY_WAKE_GUARD: Duration = Duration::from_millis(2);
 const NODE_NAMES: [&str; 3] = ["miner", "submitter", "follower"];
 /// Confirmations `utils::fetch_spendable_utxos` requires before a non-coinbase
@@ -297,6 +298,85 @@ async fn fan_out_funding(
     funding.iter().map(|tx| tx.id()).collect()
 }
 
+/// Whole-process CPU and memory samples taken during the measured window. All
+/// three daemons and the load driver share this process, so the figures are the
+/// combined cost of a three-node single-host Simnet plus its submitter.
+#[derive(Default)]
+struct ProcessSamples {
+    clock_ticks_per_second: u64,
+    /// (sample time, cumulative user+system CPU ticks, resident set kB)
+    samples: Vec<(Instant, u64, u64)>,
+}
+
+/// Cumulative user+system CPU ticks and current RSS (kB) of this process, from
+/// Linux procfs. `None` where procfs is unavailable.
+fn read_process_usage() -> Option<(u64, u64)> {
+    let stat = fs::read_to_string("/proc/self/stat").ok()?;
+    // Fields after the parenthesised command name; utime and stime are fields 14
+    // and 15 of the full line, so 12 and 13 after the name.
+    let after_name = &stat[stat.rfind(')')? + 2..];
+    let fields = after_name.split_whitespace().collect::<Vec<_>>();
+    let ticks = fields.get(11)?.parse::<u64>().ok()? + fields.get(12)?.parse::<u64>().ok()?;
+    let status = fs::read_to_string("/proc/self/status").ok()?;
+    let rss_kb = status.lines().find_map(|line| line.strip_prefix("VmRSS:"))?.split_whitespace().next()?.parse::<u64>().ok()?;
+    Some((ticks, rss_kb))
+}
+
+fn clock_ticks_per_second() -> u64 {
+    std::process::Command::new("getconf")
+        .arg("CLK_TCK")
+        .output()
+        .ok()
+        .and_then(|output| String::from_utf8(output.stdout).ok())
+        .and_then(|text| text.trim().parse::<u64>().ok())
+        .filter(|ticks| *ticks > 0)
+        .unwrap_or(100)
+}
+
+async fn sample_process(samples: &mut ProcessSamples) {
+    samples.clock_ticks_per_second = clock_ticks_per_second();
+    loop {
+        if let Some((ticks, rss_kb)) = read_process_usage() {
+            samples.samples.push((Instant::now(), ticks, rss_kb));
+        }
+        tokio::time::sleep(PROCESS_SAMPLE_INTERVAL).await;
+    }
+}
+
+fn report_process_samples(samples: &ProcessSamples, start: Instant) {
+    let host_cpus = std::thread::available_parallelism().map_or(0, |cpus| cpus.get());
+    let (Some(first), Some(last)) = (samples.samples.first(), samples.samples.last()) else {
+        println!("phase6_native_signed_throughput_process available=false host_cpus={host_cpus}");
+        return;
+    };
+    let ticks = samples.clock_ticks_per_second as f64;
+    let wall = last.0.duration_since(first.0).as_secs_f64();
+    let mean_cores = if wall > 0.0 { (last.1 - first.1) as f64 / ticks / wall } else { 0.0 };
+    let mut interval_cores = samples
+        .samples
+        .windows(2)
+        .map(|pair| {
+            let dt = pair[1].0.duration_since(pair[0].0).as_secs_f64();
+            if dt > 0.0 { (pair[1].1 - pair[0].1) as f64 / ticks / dt } else { 0.0 }
+        })
+        .collect::<Vec<_>>();
+    interval_cores.sort_unstable_by(f64::total_cmp);
+    let pick = |q: f64| interval_cores.get(((interval_cores.len() as f64 - 1.0) * q).round() as usize).copied().unwrap_or(0.0);
+    let peak_rss_kb = samples.samples.iter().map(|(_, _, rss)| *rss).max().unwrap_or(0);
+    println!(
+        "phase6_native_signed_throughput_process available=true host_cpus={host_cpus} clock_ticks={} samples={} sampled_us={} cpu_cores_mean={mean_cores:.3} cpu_cores_p50_p95_max=[{:.3}, {:.3}, {:.3}] rss_kb_start={} rss_kb_end={} rss_kb_peak={peak_rss_kb} first_sample_offset_us={}",
+        samples.clock_ticks_per_second,
+        samples.samples.len(),
+        (wall * 1e6) as u64,
+        pick(0.5),
+        pick(0.95),
+        pick(1.0),
+        first.2,
+        last.2,
+        first.0.saturating_duration_since(start).as_micros(),
+    );
+}
+
 async fn sample_resources(nodes: [&GrpcClient; 3], stage: &str) {
     for (name, client) in NODE_NAMES.into_iter().zip(nodes) {
         let metrics = client.get_metrics(true, false, true, false, true, false).await.unwrap();
@@ -444,6 +524,51 @@ async fn phase6_measures_15000_native_signed_spends_at_1500_offered_tps() {
     .await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "dedicated 1,750 TPS offered native signed overload workload"]
+async fn phase6_measures_17500_native_signed_spends_at_1750_offered_tps() {
+    // 700 spends per 400 ms wave are a nominal 1,750 TPS offer for 10 s, above the
+    // ~1,520 TPS compute-mass ceiling of this transaction shape at 5 BPS, so a
+    // backlog is expected to build and then drain. Mass limits are unchanged.
+    // Mining stops once every spend is included, bounded by 350 blocks (~70 s).
+    // Throughput is measured, never gated: only settlement correctness is asserted.
+    run_workload(Workload {
+        blocks: 350,
+        spends: 17_500,
+        spends_per_wave: 700,
+        observe_mempools: true,
+        measure_mass_and_disk: true,
+        early_wake_guard: false,
+        in_flight: 32,
+        fan_out: 8,
+        tx_relay_interval_ms: Some(100),
+        stop_when_drained: true,
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "dedicated 2,000 TPS offered native signed overload workload"]
+async fn phase6_measures_20000_native_signed_spends_at_2000_offered_tps() {
+    // 800 spends per 400 ms wave are a nominal 2,000 TPS offer for 10 s, about 30%
+    // above the ~1,520 TPS compute-mass ceiling. Mass limits are unchanged. Mining
+    // stops once every spend is included, bounded by 400 blocks (~80 s).
+    // Throughput is measured, never gated: only settlement correctness is asserted.
+    run_workload(Workload {
+        blocks: 400,
+        spends: 20_000,
+        spends_per_wave: 800,
+        observe_mempools: true,
+        measure_mass_and_disk: true,
+        early_wake_guard: false,
+        in_flight: 32,
+        fan_out: 8,
+        tx_relay_interval_ms: Some(100),
+        stop_when_drained: true,
+    })
+    .await;
+}
+
 async fn run_workload(mut workload: Workload) {
     if let Some(in_flight) = in_flight_override() {
         workload.in_flight = in_flight;
@@ -545,11 +670,17 @@ async fn run_workload(mut workload: Workload) {
     // Mining never waits for a wave to propagate. This is a real queued
     // workload; the existing idle-inventory qualification remains distinct.
     let start = Instant::now();
+    let mut process = ProcessSamples::default();
     let paced_work = async {
-        tokio::join!(
-            submit_waves(&submitter_rpc, &spends, workload.spends_per_wave, workload.in_flight),
-            mine_workload(&leader_rpc, &miner, &spends_by_id, workload.blocks, workload.early_wake_guard, workload.stop_when_drained)
-        )
+        tokio::select! {
+            result = async {
+                tokio::join!(
+                    submit_waves(&submitter_rpc, &spends, workload.spends_per_wave, workload.in_flight),
+                    mine_workload(&leader_rpc, &miner, &spends_by_id, workload.blocks, workload.early_wake_guard, workload.stop_when_drained)
+                )
+            } => result,
+            _ = sample_process(&mut process) => unreachable!(),
+        }
     };
     let mut mempools: [MempoolSamples; 3] = std::array::from_fn(|_| MempoolSamples::default());
     let (submissions, native) = if workload.observe_mempools {
@@ -567,6 +698,8 @@ async fn run_workload(mut workload: Workload) {
         assert_eq!(native.len(), workload.blocks);
     }
     assert!(native.windows(2).all(|pair| pair[1].started.duration_since(pair[0].started) >= BLOCK_INTERVAL));
+
+    report_process_samples(&process, start);
 
     for (block, sample) in native.iter().enumerate() {
         println!(
