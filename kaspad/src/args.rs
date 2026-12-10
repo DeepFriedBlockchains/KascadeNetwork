@@ -686,7 +686,7 @@ impl Args {
         }
 
         validate_ua_rules(&args.ua_rule)?;
-        validate_tx_relay_interval(args.tx_relay_interval_ms)?;
+        validate_tx_relay_interval(args.tx_relay_interval_ms, args.simnet)?;
 
         Ok(args)
     }
@@ -705,12 +705,18 @@ fn arg_match_many_unwrap_or<T: Clone + Send + Sync + 'static>(m: &clap::ArgMatch
     }
 }
 
-fn validate_tx_relay_interval(interval_ms: Option<u64>) -> Result<(), clap::Error> {
+/// Owner decision N-3: the relay batching override is an experimental Simnet-only tool.
+/// Every other network keeps the 500 ms production default.
+fn validate_tx_relay_interval(interval_ms: Option<u64>, simnet: bool) -> Result<(), clap::Error> {
     // The command line is range-checked by clap; this also covers the configuration file.
     match interval_ms {
         Some(ms) if !(MIN_TX_RELAY_INTERVAL_MS..=MAX_TX_RELAY_INTERVAL_MS).contains(&ms) => Err(clap::Error::raw(
             clap::error::ErrorKind::ValueValidation,
             format!("invalid --tx-relay-interval-ms `{ms}`: expected {MIN_TX_RELAY_INTERVAL_MS}..={MAX_TX_RELAY_INTERVAL_MS}"),
+        )),
+        Some(_) if !simnet => Err(clap::Error::raw(
+            clap::error::ErrorKind::ArgumentConflict,
+            "--tx-relay-interval-ms is experimental and only allowed together with --simnet",
         )),
         _ => Ok(()),
     }
@@ -745,16 +751,31 @@ mod tests {
 
     #[test]
     fn parses_tx_relay_interval() {
-        let args = Args::parse(["kaspad", "--tx-relay-interval-ms=50"]).unwrap();
+        let args = Args::parse(["kaspad", "--simnet", "--tx-relay-interval-ms=50"]).unwrap();
 
         assert_eq!(args.tx_relay_interval_ms, Some(50));
     }
 
     #[test]
     fn rejects_out_of_range_tx_relay_interval() {
-        assert!(Args::parse(["kaspad", "--tx-relay-interval-ms=9"]).is_err());
-        assert!(Args::parse(["kaspad", "--tx-relay-interval-ms=5001"]).is_err());
-        assert!(Args::parse(["kaspad", "--tx-relay-interval-ms=0"]).is_err());
+        assert!(Args::parse(["kaspad", "--simnet", "--tx-relay-interval-ms=9"]).is_err());
+        assert!(Args::parse(["kaspad", "--simnet", "--tx-relay-interval-ms=5001"]).is_err());
+        assert!(Args::parse(["kaspad", "--simnet", "--tx-relay-interval-ms=0"]).is_err());
+    }
+
+    #[test]
+    fn rejects_tx_relay_interval_outside_simnet() {
+        assert!(Args::parse(["kaspad", "--tx-relay-interval-ms=50"]).is_err());
+        assert!(Args::parse(["kaspad", "--testnet", "--tx-relay-interval-ms=50"]).is_err());
+        assert!(Args::parse(["kaspad", "--devnet", "--tx-relay-interval-ms=50"]).is_err());
+        assert!(Args::parse(["kaspad", "--testnet", "--tx-relay-interval-ms=500"]).is_err());
+    }
+
+    #[test]
+    fn tx_relay_interval_default_allowed_on_every_network() {
+        for net in ["--testnet", "--devnet", "--simnet"] {
+            assert_eq!(Args::parse(["kaspad", net]).unwrap().tx_relay_interval_ms, None);
+        }
     }
 
     #[test]

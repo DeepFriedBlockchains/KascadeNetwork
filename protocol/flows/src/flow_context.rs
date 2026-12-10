@@ -376,7 +376,13 @@ impl FlowContext {
         let orphan_resolution_range = BASELINE_ORPHAN_RESOLUTION_RANGE + (bps as f64).log2().ceil() as u32;
         let user_agent_rules = UserAgentRuleSet::parse_lossy(&config.user_agent_rules);
         // Absent configuration keeps the production relay batching interval unchanged.
-        let tx_relay_interval = config.tx_relay_interval_ms.map(Duration::from_millis).unwrap_or(DEFAULT_BROADCAST_INTERVAL);
+        // Owner decision N-3: overrides apply on Simnet only; any other network keeps the default
+        // even if a caller bypasses kaspad argument validation.
+        let tx_relay_interval = config
+            .tx_relay_interval_ms
+            .filter(|_| config.net.network_type == kaspa_consensus_core::network::NetworkType::Simnet)
+            .map(Duration::from_millis)
+            .unwrap_or(DEFAULT_BROADCAST_INTERVAL);
 
         // The maximum amount of orphans allowed in the orphans pool. This number is an approximation
         // of how many orphans there can possibly be on average bounded by an upper bound.
