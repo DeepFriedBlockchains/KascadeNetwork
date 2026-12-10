@@ -17,6 +17,16 @@ The [protocol draft](../../KASCADE-SPEC.md#21-required-testnet-coverage) defines
 
 Use the existing [daemon fixture](../../testing/integration/src/daemon_integration_tests.rs) to add the three-node competing-branch/rejoin case under `phase6-staging-preview`. Compare the committed pruning and shielded views after reconnect and restart. Run the focused case and all eight [CI jobs](../../.github/workflows/ci.yaml). Keep public activation gated on separate maintainer authorization.
 
+## Evidence log — 2026-12-10 (RPC coherence and three-node convergence)
+
+| Check | Commit | Run | Result |
+| --- | --- | --- | --- |
+| Three-namespace native convergence (12 blocks, real PoW) with the `getBlockDagInfo` snapshot fix | `b8d8fc8` (#170) | [48519119880](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/48519119880) | Pass, 8/8 jobs. Pre-fix `428286c` failed 5/25 locally with the #165 signature. |
+| RPC sink/DAA snapshot coherence, in-process, 4 readers racing 300 commits | `b8d8fc8` | same | Pass. Pre-fix handler fails 3/3 locally. |
+| Sustained native 5 BPS, 3 namespace-linked nodes, netem delay+loss, 6 concurrent RPC readers | `90d7c47` (candidate #165+#170) | [48530409665](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/48530409665) | Step pass: 5.015329 BPS, 232,843 readings, 0 torn, all nodes converged. Full run pending at 11:55 UTC. |
+
+Open: transaction-load convergence with coherence checks (patch unverified), physical multi-host evidence, and owner approval to merge #170.
+
 ## Reproducible acceptance evidence
 
 Record these fields in the development report for each completed check.

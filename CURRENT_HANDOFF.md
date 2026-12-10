@@ -76,6 +76,22 @@ Owner ruling 09:43 UTC: #178 is preserved as an isolated Simnet experiment. Keep
 
 Updated December 3, 2026.
 
+### Three-node convergence #170 and integration candidate (updated 2026-12-10 ~11:55 UTC)
+
+Packages: [`handoffs/2026-12-10/01_CORE_CONVERGENCE.md`](handoffs/2026-12-10/01_CORE_CONVERGENCE.md), [`02_UNIFIED_PHASE6_INTEGRATION.md`](handoffs/2026-12-10/02_UNIFIED_PHASE6_INTEGRATION.md).
+
+- **#170 @ `b8d8fc8` qualified:** run [48519119880](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/48519119880) passed 8/8.
+  - The routed three-namespace convergence step ran (branch added to its gate) and passed 12/12 sequences in 110–113 ms.
+  - New regression `daemon_block_dag_info_pairs_sink_with_daa_score` passed. Locally it fails 3/3 against the pre-fix handler.
+  - Nextest: 1630 passed.
+  - Local routed A/B: `428286c` failed 5/25, the fix passed 28/28.
+  - **Not merged; merging into #165 needs owner approval.**
+- **Candidate `claude/project-thread-vq1tfr` @ `90d7c47`** (#165 + #170, on all 29 #165 gates, plus an rpc-stress step):
+  - Run [48530409665](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/48530409665): 7/8 jobs passed. Test Suite was still in nextest at 11:55 UTC; read the final result.
+  - RPC stress under netem (delay 35±10 ms, 1% loss, 5 packets dropped on the impaired link): 300 native blocks at **5.015329 submitted BPS**; **232,843 `getBlockDagInfo` readings across three nodes, 0 torn**; converged at 59.921 s.
+  - Also passed: three-namespace convergence, impaired-link and constrained-egress recovery, bootstrap-offline catch-up, and restart and staging cleanup recovery steps.
+- An UNVERIFIED TPS-load coherence observer patch (for #179 + #170) is in `handoffs/2026-12-10/patches/`.
+
 ## December 3 combined Simnet qualification
 
 This branch combines the previously staged operational and impaired-link test tree with the routed listener fix from [#137](https://github.com/DeepFriedBlockchains/KascadeNetwork/pull/137). The unrelated older handoff history follows. The [profile-audit handoff](https://github.com/DeepFriedBlockchains/KascadeNetwork/blob/503f14d6246e8d693055126dcef75ba2d31323ba/CURRENT_HANDOFF.md) records the wider checkpoint.
