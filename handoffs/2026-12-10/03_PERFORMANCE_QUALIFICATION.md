@@ -16,7 +16,7 @@ Measure native signed-transaction throughput of the Phase 6 Simnet candidate at 
 
 #179 commits on top of #172's `1a59291`: `48c2e50` (1,000/1,500 workloads), `47bc8a6` (`[skip ci]` marker), `cde0f71` (1,000/1,500 results, `KASCADE_SIMNET_THROUGHPUT_IN_FLIGHT` override), `e2cfdfc` (1,750/2,000 workloads, in-window CPU/RSS sampler, results, acceptance matrix + CURRENT_HANDOFF.md update). **Note:** #179's base is `1a59291`, not `87a2d39`; merge #172's branch into #179 before integration (no rebase/force-push).
 
-**Pending CI:** run **48533764757** on `e2cfdfc` — at 11:30 UTC, Check WASM32 / Check no_std / Test WASM32 passed; Test Suite, Lints, Check, Build Linux Release, Build WASM32 SDK in progress. Follow-up: read the result (`gh api repos/DeepFriedBlockchains/KascadeNetwork/actions/runs/48533764757/jobs`); fix any failure at root cause. The TPS CI steps in `.github/workflows/ci.yaml` are gated on the `validation/...` branch name, so they do **not** run on #179.
+**CI:** run **48533764757** on `e2cfdfc`: **8/8 green** (completed 12:22 UTC). The TPS CI steps in `.github/workflows/ci.yaml` are gated on the `validation/...` branch name, so they do **not** run on #179.
 
 ## Verified results (local runs, not CI)
 
@@ -62,7 +62,7 @@ Env overrides: `KASCADE_SIMNET_TX_RELAY_INTERVAL_MS` (10..=5000), `KASCADE_SIMNE
 
 ## Next tasks (priority order)
 
-1. Read CI run 48533764757 on `e2cfdfc`; fix any red job at root cause.
+1. (Done: CI run 48533764757 on `e2cfdfc` 8/8 green.)
 2. Merge #172's branch (`87a2d39`) into #179's branch so #179 carries N-3; one CI run.
 3. Open-loop or multi-submitter offer so 1,750/2,000 points reach their nominal rate (harness-only change).
 4. 3× repeats per point for variance; 30–60 s offers.
@@ -91,4 +91,4 @@ Changing consensus mass limits, block rate, validation, emission/tokenomics; cha
 
 ## Continuation prompt (copy-ready)
 
-> You are continuing KASCADE Phase 6 performance qualification in the public repo DeepFriedBlockchains/KascadeNetwork. Read `handoffs/2026-12-10/03_PERFORMANCE_QUALIFICATION.md` and `docs/development/PHASE6_TPS_QUALIFICATION_2026-12-10.md` on branch `claude/project-thread-jd25uq` (draft PR #179, based on #172). First, check CI run 48533764757 on commit e2cfdfc and fix any failing job at its root cause without weakening tests. Then merge #172's branch (`feat/phase6-configurable-tx-relay-interval-20261210` @ 87a2d39) into the #179 branch (no rebase or force-push). Next, make the throughput harness offer open-loop (or use multiple submitters) so the 1,750 and 2,000 TPS points reach their nominal rate, then run each of 1,500/1,750/2,000 three times in a release build, one at a time, recording SHA, host, raw log hashes, settled TPS, latency, block utilization, CPU, RSS, backlog and convergence. Keep release performance evidence separate from debug CI correctness. Do not change consensus mass limits, validation, block rate, tokenomics or the 500 ms production relay default. Do not merge or announce results; open/update draft PRs only, and push checkpoints often.
+> You are continuing KASCADE Phase 6 performance qualification in the public repo DeepFriedBlockchains/KascadeNetwork. Read `handoffs/2026-12-10/03_PERFORMANCE_QUALIFICATION.md` and `docs/development/PHASE6_TPS_QUALIFICATION_2026-12-10.md` on branch `claude/project-thread-jd25uq` (draft PR #179, based on #172). CI run 48533764757 on e2cfdfc passed 8/8. First, merge #172's branch (`feat/phase6-configurable-tx-relay-interval-20261210` @ 87a2d39) into the #179 branch (no rebase or force-push). Next, make the throughput harness offer open-loop (or use multiple submitters) so the 1,750 and 2,000 TPS points reach their nominal rate, then run each of 1,500/1,750/2,000 three times in a release build, one at a time, recording SHA, host, raw log hashes, settled TPS, latency, block utilization, CPU, RSS, backlog and convergence. Keep release performance evidence separate from debug CI correctness. Do not change consensus mass limits, validation, block rate, tokenomics or the 500 ms production relay default. Do not merge or announce results; open/update draft PRs only, and push checkpoints often.
