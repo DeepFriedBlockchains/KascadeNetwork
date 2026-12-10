@@ -1,5 +1,6 @@
-//! Review-only 35-year issuance candidate for an ordinal of unique rewarded units.
-//! No live coinbase consumer or network activation is wired to this module.
+//! 35-year issuance candidate for an ordinal of unique rewarded units.
+//! Consumed only by the disabled-by-default finite-emission path in `coinbase.rs`
+//! (see `finite_emission.rs`); no network activates it.
 
 use kaspa_consensus_core::constants::SOMPI_PER_KASPA;
 
@@ -108,6 +109,57 @@ mod tests {
         assert_eq!(subsidy_kazmi(TOTAL_SLOTS - 1), 105_607_524);
         assert_eq!(PRIMARY.rounding_slots, 788_939_996);
         assert_eq!(TAIL.rounding_slots, 1_972_350_004);
+    }
+
+    /// Exhaustive oracle that does not use `floor_sum`. Slot `k` of a phase pays
+    /// `floor((last_numerator + step * (slots - 1 - k)) / slots^2)`, plus one Kazmi while
+    /// `k < rounding_slots`. Walk every one of the 5,522,580,000 slots with exact
+    /// quotient/remainder updates, and check the running totals, monotonicity across every
+    /// boundary (including the join) and agreement with `subsidy_kazmi` at sampled slots.
+    #[test]
+    fn emission_candidate_exhaustive_walk_conserves_budgets_and_never_increases() {
+        let mut total = 0u128;
+        let mut previous = u64::MAX;
+        let mut compared = 0u64;
+        for (offset, phase) in [(0, PRIMARY), (PRIMARY_SLOTS, TAIL)] {
+            let slots = u64::try_from(phase.slots).unwrap();
+            let rounding_slots = u64::try_from(phase.rounding_slots).unwrap();
+            let denominator = u64::try_from(phase.denominator).unwrap();
+            let step_quotient = u64::try_from(phase.step / phase.denominator).unwrap();
+            let step_remainder = u64::try_from(phase.step % phase.denominator).unwrap();
+            let start = phase.last_numerator + phase.step * (phase.slots - 1);
+            let mut quotient = u64::try_from(start / phase.denominator).unwrap();
+            let mut remainder = u64::try_from(start % phase.denominator).unwrap();
+            for k in 0..slots {
+                let subsidy = quotient + u64::from(k < rounding_slots);
+                assert!(subsidy <= previous, "subsidy increases at slot {}", offset + k);
+                if k % 1_000_003 == 0 || k + 1 >= slots || k + 1 == rounding_slots || k == rounding_slots {
+                    assert_eq!(subsidy, subsidy_kazmi(offset + k), "oracle disagrees at slot {}", offset + k);
+                    compared += 1;
+                }
+                previous = subsidy;
+                total += u128::from(subsidy);
+                if k + 1 < slots {
+                    quotient -= step_quotient;
+                    if remainder < step_remainder {
+                        remainder += denominator - step_remainder;
+                        quotient -= 1;
+                    } else {
+                        remainder -= step_remainder;
+                    }
+                }
+            }
+            assert_eq!(total, u128::from(cumulative_kazmi(offset + slots)));
+        }
+        assert!(compared > 5_000);
+        assert_eq!(total, u128::from(PRIMARY_KAZMI) + u128::from(TAIL_KAZMI));
+        assert_eq!(total, 2_900_000_000_000_000_000);
+        assert_eq!(cumulative_kazmi(PRIMARY_SLOTS), PRIMARY_KAZMI);
+        assert_eq!(previous, subsidy_kazmi(TOTAL_SLOTS - 1));
+        for slot in [TOTAL_SLOTS, TOTAL_SLOTS + 1, TOTAL_SLOTS + 1_000_000_007, u64::MAX - 1, u64::MAX] {
+            assert_eq!(subsidy_kazmi(slot), 0, "subsidy after the final slot {slot}");
+            assert_eq!(cumulative_kazmi(slot), MAX_SOMPI);
+        }
     }
 
     #[test]
