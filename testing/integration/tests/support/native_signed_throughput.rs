@@ -28,6 +28,21 @@ const IN_FLIGHT_ENV: &str = "KASCADE_SIMNET_THROUGHPUT_IN_FLIGHT";
 /// Upper bound on the in-flight override, so a typo cannot open thousands of
 /// concurrent submissions against a test node.
 const MAX_IN_FLIGHT_OVERRIDE: usize = 1024;
+/// Opt-in open-loop offer (`1`/`true`): waves start on a fixed schedule even when
+/// earlier waves are still being admitted. Unset or `0`/`false` keeps the
+/// closed-loop submitter used for all recorded closed-loop evidence.
+const OPEN_LOOP_ENV: &str = "KASCADE_SIMNET_THROUGHPUT_OPEN_LOOP";
+
+fn open_loop_override() -> bool {
+    match std::env::var(OPEN_LOOP_ENV) {
+        Err(_) => false,
+        Ok(value) => match value.trim() {
+            "1" | "true" => true,
+            "0" | "false" | "" => false,
+            other => panic!("{OPEN_LOOP_ENV} must be 1/true or 0/false, got `{other}`"),
+        },
+    }
+}
 
 fn in_flight_override() -> Option<usize> {
     let value = std::env::var(IN_FLIGHT_ENV).ok()?;
@@ -95,6 +110,20 @@ struct MempoolSamples {
     depth: Vec<(Instant, usize)>,
 }
 
+async fn submit_spend(client: &GrpcClient, position: usize, spend: &Spend) -> (usize, SubmissionSample) {
+    let id = spend.transaction.id();
+    let started = Instant::now();
+    let accepted = client
+        .submit_transaction((&spend.transaction).into(), false)
+        .await
+        .unwrap_or_else(|error| panic!("submission {id} at wave position {position} rejected: {error}"));
+    assert_eq!(accepted, id);
+    (position, SubmissionSample { started, accepted: Instant::now() })
+}
+
+/// Closed loop: each wave starts after the previous wave's last admission and
+/// at least `WAVE_INTERVAL` after the previous wave started, so slow admission
+/// lowers the achieved offer below nominal.
 async fn submit_waves(client: &GrpcClient, spends: &[Spend], spends_per_wave: usize, in_flight: usize) -> Vec<SubmissionSample> {
     let mut submissions = Vec::with_capacity(spends.len());
     let mut deadline = Instant::now();
@@ -102,16 +131,7 @@ async fn submit_waves(client: &GrpcClient, spends: &[Spend], spends_per_wave: us
         sleep_until(deadline).await;
         deadline = Instant::now() + WAVE_INTERVAL;
         let mut wave_samples = stream::iter(wave.iter().enumerate())
-            .map(|(position, spend)| async move {
-                let id = spend.transaction.id();
-                let started = Instant::now();
-                let accepted = client
-                    .submit_transaction((&spend.transaction).into(), false)
-                    .await
-                    .unwrap_or_else(|error| panic!("submission {id} at wave position {position} rejected: {error}"));
-                assert_eq!(accepted, id);
-                (position, SubmissionSample { started, accepted: Instant::now() })
-            })
+            .map(|(position, spend)| submit_spend(client, position, spend))
             .buffer_unordered(in_flight)
             .collect::<Vec<_>>()
             .await;
@@ -120,6 +140,31 @@ async fn submit_waves(client: &GrpcClient, spends: &[Spend], spends_per_wave: us
         submissions.extend(wave_samples.into_iter().map(|(_, sample)| sample));
     }
     submissions
+}
+
+/// Open loop: wave `i` starts at `origin + i * WAVE_INTERVAL` whether or not
+/// earlier waves finished, so the nominal rate is offered even when admission
+/// lags. Each wave keeps at most `in_flight` submissions outstanding; total
+/// concurrency is `in_flight` times the number of overlapping waves.
+async fn submit_waves_open_loop(
+    client: &GrpcClient,
+    spends: &[Spend],
+    spends_per_wave: usize,
+    in_flight: usize,
+) -> Vec<SubmissionSample> {
+    let origin = Instant::now();
+    let waves = spends.chunks(spends_per_wave).enumerate().map(|(index, wave)| async move {
+        sleep_until(origin + WAVE_INTERVAL * u32::try_from(index).unwrap()).await;
+        let mut wave_samples = stream::iter(wave.iter().enumerate())
+            .map(|(position, spend)| submit_spend(client, position, spend))
+            .buffer_unordered(in_flight)
+            .collect::<Vec<_>>()
+            .await;
+        wave_samples.sort_unstable_by_key(|(position, _)| *position);
+        wave_samples
+    });
+    // join_all returns waves in input order, so samples stay in spend order.
+    futures_util::future::join_all(waves).await.into_iter().flatten().map(|(_, sample)| sample).collect()
 }
 
 async fn mine_workload(
@@ -573,6 +618,7 @@ async fn run_workload(mut workload: Workload) {
     if let Some(in_flight) = in_flight_override() {
         workload.in_flight = in_flight;
     }
+    let open_loop = open_loop_override();
     kaspa_alloc::init_allocator_with_default_settings();
     let temp = tempfile::tempdir().unwrap();
     let params = temp.path().join("native-signed-throughput.json");
@@ -651,7 +697,8 @@ async fn run_workload(mut workload: Workload) {
     let spends_by_id = spends.iter().map(|spend| (spend.transaction.id(), spend)).collect::<HashMap<_, _>>();
     assert_eq!(spends_by_id.len(), workload.spends);
     println!(
-        "phase6_native_signed_throughput_offer spends={} spends_per_wave={} wave_interval_us={} nominal_offered_tps={:.3} in_flight={} fan_out={} funding_coinbases={} block_bound={} stop_when_drained={}",
+        "phase6_native_signed_throughput_offer offer_mode={} spends={} spends_per_wave={} wave_interval_us={} nominal_offered_tps={:.3} in_flight={} fan_out={} funding_coinbases={} block_bound={} stop_when_drained={}",
+        if open_loop { "open_loop" } else { "closed_loop" },
         workload.spends,
         workload.spends_per_wave,
         WAVE_INTERVAL.as_micros(),
@@ -675,7 +722,13 @@ async fn run_workload(mut workload: Workload) {
         tokio::select! {
             result = async {
                 tokio::join!(
-                    submit_waves(&submitter_rpc, &spends, workload.spends_per_wave, workload.in_flight),
+                    async {
+                        if open_loop {
+                            submit_waves_open_loop(&submitter_rpc, &spends, workload.spends_per_wave, workload.in_flight).await
+                        } else {
+                            submit_waves(&submitter_rpc, &spends, workload.spends_per_wave, workload.in_flight).await
+                        }
+                    },
                     mine_workload(&leader_rpc, &miner, &spends_by_id, workload.blocks, workload.early_wake_guard, workload.stop_when_drained)
                 )
             } => result,
@@ -904,7 +957,7 @@ async fn run_workload(mut workload: Workload) {
             .collect(),
     );
     println!(
-        "phase6_native_signed_throughput_window window_blocks={} empty_blocks={window_empty} full_blocks_ge_99pct={window_full} window_us={} window_bps={:.6} nominal_offered_tps={:.3} offered_tps={:.6} admission_tps={:.6} inclusion_tps={:.6} fee_settlement_tps={:.6} admission_us_p50_p95_p99_max={admission_latency:?} inclusion_us_p50_p95_p99_max={inclusion_latency:?} fee_settlement_us_p50_p95_p99_max={fee_settlement_latency:?} compute_utilization_mean_p50_p95_max={:?} rejected=0 fee_conserved=true tx_relay_interval_ms={} in_flight={}",
+        "phase6_native_signed_throughput_window window_blocks={} empty_blocks={window_empty} full_blocks_ge_99pct={window_full} window_us={} window_bps={:.6} nominal_offered_tps={:.3} offered_tps={:.6} admission_tps={:.6} inclusion_tps={:.6} fee_settlement_tps={:.6} admission_us_p50_p95_p99_max={admission_latency:?} inclusion_us_p50_p95_p99_max={inclusion_latency:?} fee_settlement_us_p50_p95_p99_max={fee_settlement_latency:?} compute_utilization_mean_p50_p95_max={:?} rejected=0 fee_conserved=true tx_relay_interval_ms={} in_flight={} offer_mode={}",
         window.len(),
         window_span.as_micros(),
         window.len() as f64 / window_span.as_secs_f64(),
@@ -916,6 +969,7 @@ async fn run_workload(mut workload: Workload) {
         utilization_summary(window_utilization),
         tx_relay_interval_ms.map_or_else(|| "default".to_string(), |ms| ms.to_string()),
         workload.in_flight,
+        if open_loop { "open_loop" } else { "closed_loop" },
     );
     for node in nodes {
         node.disconnect().await.unwrap();
