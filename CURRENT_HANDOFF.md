@@ -1,5 +1,27 @@
 # KASCADE public development handoff
 
+Updated December 10, 2026. Owner decisions and superseded proposals: [`docs/OWNER_DECISIONS.md`](docs/OWNER_DECISIONS.md).
+
+## December 10 checkpoint (Claude Code)
+
+| Item | Exact head | Evidence | Status |
+| --- | --- | --- | --- |
+| #165 failure diagnosis | `428286c9049a35add0db361d529fcfd17f059ebe` | Run 47590632729, job 145895944610: `phase6_loopback_cli_runbook.rs:210` saw sink = block 2 with DAA 1 | Root cause: `getBlockDagInfo` read `get_stats()` and `get_sink()` as two separate `lkg_virtual_state` loads, so a virtual commit between them tore the response. Not a P2P sync defect. |
+| #170 coherent snapshot fix (stacked on #165) | `94d55be` | PR run 48495981256 | Pending CI. Not validated until all 8 jobs pass. Test assertions unchanged; no consensus change. |
+| #169 concurrent submission | `2aee0d7f41068074bc410d30b0a79ae1e74beae9` | Run 47590738748, job log (artifact host unreachable from the authoring session) | 5,000 signed spends: offered 506.2 TPS, RPC admission 506.0, inclusion 489.3, fee settlement 483.8 TPS. Inclusion p50/p95/p99 493/756/851 ms; settlement 621/885/963 ms. Peak mempool 449, final 0. Controlled Simnet; not a capacity limit. |
+
+### #169 block packing analysis (source and log reading, not yet re-measured)
+
+- The 300 logged blocks cover the whole ~60 s mining run. About 51 fall inside the ~10 s load window; 25 of those carry transactions.
+- The empty in-window blocks had nothing to include: miner mempool samples read 0 before each empty block's template. The template cache is not the cause, because each mined block changes the virtual state and invalidates it (`mining/src/cache.rs`).
+- Main contributor: the P2P transaction relay announces at most every `BROADCAST_INTERVAL = 500 ms` (`protocol/flows/src/flowcontext/transactions.rs`). Waves submitted every 400 ms reach the miner in batches; miner propagation p50 351 ms vs 68 ms at the submitter.
+- A full block holds 307 of these spends (compute mass 499,182 of the Simnet consensus limit 500,000, `params.rs`), so the in-window ceiling for this transaction shape is ~1,520 TPS at ~4.96 BPS. The run offered 506 TPS and therefore did not probe capacity. Do not change consensus mass limits without owner approval.
+- Next measurements: a Simnet-only shorter relay interval; a control run submitting directly to the miner; an offer of 1,500 TPS or more with in-window block metrics; `block_template_cache_lifetime: Some(0)` in `native_simnet_args` for determinism.
+
+### Monetary discrepancy (reported, not changed)
+
+The approved policy is a 29B cap (21B main + 8B finite tail). The live inherited emission in `consensus/src/processes/coinbase.rs` pays a perpetual tail and applies a 5% dev fee (`ZKAS_DEV_FEE_PERMILLE = 50`), with no KRN logic. The 29B schedule exists only in `emission_candidate.rs` (test and staging-preview builds). Curve, start point, slot rule and rounding remain open owner decisions (register M-5).
+
 Updated December 3, 2026.
 
 ## December 3 combined Simnet qualification
