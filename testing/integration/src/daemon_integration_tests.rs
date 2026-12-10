@@ -235,6 +235,100 @@ async fn daemon_mining_test() {
     }
 }
 
+/// Regression for PR #165 run 47590632729: `getBlockDagInfo` must return the sink and the
+/// virtual DAA score from one virtual-state snapshot. Readers poll the RPC concurrently with
+/// virtual commits on a linear Simnet chain, and every observation must pair a sink with the
+/// DAA score that virtual has when that sink is selected. A torn read pairs a new sink with
+/// the previous DAA score (the observed CI failure was `virtual_daa_score == sequence - 1`).
+///
+/// `cargo test --package kaspa-testing-integration --lib -- daemon_integration_tests::daemon_block_dag_info_pairs_sink_with_daa_score`
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn daemon_block_dag_info_pairs_sink_with_daa_score() {
+    use std::{
+        collections::HashMap,
+        sync::atomic::{AtomicBool, Ordering},
+    };
+
+    init_allocator_with_default_settings();
+    kaspa_core::log::try_init_logger("INFO");
+
+    const BLOCKS: u64 = 300;
+    const READERS: usize = 4;
+
+    let args = Args { simnet: true, unsafe_rpc: true, enable_unsynced_mining: true, disable_upnp: true, ..Default::default() };
+    let mut kaspad = Daemon::new_random_with_args(args, 10);
+    let miner = kaspad.start().await;
+    let pay_address = Address::new(kaspad.network.into(), kaspa_addresses::Version::PubKey, &[0; 32]);
+
+    let initial = miner.get_block_dag_info().await.unwrap();
+    assert_eq!(initial.sink, SIMNET_GENESIS.hash);
+    // Expected virtual DAA score for each sink on the linear chain built below.
+    let mut expected: HashMap<Hash, u64> = HashMap::from([(initial.sink, initial.virtual_daa_score)]);
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut readers = Vec::with_capacity(READERS);
+    for client in kaspad.new_clients(READERS).await {
+        let stop = stop.clone();
+        readers.push(tokio::spawn(async move {
+            let mut observed = Vec::new();
+            while !stop.load(Ordering::Relaxed) {
+                let info = client.get_block_dag_info().await.unwrap();
+                observed.push((info.sink, info.virtual_daa_score));
+            }
+            client.disconnect().await.unwrap();
+            observed
+        }));
+    }
+
+    for sequence in 1..=BLOCKS {
+        let template = miner.get_block_template(pay_address.clone(), vec![]).await.unwrap();
+        let header: Header = (&template.block.header).try_into().unwrap();
+        miner.submit_block(template.block, false).await.unwrap();
+        // Wait for this block to become the sink so the next template extends it and the
+        // chain stays linear, which fixes the expected DAA score for every sink.
+        let info = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let info = miner.get_block_dag_info().await.unwrap();
+                if info.sink == header.hash {
+                    return info;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("block {sequence} did not become the sink"));
+        assert_eq!(info.virtual_daa_score, initial.virtual_daa_score + sequence, "block {sequence}");
+        expected.insert(header.hash, initial.virtual_daa_score + sequence);
+    }
+
+    stop.store(true, Ordering::Relaxed);
+    let mut observations = 0usize;
+    let mut distinct_sinks = std::collections::HashSet::new();
+    let mut torn = Vec::new();
+    for reader in readers {
+        for (sink, daa_score) in reader.await.unwrap() {
+            observations += 1;
+            distinct_sinks.insert(sink);
+            match expected.get(&sink) {
+                Some(&want) if want == daa_score => {}
+                want => torn.push((sink, daa_score, want.copied())),
+            }
+        }
+    }
+    eprintln!(
+        "daemon_block_dag_info_pairs_sink_with_daa_score: blocks={BLOCKS} readers={READERS} observations={observations} distinct_sinks={} torn={}",
+        distinct_sinks.len(),
+        torn.len()
+    );
+    // Fail closed if the readers did not overlap the virtual commits they are meant to race.
+    assert!(distinct_sinks.len() as u64 > BLOCKS / 2, "readers observed only {} distinct sinks", distinct_sinks.len());
+    assert!(torn.is_empty(), "incoherent getBlockDagInfo snapshots (sink, daa score, expected): {:?}", &torn[..torn.len().min(10)]);
+
+    miner.disconnect().await.unwrap();
+    drop(miner);
+    kaspad.shutdown();
+}
+
 /// `cargo test --release --package kaspa-testing-integration --lib -- daemon_integration_tests::daemon_utxos_propagation_test`
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn daemon_utxos_propagation_test() {
