@@ -1,6 +1,11 @@
 # Phase 6 reward accounting under the finite-emission gate (M-7), 2026-12-10
 
-Status: **isolated, not activated.** Every network keeps `finite_emission = DISABLED`
+Status: **isolated, not activated.** Owner update 2026-12-11: the three candidate rules (reds
+mint nothing, one KRN lottery winner per reward block, unique blue-score slot mapping) are
+approved for **isolated experimental implementation and qualification only**, not production
+monetary-policy activation.
+
+Original status line: **isolated, not activated.** Every network keeps `finite_emission = DISABLED`
 (`activation_daa_score = None`). The slot rule, red-block rule, KRN-per-block rule and base-unit
 rule below are **PENDING OWNER APPROVAL**. The 35-year curve (M-5) is not chosen or changed here;
 the schedule is `emission_candidate::subsidy_kazmi` exactly as in #173.
@@ -93,11 +98,38 @@ exactly (when no non-DAA blues), and can never exceed 29,000,000,000 KCADE.
 - CI: the focused step "Run finite-emission correction and 35-year schedule regressions" now also
   selects `test(reward_accounting_)`.
 
+## Numbering: block count vs DAA score vs blue score vs reward unit (2026-12-11)
+
+Measured on a real k=3 DAG (`reward_accounting_block_daa_blue_and_unit_numbering`, three
+6-wide waves): 25 blocks in past(sink) incl. genesis, 10 chain blocks, blue score 19, 6 reds,
+DAA score 24, 18 paid reward units. Exact relations asserted by the test:
+
+- blocks in past(sink) = blue_score + reds;
+- paid units = blue_score - 1 (base/genesis unpaid);
+- DAA score - paid units = reds (all blocks inside the DAA window here).
+
+So "blocks 1 to 1,500" (R-1) must be read as **reward units 1..=1500**, not DAA scores, block
+heights or chain-block counts. Consequence for M-5 timing: the schedule advances one slot per
+**blue** block, so with red fraction r the 35-year schedule stretches by 1/(1-r) in wall time.
+This matches the spec's "nominal 5 rewarded slots per second" wording; it does not change
+amounts or the cap. The exact curve timing remains a separate M-5 decision.
+
+## Canonical policy check (2026-12-11)
+
+- 29B cap / 21B primary / 8B tail: unchanged `emission_candidate`; issuance equals
+  `cumulative_kazmi(paid units)`, which is bounded by `cumulative_kazmi(TOTAL_SLOTS)` = 29B.
+- Splits and rounding: exactly KASCADE-SPEC §5 (`finite_emission::split_subsidy`, unchanged).
+- Kazmi: all amounts integer Kazmi, u128 intermediates, checked accumulation.
+- Conservation: Σ outputs = Σ ordinal subsidies + Σ fees on every coinbase (unit + DAG tests).
+- Consensus enforcement: a coinbase that over-pays a blue by 1 Kazmi, or pays a red block a
+  subsidy, is not UTXO-valid and never becomes the sink
+  (`reward_accounting_consensus_rejects_overpaying_coinbases`).
+
 ## Not done / open
 
-1. Owner decisions: adopt `MergesetBlueOrdinal` over `DaaScore`; reds mint nothing; base unit
-   unpaid; one KRN state per settling block (at the highest settled unit); raised coinbase
-   output bound under the gate.
+1. Still open for owner: base unit unpaid (unit 1 = slot 0); KRN state evaluated at the highest
+   unit the settling block pays; raised coinbase output bound under the gate; production
+   activation of any of this.
 2. Sticky Standard Mode latch ("never revert") is not enforced; it belongs to the KRN state
    machine (#177/#182), which must keep `AllOffline` once Standard Mode is entered.
 3. Pruning: `(counter, issued)` is derivable from headers (`counter` = blue score), but a forged

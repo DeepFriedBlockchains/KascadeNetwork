@@ -289,3 +289,92 @@ async fn reward_accounting_ordinal_rule_survives_reorg_merge_and_restart() {
     assert_eq!(assert_ordinal_invariants(&dag), before_restart + 3);
     dag.tc.shutdown(workers);
 }
+
+/// Numbering on a real DAG: block count, DAA score, blue score, reward units and red blocks.
+/// Reward units follow blue order, not block count or DAA score; the gap is exactly the reds.
+#[tokio::test]
+async fn reward_accounting_block_daa_blue_and_unit_numbering() {
+    let config = config(ORDINAL, 3);
+    let mut dag = Dag::new(TestConsensus::new(&config));
+    let workers = dag.tc.init();
+
+    // Three waves of 6 parallel blocks, each merged, then a short chain.
+    let genesis = dag.tc.params().genesis.hash;
+    let mut tip = dag.chain(genesis, 2).await;
+    for _ in 0..3 {
+        let mut wave = vec![];
+        for _ in 0..6 {
+            wave.push(dag.add(vec![tip]).await);
+        }
+        tip = dag.add(wave).await;
+    }
+    let sink = dag.chain(tip, 2).await;
+    assert_eq!(dag.tc.get_sink(), sink);
+
+    let blocks_in_past = dag.numbers.len() as u64; // every non-genesis block except the sink, plus genesis
+    let blue_score = dag.sink_blue_score();
+    let reds = dag.red_count_on_chain() as u64;
+    let daa_score = dag.headers[&sink].daa_score;
+    let chain_blocks = dag.selected_chain().len() as u64;
+    let units_paid = dag.chain_slots().iter().filter(|s| s.unit > 0).count() as u64;
+    eprintln!(
+        "numbering: blocks_in_past={blocks_in_past} chain_blocks={chain_blocks} blue_score={blue_score} reds={reds} \
+         daa_score={daa_score} units_paid={units_paid}"
+    );
+
+    // Every block in past(sink) (genesis included) is either a blue or a red of some chain block.
+    assert_eq!(blocks_in_past, blue_score + reds);
+    // Ordinal 0 (genesis/base) is unpaid; every other blue owns exactly one unit.
+    assert_eq!(units_paid, blue_score - 1);
+    // DAA score counts blues and reds alike (all inside the window here), so it runs ahead of the
+    // reward unit by exactly the red count: R-1's "blocks 1 to 1,500" means units, not DAA scores.
+    assert_eq!(daa_score, blocks_in_past - 1);
+    assert_eq!(daa_score - (units_paid), reds);
+    assert!(reds > 0 && chain_blocks < blue_score);
+    assert_ordinal_invariants(&dag);
+    dag.tc.shutdown(workers);
+}
+
+/// Consensus itself rejects coinbases that over-pay a blue or pay a red block's subsidy.
+#[tokio::test]
+async fn reward_accounting_consensus_rejects_overpaying_coinbases() {
+    use kaspa_consensus_core::{blockstatus::BlockStatus, merkle::calc_hash_merkle_root, tx::TransactionOutput};
+
+    let config = config(ORDINAL, 3);
+    let mut dag = Dag::new(TestConsensus::new(&config));
+    let workers = dag.tc.init();
+    let genesis = dag.tc.params().genesis.hash;
+    let base = dag.chain(genesis, 3).await;
+    let mut layer = vec![];
+    for _ in 0..8 {
+        layer.push(dag.add(vec![base]).await);
+    }
+    let honest = dag.tc.build_utxo_valid_block_with_parents(Hash::from_u64_word(7_000_001), layer.clone(), miner(70), vec![]);
+    let gd = dag.tc.ghostdag_manager().ghostdag(&layer);
+    assert!(!gd.mergeset_reds.is_empty(), "the merging block must see reds");
+    let red_miner = miner(dag.numbers[&gd.mergeset_reds[0]]).script_public_key;
+
+    let tamper = |id: u64, edit: &dyn Fn(&mut Vec<TransactionOutput>)| {
+        let mut block = honest.clone();
+        edit(&mut block.transactions[0].outputs);
+        block.header.hash_merkle_root = calc_hash_merkle_root(block.transactions.iter());
+        block.header.hash = Hash::from_u64_word(id);
+        block.to_immutable()
+    };
+    let overpay = tamper(7_000_002, &|outputs| outputs[0].value += 1);
+    let pays_red = tamper(7_000_003, &|outputs| outputs.insert(1, TransactionOutput::new(subsidy_kazmi(4), red_miner.clone())));
+    for bad in [overpay, pays_red] {
+        let hash = bad.hash();
+        let result = dag.tc.validate_and_insert_block(bad).virtual_state_task.await;
+        assert!(
+            !matches!(result, Ok(BlockStatus::StatusUTXOValid)),
+            "a coinbase that mints more than the ordinal rule allows must not be UTXO-valid: {result:?}"
+        );
+        assert_ne!(dag.tc.get_sink(), hash);
+    }
+    let honest_hash = honest.header.hash;
+    assert!(dag.tc.validate_and_insert_block(honest.to_immutable()).virtual_state_task.await.is_ok());
+    dag.chain(honest_hash, 2).await;
+    assert_ordinal_invariants(&dag);
+    dag.tc.shutdown(workers);
+}
