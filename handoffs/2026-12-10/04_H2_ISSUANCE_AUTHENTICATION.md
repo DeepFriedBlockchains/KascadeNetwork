@@ -56,6 +56,9 @@ Done since the closeout:
 
 Trust list (reviewer note 3, keep in the doc): once its predecessor is pruned, the pruning point's own state is authenticated only by (a) the startup audit against its child's field, or (b) for imported states, the import checks. Stock Simnet has the dev fee off, so the dev-accrual tie-break never discriminates there and any sink disagreement is a refused start (reviewer note 1). Because pruning-point IBD now works, "resync" is a working recovery (reviewer note 2 resolved by V2R-4).
 
+## Status update 2026-12-11 ~01:30 UTC
+#178 head **`6f47599`** (CI started on push; e07342c's run 48686295524 was superseded). Re-review `a861784` (non-author) of the P2P import: sound; new **V2R-8** (restart mid fresh-pruned IBD refused to start) **fixed** in `6f47599`, with the reviewer's test un-ignored plus an absent-state test. Issuance P2P messages (90/91) are now routed only when V2 is active on Simnet. Operator note: a syncer built before `e07342c` does not know message 90, so a V2 receiver's IBD with it fails and it tries another peer; run one build across the private Simnet.
+
 ## Next tasks (priority order)
 1. Read CI for `e07342c`; fix any failure at root cause. Then run the daemon test in CI once (e.g. a workflow_dispatch or a focused CI step with `--features h2-simnet-issuance-v2-experiment`), since normal CI does not compile it.
 2. Re-derive an unusable sink record from local block data (closes V2R-1 fully; makes the refusal path rare).
