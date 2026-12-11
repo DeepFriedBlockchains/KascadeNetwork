@@ -61,13 +61,12 @@ pub struct KrnParams {
     pub qualification: u64,
     /// Expected heartbeat cadence (~30 min). Informational: the model does not enforce spacing.
     pub verification_interval: u64,
-    /// Nominal DAA equivalent of the 1 h grace at 5 BPS. **Not used by the state machine**:
-    /// by owner decision (2026-12-11, K6-1) grace is measured in past median time, see
-    /// [`KrnParams::grace_pmt_ms`]. Kept so tests can place events relative to nominal grace.
+    /// Maximum DAA-score gap since the last heartbeat before grace may lapse.
+    /// Both this and the PMT gap must exceed one hour.
     pub grace: u64,
     /// Maximum gap, in past-median-time milliseconds, since the last successful heartbeat
-    /// before qualification restarts (1 h). Owner decision 2026-12-11: grace only uses PMT
-    /// because DAA-measured grace collapses under hashrate surges (K6-1).
+    /// before qualification may restart (1 h). A lapse also requires the DAA gap to exceed
+    /// [`KrnParams::grace`], so a slow chain alone cannot end grace.
     pub grace_pmt_ms: u64,
     /// Continuous offline time after which a KRN is abandoned (24 h).
     pub abandonment: u64,
@@ -305,7 +304,7 @@ impl KrnRegistry {
 
     /// Advance to `clock`, applying every due timeout. DAA deadlines (activation,
     /// qualification, abandonment, unbonding) fire at their exact score. Grace is evaluated
-    /// against the clock's past median time; it is meant to be advanced once per block, and
+    /// against both DAA score and the clock's past median time; it is meant to be advanced once per block, and
     /// when a qualification deadline and a grace lapse both fall inside one step the lapse
     /// wins (the end state equals per-block stepping).
     ///
@@ -327,10 +326,13 @@ impl KrnRegistry {
         Ok(())
     }
 
-    /// Whether the PMT gap since the last heartbeat exceeds grace at `pmt`. Overflow never lapses.
-    fn grace_exceeded(p: &KrnParams, r: &KrnRecord, pmt: u64) -> bool {
-        let last = r.last_heartbeat_pmt.expect("heartbeat implies heartbeat pmt");
-        last.checked_add(p.grace_pmt_ms).is_some_and(|d| pmt > d)
+    /// Grace lapses only after both the DAA and running-maximum PMT gaps exceed one hour.
+    /// Overflow in either deadline does not cause a lapse.
+    fn grace_exceeded(p: &KrnParams, r: &KrnRecord, clock: Clock) -> bool {
+        let last_daa = r.last_heartbeat.expect("heartbeat implies heartbeat DAA");
+        let last_pmt = r.last_heartbeat_pmt.expect("heartbeat implies heartbeat PMT");
+        last_daa.checked_add(p.grace).is_some_and(|d| clock.daa > d)
+            && last_pmt.checked_add(p.grace_pmt_ms).is_some_and(|d| clock.pmt_ms > d)
     }
 
     fn advance_record(p: &KrnParams, r: &mut KrnRecord, clock: Clock) {
@@ -344,15 +346,15 @@ impl KrnRegistry {
                     r.activated_at = Some(until);
                 }
                 KrnState::Activating { until, streak_start: Some(_) } => {
-                    if Self::grace_exceeded(p, r, clock.pmt_ms) {
+                    if Self::grace_exceeded(p, r, clock) {
                         r.state = KrnState::Activating { until, streak_start: None };
                     }
                     return;
                 }
                 KrnState::Qualifying { streak_start: Some(start) } => {
-                    // Lapse: PMT gap since the last heartbeat exceeds grace. Ties go to the lapse.
+                    // Lapse: both clock gaps since the last heartbeat exceed grace. Ties go to the lapse.
                     let qualified = deadline(start, p.qualification);
-                    if Self::grace_exceeded(p, r, clock.pmt_ms) {
+                    if Self::grace_exceeded(p, r, clock) {
                         r.state = KrnState::Qualifying { streak_start: None };
                     } else if let Some(q) = qualified.filter(|&q| q <= daa) {
                         // Both requirements: uptime complete and activation complete.
@@ -371,7 +373,7 @@ impl KrnRegistry {
                     }
                 }
                 KrnState::Qualified { .. } => {
-                    if Self::grace_exceeded(p, r, clock.pmt_ms) {
+                    if Self::grace_exceeded(p, r, clock) {
                         // K-4: exceeding grace restarts qualification.
                         r.state = KrnState::Qualifying { streak_start: None };
                     } else {
@@ -1527,8 +1529,8 @@ mod tests {
         let id = reg(&mut r, 0, 3);
         let start = u64::MAX - P.qualification;
         r.heartbeat_at(Clock { daa: start, pmt_ms: 1_000 }, &id, &key(3)).unwrap();
-        // Long silence (in PMT) is a lapse even near the top of the DAA range.
-        r.advance_at(Clock { daa: start + 1, pmt_ms: 1_000 + P.grace_pmt_ms + 1 }).unwrap();
+        // Long silence in both clocks is a lapse even near the top of the DAA range.
+        r.advance_at(Clock { daa: start + P.grace + 1, pmt_ms: 1_000 + P.grace_pmt_ms + 1 }).unwrap();
         assert_eq!(state(&r, &id), KrnState::Qualifying { streak_start: None });
         // A heartbeat PMT so high that `pmt + grace` overflows never lapses and never panics.
         let mut r = KrnRegistry::new(P);
@@ -2067,7 +2069,7 @@ mod tests {
         assert_eq!(krn_reward_state_for_settling_block(&[], true, &e, &seed), Err(KrnError::NoPaidUnits));
     }
 
-    // ---- Grace in past median time (owner decision 2026-12-11, K6-1) ----
+    // ---- Dual-clock grace (isolated owner direction 2026-12-11) ----
 
     /// Blocks at `rate` x 5 BPS: DAA advances `5 * rate` per wall second, PMT 1,000 ms.
     fn clock_at(wall_s: u64, rate: u64, base_daa: u64, base_wall_s: u64) -> Clock {
@@ -2102,8 +2104,8 @@ mod tests {
     }
 
     #[test]
-    fn krn_pmt_grace_lapses_on_slow_chain_even_with_small_daa_gap() {
-        // Blocks at 1/4 rate: a 61-minute PMT silence is only 4,575 DAA, yet it is a lapse.
+    fn krn_dual_clock_grace_survives_slow_chain_until_both_gaps_exceed() {
+        // Blocks at 1/4 rate: a 61-minute PMT silence is only 4,575 DAA, so grace holds until DAA also exceeds one hour.
         let mut r = KrnRegistry::new(P);
         let id = reg(&mut r, 0, 1);
         let c0 = Clock { daa: 24 * H, pmt_ms: 10_000_000 };
@@ -2111,7 +2113,11 @@ mod tests {
         r.advance_at(Clock { daa: c0.daa + 4_500, pmt_ms: c0.pmt_ms + P.grace_pmt_ms }).unwrap();
         assert_eq!(state(&r, &id), KrnState::Qualifying { streak_start: Some(c0.daa) }, "exactly grace: kept");
         r.advance_at(Clock { daa: c0.daa + 4_575, pmt_ms: c0.pmt_ms + P.grace_pmt_ms + 1 }).unwrap();
-        assert_eq!(state(&r, &id), KrnState::Qualifying { streak_start: None }, "one ms past grace: lapse");
+        assert_eq!(state(&r, &id), KrnState::Qualifying { streak_start: Some(c0.daa) }, "PMT alone cannot lapse");
+        r.advance_at(Clock { daa: c0.daa + P.grace, pmt_ms: c0.pmt_ms + P.grace_pmt_ms + 1 }).unwrap();
+        assert_eq!(state(&r, &id), KrnState::Qualifying { streak_start: Some(c0.daa) }, "DAA exactly at grace: kept");
+        r.advance_at(Clock { daa: c0.daa + P.grace + 1, pmt_ms: c0.pmt_ms + P.grace_pmt_ms + 1 }).unwrap();
+        assert_eq!(state(&r, &id), KrnState::Qualifying { streak_start: None }, "both clocks past grace: lapse");
     }
 
     #[test]
@@ -2131,7 +2137,7 @@ mod tests {
         // Another dip below the clamp changes nothing.
         r.advance_at(Clock { daa: 24 * H + 30, pmt_ms: 1 }).unwrap();
         assert_eq!(state(&r, &id), KrnState::Qualifying { streak_start: Some(24 * H) });
-        r.advance_at(Clock { daa: 24 * H + 40, pmt_ms: 5_000_000 + P.grace_pmt_ms + 1 }).unwrap();
+        r.advance_at(Clock { daa: 24 * H + P.grace + 1, pmt_ms: 5_000_000 + P.grace_pmt_ms + 1 }).unwrap();
         assert_eq!(state(&r, &id), KrnState::Qualifying { streak_start: None });
         r.check_invariants().unwrap();
     }
