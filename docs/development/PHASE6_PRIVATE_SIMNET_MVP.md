@@ -101,7 +101,12 @@ draft PR #37) talks to the node over JSON wRPC on loopback. It reads two setting
 `KASCADE_SIMNET_WRPC_PORT` (default 18850, the seed here) and `KASCADE_SIMNET_COINBASE_MATURITY`
 (default 1000; this package uses 500). `open-desktop-wallet.cmd` sets both. Its keys stay in the
 native process and are discarded when it exits; nothing is imported from or exported to the webview.
-A Windows desktop wallet build is **not yet bundled** in this package (see the handoff).
+The package built from this repository does not include the wallet. The owner's private Windows
+package is assembled in the private wallet repository (workflow `simnet-owner-package.yml`): it adds
+`desktop-wallet\kascade-wallet-simnet-TEST-ONLY.exe` with its own `SHA256SUMS` and
+`BUILD-PROVENANCE.txt`, and `OWNER-PACKAGE.txt` at the top. Windows 10/11 needs the Microsoft Edge
+WebView2 runtime, which current Windows includes. The wallet's send screen has not yet been driven end
+to end in a real WebView by automation; that is part of the owner's Windows checklist below.
 
 ## Manual operation
 
@@ -224,3 +229,21 @@ and keep `evidence-desktop\` as the result. Windows Defender may ask to allow `k
 | 10b | The refused immature coinbase becomes spendable after 500 DAA and settles | `10b_coinbase_spendable_after_maturity` |
 | 11 | Clean stop and hard kill; nodes resync; funds intact | `11_restart_and_resync` |
 | 12 | Same run under packet loss and delay | CI job `acceptance-impaired` (Linux netem) |
+
+## Owner checklist on a physical Windows computer
+
+Hosted CI runs on Windows Server virtual machines, so none of this is qualified on a physical
+Windows desktop until the owner runs it. Record the result of each line.
+
+| # | Do | Pass when |
+| --- | --- | --- |
+| W1 | Unzip the owner package; check `kascade-private-simnet-owner-package-windows-x64.zip.sha256`, then `SHA256SUMS` and `desktop-wallet\SHA256SUMS` (`certutil -hashfile FILE SHA256`) | every digest matches |
+| W2 | `1-make-test-keys.cmd` | two `kcadesim:` addresses print; keys are in `owner-data\keys` |
+| W3 | `2-start-network.cmd` (leave the window open) | a status line every 30 s shows seed, node-b and node-c on the same DAA score |
+| W4 | `balances.cmd` after a few minutes | key A shows mined coins, some mature |
+| W5 | `send-test-payment.cmd` | a txid prints and it settles with 10 confirmations; key B shows 10 KCADE |
+| W6 | `open-desktop-wallet.cmd` | the wallet opens on Simnet, shows the seed node on 127.0.0.1:18850 and coinbase maturity 500 |
+| W7 | In the wallet: create a disposable address, send to it from `owner.py send --to ADDRESS` in a terminal | the wallet shows the incoming coins after settlement |
+| W8 | In the wallet: send part of it back to key B's address; press Send twice quickly | one payment goes out; the second is refused or uses other coins; "Pending outgoing" shows until settled |
+| W9 | Press Ctrl+C in the network window; run `2-start-network.cmd` again | all four processes report "stopped"; the restart resumes at the same DAA score; balances unchanged |
+| W10 | Optional: `qualify-5bps-two-hours.cmd` (network stopped first) | `qualification-evidence\sustained-summary.json` shows `"passed": true` |
