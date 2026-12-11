@@ -717,6 +717,21 @@ impl Params {
         self.net.to_prefixed()
     }
 
+    /// The network tag exchanged in the p2p version handshake and written to the
+    /// datadir identity marker. It equals [`Self::network_name`] except under the
+    /// isolated `kascade-experimental-genesis` feature on Simnet, where it also commits to the
+    /// genesis (`kcade-simnet/genesis-<first 16 hex of the hash>`). Two nodes that
+    /// share a network name but not a genesis then refuse each other at the
+    /// handshake instead of failing later during IBD. RPC network identity is unchanged.
+    pub fn p2p_network_tag(&self) -> String {
+        #[cfg(feature = "kascade-experimental-genesis")]
+        if self.net.network_type() == NetworkType::Simnet {
+            let hash = self.genesis.hash.to_string();
+            return format!("{}/genesis-{}", self.network_name(), &hash[..16]);
+        }
+        self.network_name()
+    }
+
     pub fn prefix(&self) -> Prefix {
         self.net.into()
     }
@@ -1069,10 +1084,17 @@ pub const TESTNET_PARAMS: Params = Params {
     dev_fee_recipient: Some(ZKAS_DEV_FEE_RECIPIENT),
 };
 
+/// The Simnet genesis in force for this build: the historical `SIMNET_GENESIS`, or the
+/// isolated KASCADE experimental genesis under `kascade-experimental-genesis`.
+#[cfg(not(feature = "kascade-experimental-genesis"))]
+pub const SIMNET_ACTIVE_GENESIS: GenesisBlock = SIMNET_GENESIS;
+#[cfg(feature = "kascade-experimental-genesis")]
+pub const SIMNET_ACTIVE_GENESIS: GenesisBlock = crate::config::genesis::KCADE_SIMNET_EXPERIMENTAL_GENESIS;
+
 pub const SIMNET_PARAMS: Params = Params {
     dns_seeders: &[],
     net: NetworkId::new(NetworkType::Simnet),
-    genesis: SIMNET_GENESIS,
+    genesis: SIMNET_ACTIVE_GENESIS,
     timestamp_deviation_tolerance: TIMESTAMP_DEVIATION_TOLERANCE,
     max_difficulty_target: MAX_DIFFICULTY_TARGET,
     max_difficulty_target_f64: MAX_DIFFICULTY_TARGET_AS_F64,
@@ -1265,5 +1287,45 @@ mod tests {
         .unwrap_err();
 
         assert!(err.to_string().contains("unknown field `unexpected`"), "{err}");
+    }
+}
+
+#[cfg(test)]
+mod kcade_experimental_genesis_tests {
+    use super::*;
+    use crate::config::genesis::KCADE_SIMNET_EXPERIMENTAL_GENESIS;
+
+    #[test]
+    fn simnet_genesis_selection_follows_feature() {
+        let p = Params::from(NetworkType::Simnet);
+        if cfg!(feature = "kascade-experimental-genesis") {
+            assert_eq!(p.genesis.hash, KCADE_SIMNET_EXPERIMENTAL_GENESIS.hash);
+            assert_eq!(p.genesis.bits, 0x1f01ffff);
+            assert_eq!(p.p2p_network_tag(), format!("{}/genesis-fe32186657bf3947", p.network_name()));
+        } else {
+            assert_eq!(p.genesis.hash, SIMNET_GENESIS.hash);
+            assert_eq!(p.p2p_network_tag(), p.network_name());
+        }
+        // Other networks never change.
+        for net in [NetworkType::Mainnet, NetworkType::Testnet, NetworkType::Devnet] {
+            let p = Params::from(net);
+            assert_eq!(p.p2p_network_tag(), p.network_name());
+        }
+    }
+
+    #[test]
+    fn experimental_genesis_is_distinct_and_calibrated() {
+        let g = KCADE_SIMNET_EXPERIMENTAL_GENESIS;
+        for other in [
+            crate::config::genesis::GENESIS,
+            crate::config::genesis::TESTNET_GENESIS,
+            SIMNET_GENESIS,
+            crate::config::genesis::DEVNET_GENESIS,
+        ] {
+            assert_ne!(g.hash, other.hash);
+        }
+        let target = kaspa_math::Uint256::from_compact_target_bits(g.bits);
+        let difficulty = crate::config::constants::consensus::MAX_DIFFICULTY_TARGET_AS_F64 / target.as_f64();
+        assert!((difficulty - 16_384.0).abs() < 1.0, "difficulty {difficulty}");
     }
 }

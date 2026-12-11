@@ -16,6 +16,11 @@ repository.workspace = true
 # initialized experimental profiles only; NOT final shared-network approval.
 # Independent of `kaspa-addresses/kascade-address-identity`.
 kascade-network-identity = []
+# Owner-authorized isolated experiment (2026-12-11): replace the Simnet genesis with
+# `KCADE_SIMNET_EXPERIMENTAL_GENESIS` (distinct hash, calibrated difficulty 16,384) and bind
+# that genesis into the datadir identity marker and the p2p handshake network tag.
+# Off by default; fresh data directories only; no public activation, no migration.
+kascade-experimental-genesis = ["kascade-network-identity"]
 test-staging-interruption = []
 devnet-prealloc = []
 wasm32-sdk = []

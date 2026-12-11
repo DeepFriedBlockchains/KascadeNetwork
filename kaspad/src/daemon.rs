@@ -244,7 +244,8 @@ pub fn get_app_dir_from_args(args: &Args) -> PathBuf {
 }
 
 /// File written next to the datadir of a KASCADE-native identity profile,
-/// holding the exact network name (`kcade-simnet`, ...) that created it.
+/// holding the exact network tag (`kcade-simnet`, or `kcade-simnet/genesis-<hex>` under
+/// `kascade-experimental-genesis`) that created it.
 pub const NETWORK_IDENTITY_MARKER: &str = "NETWORK_IDENTITY";
 
 /// Fail closed on accidental reuse of chain data across network identities.
@@ -289,7 +290,8 @@ pub fn enforce_network_identity(app_dir: &std::path::Path, network_prefixed: &st
         }
     }
     for family in ["zkas", "firecash", "kaspa"] {
-        if let Some(rest) = network_prefixed.strip_prefix("kcade-") {
+        let network_name = network_prefixed.split('/').next().unwrap_or(network_prefixed);
+        if let Some(rest) = network_name.strip_prefix("kcade-") {
             let inherited = app_dir.join(format!("{family}-{rest}"));
             if inherited.exists() {
                 warn!(
@@ -488,7 +490,7 @@ do you confirm? (answer y/n or pass --yes to the Kaspad command line to confirm 
         fs::remove_dir_all(&db_dir).unwrap();
     }
 
-    if let Err(err) = enforce_network_identity(&app_dir, &network.to_prefixed(), &db_dir) {
+    if let Err(err) = enforce_network_identity(&app_dir, &config.p2p_network_tag(), &db_dir) {
         println!("{err}");
         exit(1);
     }
@@ -1137,5 +1139,27 @@ mod network_identity_tests {
         fs::create_dir_all(&db).unwrap();
         fs::write(app.join("kcade-simnet").join(NETWORK_IDENTITY_MARKER), "kcade-devnet\n").unwrap();
         assert!(enforce_network_identity(&app, "kcade-simnet", &db).unwrap_err().contains("names network 'kcade-devnet'"));
+    }
+
+    /// Under the experimental genesis, a `kcade-simnet` profile created with the historical
+    /// genesis (marker without a genesis tag) is refused, not reused or migrated.
+    #[cfg(feature = "kascade-experimental-genesis")]
+    #[test]
+    fn experimental_genesis_refuses_profile_from_old_genesis() {
+        let tag = Params::from(NetworkType::Simnet).p2p_network_tag();
+        assert!(tag.starts_with("kcade-simnet/genesis-"), "{tag}");
+        let app = tmp("oldgenesis");
+        let db = app.join("kcade-simnet").join("datadir");
+        fs::create_dir_all(db.join("consensus")).unwrap();
+        fs::write(app.join("kcade-simnet").join(NETWORK_IDENTITY_MARKER), "kcade-simnet\n").unwrap();
+        let err = enforce_network_identity(&app, &tag, &db).unwrap_err();
+        assert!(err.contains("names network 'kcade-simnet'"), "{err}");
+        // A fresh profile records the genesis-bound tag and restarts cleanly.
+        let app2 = tmp("newgenesis");
+        let db2 = app2.join("kcade-simnet").join("datadir");
+        enforce_network_identity(&app2, &tag, &db2).unwrap();
+        assert_eq!(fs::read_to_string(app2.join("kcade-simnet").join(NETWORK_IDENTITY_MARKER)).unwrap(), format!("{tag}\n"));
+        fs::create_dir_all(db2.join("consensus")).unwrap();
+        enforce_network_identity(&app2, &tag, &db2).unwrap();
     }
 }

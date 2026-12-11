@@ -798,7 +798,7 @@ impl ConnectionInitializer for FlowContext {
         // We start the router receive loop only after we registered to handshake routes
         router.start();
 
-        let network_name = self.config.network_name();
+        let network_name = self.config.p2p_network_tag();
 
         let local_address = self.address_manager.lock().best_local_address();
 

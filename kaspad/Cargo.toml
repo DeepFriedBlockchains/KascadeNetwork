@@ -83,6 +83,7 @@ zkas-walletd = { path = "../zkas-walletd", optional = true }
 # name + datadir), isolated fresh profiles only. Independent of the address
 # prefix feature `kaspa-addresses/kascade-address-identity`.
 kascade-network-identity = ["kaspa-consensus-core/kascade-network-identity"]
+kascade-experimental-genesis = ["kascade-network-identity", "kaspa-consensus-core/kascade-experimental-genesis"]
 default = ["wallet-api"]
 wallet-api = ["dep:zkas-walletd"]
 heap = ["dhat", "kaspa-alloc/heap"]

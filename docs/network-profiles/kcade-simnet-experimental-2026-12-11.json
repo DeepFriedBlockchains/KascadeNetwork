@@ -1,0 +1,34 @@
+{
+  "profile": "kcade-simnet-experimental-2026-12-11",
+  "status": "experimental, isolated, private test networks only; not activated; off by default",
+  "network_id": "simnet",
+  "network_name": "kcade-simnet",
+  "p2p_network_tag": "kcade-simnet/genesis-fe32186657bf3947",
+  "datadir_marker": "kcade-simnet/genesis-fe32186657bf3947",
+  "address_prefix": "kcadesim",
+  "genesis": {
+    "hash": "fe32186657bf3947de86e8f65e87f256122f86f01cd4870c354c3c824f8e4dfc",
+    "hash_merkle_root": "5f8370d42edb2f6a27cfcfe4960edb6efd331f6d1a18177b89186d6cf9cad344",
+    "timestamp_ms": 1796947200000,
+    "bits": "0x1f01ffff",
+    "difficulty": 16384,
+    "nonce": 0,
+    "coinbase_tag_ascii": "kcade-simnet experimental genesis 2026-12-11",
+    "generator": "cargo run -p kaspa-consensus-core --example kcade_experimental_genesis"
+  },
+  "consensus_profile": {
+    "target_time_per_block_ms": 200,
+    "coinbase_maturity": 500,
+    "skip_proof_of_work": false,
+    "override_file_generator": "cargo run --release -p kaspa-consensus-core --example phase6_native_five_bps_profile"
+  },
+  "build_features": {
+    "kaspad_and_zkas_miner": ["kaspad/kascade-experimental-genesis", "kaspa-addresses/kascade-address-identity"],
+    "rpc_clients": ["kaspa-consensus-core/kascade-experimental-genesis", "kaspa-addresses/kascade-address-identity"],
+    "note": "Any RPC client (wallets, test wallet) must be built with kascade-network-identity or it cannot parse the kcade-simnet network id."
+  },
+  "historical_profile_unchanged": {
+    "network_name": "zkas-simnet",
+    "genesis_hash": "f29571536b7aedfa6655a34106c846a5f28510952d27d689b36b14c2099187dc"
+  }
+}
