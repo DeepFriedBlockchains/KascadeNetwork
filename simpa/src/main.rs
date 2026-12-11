@@ -202,6 +202,9 @@ fn main_impl(mut args: Args) {
     params.crescendo_activation = ForkActivation::always();
     params.coinbase_maturity = 200;
     params.storage_mass_parameter = 10_000;
+    // The simulated miners pay transparent addresses; DEVNET is shielded-coinbase, whose body rule
+    // rejects a non-Orchard payout (BadShieldedCoinbasePayout). Simulate a transparent-coinbase network.
+    params.shielded_coinbase = false;
     let mut builder = ConfigBuilder::new(params)
         .apply_args(|config| apply_args_to_consensus_params(&args, &mut config.params))
         .apply_args(|config| apply_args_to_perf_params(&args, &mut config.perf))
@@ -398,6 +401,10 @@ fn apply_args_to_consensus_params(args: &Args, params: &mut Params) {
         params.merge_depth = 64 * 2;
         params.mergeset_size_limit = 32 * 2;
         params.pruning_depth = 100 * 2 * 2 + 50;
+        // Keep the shielded anchor window valid for the shortened pruning constants:
+        // shielded_anchor_depth < max_shielded_anchor_age < pruning_depth - finality_depth (450 - 200 = 250).
+        params.blockrate.shielded_anchor_depth = 50;
+        params.blockrate.max_shielded_anchor_age = 112;
 
         params.toccata_activation = ForkActivation::new(1000);
 

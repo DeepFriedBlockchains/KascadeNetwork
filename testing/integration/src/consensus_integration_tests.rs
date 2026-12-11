@@ -434,12 +434,15 @@ async fn header_in_isolation_validation_test() {
 
     {
         let mut block = block.clone();
-        let block_version = BLOCK_VERSION - 1;
+        // KASCADE activates Toccata from genesis on every network, so the expected header
+        // version is derived from the configured fork schedule rather than the pre-fork constant.
+        let expected_block_version = config.block_version().get(block.header.daa_score);
+        let block_version = expected_block_version - 1;
         block.header.version = block_version;
         match consensus.validate_and_insert_block(block.to_immutable()).virtual_state_task.await {
             Err(RuleError::WrongBlockVersion(wrong_version, expected_version)) => {
                 assert_eq!(wrong_version, block_version);
-                assert_eq!(expected_version, BLOCK_VERSION);
+                assert_eq!(expected_version, expected_block_version);
             }
             res => {
                 panic!("Unexpected result: {res:?}")
@@ -1375,6 +1378,8 @@ async fn selected_chain_test() {
     kaspa_core::log::try_init_logger("info");
 
     let config = ConfigBuilder::new(MAINNET_PARAMS)
+        // KASCADE: mainnet/devnet default to a shielded coinbase; this test builds transparent coinbase payouts.
+        .edit_consensus_params(|p| p.shielded_coinbase = false)
         .skip_proof_of_work()
         .edit_consensus_params(|p| {
             p.min_difficulty_window_size = p.difficulty_window_size;
@@ -1580,6 +1585,8 @@ async fn seqcommit_sp_context_threshold_edge_test() {
     let initial_utxo_collection = [initial_utxo.clone()];
 
     let config = ConfigBuilder::new(DEVNET_PARAMS)
+        // KASCADE: mainnet/devnet default to a shielded coinbase; this test builds transparent coinbase payouts.
+        .edit_consensus_params(|p| p.shielded_coinbase = false)
         .skip_proof_of_work()
         .edit_consensus_params(|p| {
             let mut genesis_multiset = MuHash::new();
@@ -1754,6 +1761,8 @@ async fn kip10_test() {
 
     // Initialize consensus with KIP-10 activation point
     let config = ConfigBuilder::new(DEVNET_PARAMS)
+        // KASCADE: mainnet/devnet default to a shielded coinbase; this test builds transparent coinbase payouts.
+        .edit_consensus_params(|p| p.shielded_coinbase = false)
         .skip_proof_of_work()
         .edit_consensus_params(|p| {
             let mut genesis_multiset = MuHash::new();
@@ -1810,6 +1819,8 @@ async fn kip10_test() {
 async fn toccata_activation_test() {
     const ACTIVATION_DAA_SCORE: u64 = 3;
     let config = ConfigBuilder::new(DEVNET_PARAMS)
+        // KASCADE: mainnet/devnet default to a shielded coinbase; this test builds transparent coinbase payouts.
+        .edit_consensus_params(|p| p.shielded_coinbase = false)
         .skip_proof_of_work()
         .edit_consensus_params(|p| {
             p.coinbase_maturity = 0;
@@ -1933,6 +1944,8 @@ async fn push_limit_activation_test() {
 
     const ACTIVATION_DAA_SCORE: u64 = 4;
     let config = ConfigBuilder::new(DEVNET_PARAMS)
+        // KASCADE: mainnet/devnet default to a shielded coinbase; this test builds transparent coinbase payouts.
+        .edit_consensus_params(|p| p.shielded_coinbase = false)
         .skip_proof_of_work()
         .edit_consensus_params(|p| {
             p.coinbase_maturity = 0;
@@ -2100,6 +2113,8 @@ async fn push_limit_activation_test() {
 #[tokio::test]
 async fn payload_test() {
     let config = ConfigBuilder::new(DEVNET_PARAMS)
+        // KASCADE: mainnet/devnet default to a shielded coinbase; this test builds transparent coinbase payouts.
+        .edit_consensus_params(|p| p.shielded_coinbase = false)
         .skip_proof_of_work()
         .edit_consensus_params(|p| {
             p.coinbase_maturity = 0;
@@ -2170,6 +2185,8 @@ async fn payload_for_native_tx_test() {
 
     // Initialize consensus with payload activation point
     let config = ConfigBuilder::new(DEVNET_PARAMS)
+        // KASCADE: mainnet/devnet default to a shielded coinbase; this test builds transparent coinbase payouts.
+        .edit_consensus_params(|p| p.shielded_coinbase = false)
         .skip_proof_of_work()
         .edit_consensus_params(|p| {
             let mut genesis_multiset = MuHash::new();
@@ -2248,6 +2265,8 @@ fn build_p2pk_block(
         .collect::<Vec<_>>();
 
     let config = ConfigBuilder::new(DEVNET_PARAMS)
+        // KASCADE: mainnet/devnet default to a shielded coinbase; this test builds transparent coinbase payouts.
+        .edit_consensus_params(|p| p.shielded_coinbase = false)
         .skip_proof_of_work()
         .edit_consensus_params(|p| {
             let mut genesis_multiset = MuHash::new();
@@ -2373,6 +2392,8 @@ fn init_toccata_stark_fixture() -> (TestConsensus, Vec<std::thread::JoinHandle<(
         .collect::<Vec<_>>();
 
     let mut params = TESTNET_PARAMS;
+    // KASCADE: testnet defaults to a shielded coinbase; this fixture builds transparent coinbase payouts.
+    params.shielded_coinbase = false;
     params.crescendo_activation = ForkActivation::always();
     params.toccata_activation = ForkActivation::always();
 
@@ -2541,6 +2562,8 @@ async fn runtime_sig_op_counting_test() {
     )];
 
     let config = ConfigBuilder::new(DEVNET_PARAMS)
+        // KASCADE: mainnet/devnet default to a shielded coinbase; this test builds transparent coinbase payouts.
+        .edit_consensus_params(|p| p.shielded_coinbase = false)
         .skip_proof_of_work()
         .edit_consensus_params(|p| {
             let mut genesis_multiset = MuHash::new();
@@ -2661,6 +2684,8 @@ async fn sighash_type_commitment_test() {
     }
 
     let config = ConfigBuilder::new(DEVNET_PARAMS)
+        // KASCADE: mainnet/devnet default to a shielded coinbase; this test builds transparent coinbase payouts.
+        .edit_consensus_params(|p| p.shielded_coinbase = false)
         .skip_proof_of_work()
         .edit_consensus_params(|p| {
             let mut genesis_multiset = MuHash::new();
@@ -2832,6 +2857,8 @@ async fn sighash_type_commitment_test() {
 async fn pruning_test() {
     init_allocator_with_default_settings();
     let config = ConfigBuilder::new(MAINNET_PARAMS)
+        // KASCADE: mainnet/devnet default to a shielded coinbase; this test builds transparent coinbase payouts.
+        .edit_consensus_params(|p| p.shielded_coinbase = false)
         .skip_proof_of_work()
         .edit_consensus_params(|p| {
             p.finality_depth = 2;
