@@ -16,6 +16,7 @@ import sys
 
 HOUR = 3600 * 5  # DAA score per hour at 5 BPS (K-6, experimental)
 ACTIVATION, QUALIFICATION, GRACE, ABANDON, UNBOND = 24 * HOUR, 72 * HOUR, HOUR, 24 * HOUR, 7 * 24 * HOUR
+GRACE_PMT_MS = 3_600_000  # owner decision 2026-12-11 (K6-1): grace is measured in past median time
 COLLATERAL = 30_000 * 100_000_000
 CAP = 300
 U64 = (1 << 64) - 1
@@ -41,18 +42,23 @@ class Krn:
     def __init__(self, n, key_, now, seq):
         self.n, self.key, self.seq = n, key_, seq
         self.phase, self.at = "act", now + ACTIVATION  # phase-specific score
-        self.last = None  # last accepted heartbeat
+        self.last = None  # DAA of last accepted heartbeat
+        self.last_pmt = None  # PMT of last accepted heartbeat
         self.activated = None
 
-    def next_transition(self):
-        """(score, new_phase, new_at) of the next timed transition, or None."""
+    def next_transition(self, pmt):
+        """(score, new_phase, new_at) of the next timed transition, or None. A grace lapse is
+        judged on the step's PMT and, being unscheduled in DAA, takes effect immediately."""
+        lapsed = self.phase in ("qs", "ok") and pmt - self.last_pmt > GRACE_PMT_MS
         if self.phase == "act":
             return (self.at, "qn", None)
+        if lapsed:
+            return (-1, "qn", None)
         if self.phase == "qs":
-            lapse, done = self.last + GRACE + 1, self.at + QUALIFICATION
-            return (lapse, "qn", None) if lapse <= done else (done, "ok", done)
+            done = self.at + QUALIFICATION
+            return (done, "ok", done)
         if self.phase == "ok":
-            return (self.last + GRACE + 1, "qn", None)
+            return None
         if self.phase == "qn":
             ref = self.last if self.last is not None else self.activated
             return (ref + ABANDON, "ab", None)
@@ -60,9 +66,9 @@ class Krn:
             return (self.at, "rel", None)
         return None
 
-    def run_until(self, t):
+    def run_until(self, t, pmt):
         while True:
-            nxt = self.next_transition()
+            nxt = self.next_transition(pmt)
             if nxt is None or nxt[0] > t:
                 return
             score, phase, at = nxt
@@ -73,14 +79,14 @@ class Krn:
 
 class Registry:
     def __init__(self):
-        self.now, self.seq, self.krns = 0, 0, {}
+        self.now, self.pmt, self.seq, self.krns = 0, 0, 0, {}
 
-    def clock(self, t):
-        if t < self.now:
+    def clock(self, t, pmt):
+        if t < self.now or pmt < self.pmt:
             raise ValueError("OutOfOrder")
         for k in self.krns.values():
-            k.run_until(t)
-        self.now = t
+            k.run_until(t, pmt)
+        self.now, self.pmt = t, pmt
 
     def register(self, t, n, key_, ok):
         if not ok:
@@ -111,7 +117,7 @@ class Registry:
             k.phase, k.at = "qs", t
         elif k.phase == "qn":
             k.phase, k.at = "qs", t
-        k.last = t
+        k.last, k.last_pmt = t, self.pmt
         return "ok"
 
     def unbond(self, t, n):
@@ -123,8 +129,8 @@ class Registry:
         k.phase, k.at = "ub", t + UNBOND
         return "ok"
 
-    def block(self, t, events):
-        self.clock(t)
+    def block(self, t, pmt, events):
+        self.clock(t, pmt)
 
         def canon(e):
             if e[0] == "R":
@@ -158,9 +164,12 @@ class Registry:
 
 
 def schedule(rng, nkrn, nblocks):
-    t, blocks = 0, []
+    t, pmt, blocks = 0, 0, []
     for _ in range(nblocks):
-        t += rng.choice([0, 1, rng.randrange(HOUR), rng.randrange(3 * HOUR), GRACE, GRACE + 1, rng.randrange(30 * HOUR)])
+        dt = rng.choice([0, 1, rng.randrange(HOUR), rng.randrange(3 * HOUR), GRACE, GRACE + 1, rng.randrange(30 * HOUR)])
+        t += dt
+        # PMT runs at a random 0x..4x of the nominal 200 ms/DAA, with exact-grace edges.
+        pmt += rng.choice([dt * 200, dt * 100, dt * 400, dt * 800, 0, GRACE_PMT_MS, GRACE_PMT_MS + 1, rng.randrange(GRACE_PMT_MS)])
         evs = []
         for _ in range(rng.randrange(5)):
             n = rng.randrange(nkrn)
@@ -177,31 +186,34 @@ def schedule(rng, nkrn, nblocks):
                 evs.append(("H", n, rng.randrange(nkrn)))
             else:
                 evs.append(("H", n, n))
-        blocks.append((t, evs))
+        blocks.append((t, pmt, evs))
     return blocks
 
 
 def cap_schedule(rng, nkrn, nblocks):
     """Many KRNs heartbeating at ~30 min with occasional misses, so the 300 cap, the waiting
     queue, promotions, lapses and requalification are all exercised."""
-    blocks = [(0, [("R", n, n, 1) for n in range(nkrn)])]
+    blocks = [(0, 0, [("R", n, n, 1) for n in range(nkrn)])]
     t = ACTIVATION
+    pmt = ACTIVATION * 200
     for _ in range(nblocks):
         evs = [("H", n, n) for n in range(nkrn) if rng.random() < 0.997]
         if rng.random() < 0.05:
             evs.append(("U", rng.randrange(nkrn)))
         if rng.random() < 0.05:
             evs.append(("R", nkrn + rng.randrange(50), nkrn + rng.randrange(50), 1))
-        blocks.append((t, evs))
+        blocks.append((t, pmt, evs))
         r = rng.random()
-        t += HOUR // 2 if r < 0.99 else HOUR if r < 0.998 else GRACE + 1
+        step_s = 1_800 if r < 0.99 else 3_600 if r < 0.998 else 3_601
+        pmt += step_s * 1_000
+        t += step_s * 5 * rng.choice([1, 1, 1, 2, 4])  # hashrate swings move DAA, not PMT
     return blocks
 
 
 def encode(blocks):
     lines = []
-    for t, evs in blocks:
-        lines.append(f"B {t}")
+    for t, pmt, evs in blocks:
+        lines.append(f"B {t} {pmt}")
         for e in evs:
             lines.append(" ".join(str(int(x)) if not isinstance(x, str) else x for x in e))
         lines.append("E")
@@ -222,8 +234,8 @@ def main():
             blocks = cap_schedule(rng, 330, 500)
         got = subprocess.run([driver], input=encode(blocks), capture_output=True, text=True, check=True).stdout.splitlines()
         reg = Registry()
-        for i, (t, evs) in enumerate(blocks):
-            want = reg.line(reg.block(t, evs))
+        for i, (t, pmt, evs) in enumerate(blocks):
+            want = reg.line(reg.block(t, pmt, evs))
             if got[i] != want:
                 print(f"DIVERGENCE schedule {s} block {i}\n rust:   {got[i]}\n python: {want}")
                 sys.exit(1)

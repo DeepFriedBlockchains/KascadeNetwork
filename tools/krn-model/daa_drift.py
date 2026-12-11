@@ -82,6 +82,34 @@ def honest_heartbeat_lapses(times, cadence_s=1800.0, grace_daa=HOUR_DAA, until_b
     return lapses
 
 
+PMT_SAMPLE_RATE = BPS * 10  # PAST_MEDIAN_TIME_SAMPLE_INTERVAL = 10 s
+PMT_WINDOW = 27  # ceil((2 * 132 - 1) / 10) samples (TIMESTAMP_DEVIATION_TOLERANCE = 132)
+
+
+def pmt_at(times, blk):
+    """Past median time (s) of a block: median of the last PMT_WINDOW sampled timestamps.
+    Approximation: samples taken every PMT_SAMPLE_RATE blocks by index, honest timestamps."""
+    xs = sorted(times[max(blk - PMT_SAMPLE_RATE * i, 0)] for i in range(PMT_WINDOW))
+    return xs[len(xs) // 2]
+
+
+def pmt_heartbeat_lapses(times, cadence_s=1800.0, grace_s=3600.0, until_block=None):
+    """Same heartbeats as honest_heartbeat_lapses, but grace measured in past median time
+    (owner decision 2026-12-11)."""
+    import bisect
+
+    end = times[until_block if until_block else -1]
+    lapses, prev, w = 0, None, 0.0
+    while w < end:
+        blk = bisect.bisect_left(times, w)
+        p = pmt_at(times, blk)
+        if prev is not None and p - prev > grace_s:
+            lapses += 1
+        prev = p
+        w += cadence_s
+    return lapses
+
+
 SCENARIOS = {
     "steady 1x": lambda t: 1.0,
     "step x2 at t=0": lambda t: 2.0,
@@ -100,18 +128,19 @@ def main():
     horizon = 72 * HOUR_DAA + HOUR_DAA * 2
     print("K-6 DAA drift simulation (linear chain, sampled DAA 2641x20 blocks, 5 BPS target)")
     print(f"seeds={seeds}; wall-clock hours for each DAA-measured window starting at the hashrate change\n")
-    hdr = f"{'scenario':24} | " + " | ".join(f"{k:>22}" for k in DURATIONS) + " | lapses/72h @30m | @10m | first-hour BPS"
+    hdr = f"{'scenario':24} | " + " | ".join(f"{k:>22}" for k in DURATIONS) + " | lapses/72h @30m | @10m | @30m PMT grace | first-hour BPS"
     print(hdr)
     print("-" * len(hdr))
     for name, f in SCENARIOS.items():
         acc = {k: [] for k in DURATIONS}
-        lapses, bps1, fast = [], [], []
+        lapses, bps1, fast, pmtl = [], [], [], []
         for s in range(seeds):
             times = simulate(f, horizon, 1000 + s)
             for k, d in DURATIONS.items():
                 acc[k].append(window_wall_hours(times, 0, d))
             lapses.append(honest_heartbeat_lapses(times, until_block=72 * HOUR_DAA))
             fast.append(honest_heartbeat_lapses(times, cadence_s=600.0, until_block=72 * HOUR_DAA))
+            pmtl.append(pmt_heartbeat_lapses(times, until_block=72 * HOUR_DAA))
             import bisect
 
             bps1.append(bisect.bisect_left(times, 3600.0) / 3600.0)
@@ -120,7 +149,7 @@ def main():
             nominal = d / BPS / 3600.0
             mean = sum(acc[k]) / len(acc[k])
             cells.append(f"{mean:8.3f}h ({(mean / nominal - 1) * 100:+6.1f}%)")
-        print(f"{name:24} | " + " | ".join(f"{c:>22}" for c in cells) + f" | {min(lapses):>5}..{max(lapses):<5} | {min(fast):>2}..{max(fast):<2} | {sum(bps1) / len(bps1):6.2f}")
+        print(f"{name:24} | " + " | ".join(f"{c:>22}" for c in cells) + f" | {min(lapses):>5}..{max(lapses):<5} | {min(fast):>2}..{max(fast):<2} | {min(pmtl):>6}..{max(pmtl):<6} | {sum(bps1) / len(bps1):6.2f}")
 
 
 if __name__ == "__main__":

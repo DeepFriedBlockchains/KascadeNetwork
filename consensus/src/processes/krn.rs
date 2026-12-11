@@ -27,8 +27,9 @@
 //!   shared reward destinations allowed; canonical byte-wise id ordering.
 //! * K-5: liveness events are modelled as **signed heartbeats proving key liveness only**.
 //!   They are not, and must not be described as, proof of peer service.
-//! * K-6: all durations are DAA-score counts at the 5 BPS target. This timing is
-//!   **experimental**; drift under hashrate changes must be measured before approval.
+//! * K-6: durations are DAA-score counts at the 5 BPS target, **except the 1 h grace**, which
+//!   is measured in past median time (owner decision 2026-12-11, after the K6-1 simulation
+//!   showed DAA grace collapses under hashrate surges). This timing is **experimental**.
 //! * K-7: the lottery seed is supplied by the caller (historical-block entropy is
 //!   **experimental only**). Grinding, withholding, snapshot depth and unique reward-slot
 //!   ownership are not validated here.
@@ -57,8 +58,14 @@ pub struct KrnParams {
     pub qualification: u64,
     /// Expected heartbeat cadence (~30 min). Informational: the model does not enforce spacing.
     pub verification_interval: u64,
-    /// Maximum gap since the last successful verification before qualification restarts (1 h).
+    /// Nominal DAA equivalent of the 1 h grace at 5 BPS. **Not used by the state machine**:
+    /// by owner decision (2026-12-11, K6-1) grace is measured in past median time, see
+    /// [`KrnParams::grace_pmt_ms`]. Kept so tests can place events relative to nominal grace.
     pub grace: u64,
+    /// Maximum gap, in past-median-time milliseconds, since the last successful heartbeat
+    /// before qualification restarts (1 h). Owner decision 2026-12-11: grace only uses PMT
+    /// because DAA-measured grace collapses under hashrate surges (K6-1).
+    pub grace_pmt_ms: u64,
     /// Continuous offline time after which a KRN is abandoned (24 h).
     pub abandonment: u64,
     /// Unbonding delay before collateral is released (7 days).
@@ -74,9 +81,30 @@ impl KrnParams {
             qualification: 72 * HOUR,
             verification_interval: HOUR / 2,
             grace: HOUR,
+            grace_pmt_ms: 3_600_000,
             abandonment: 24 * HOUR,
             unbonding: 7 * 24 * HOUR,
         }
+    }
+}
+
+/// Past median time (ms) that corresponds to `daa` on an ideal 5 BPS chain: 200 ms per DAA.
+/// Used by the DAA-only convenience API so legacy callers keep nominal behaviour.
+pub const fn nominal_pmt_ms(daa: u64) -> u64 {
+    daa.saturating_mul(1_000 / DAA_PER_SECOND_5BPS)
+}
+
+/// Consensus clock of one block: its DAA score and its past median time in milliseconds.
+/// Both must be non-decreasing across applied blocks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Clock {
+    pub daa: u64,
+    pub pmt_ms: u64,
+}
+
+impl Clock {
+    pub const fn nominal(daa: u64) -> Self {
+        Self { daa, pmt_ms: nominal_pmt_ms(daa) }
     }
 }
 
@@ -144,8 +172,11 @@ pub struct KrnRecord {
     /// Reward destination script. May be shared between KRNs.
     pub reward_script: Vec<u8>,
     pub state: KrnState,
-    /// Last successful heartbeat.
+    /// DAA score of the last successful heartbeat.
     pub last_heartbeat: Option<u64>,
+    /// Past median time (ms) of the block carrying the last successful heartbeat. Grace is
+    /// measured from this value (owner decision K6-1).
+    pub last_heartbeat_pmt: Option<u64>,
     /// Score at which activation completed (offline reference before any heartbeat).
     pub activated_at: Option<u64>,
     /// FIFO queue priority. Reassigned to the back of the queue on abandonment (K-4).
@@ -160,6 +191,11 @@ impl KrnRecord {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum KrnError {
+    /// The block's past median time is lower than the registry's PMT clock.
+    PmtOutOfOrder {
+        now: u64,
+        event: u64,
+    },
     /// The event's DAA score is lower than the registry clock.
     OutOfOrder {
         now: u64,
@@ -233,17 +269,22 @@ impl KrnEvent {
 pub struct KrnRegistry {
     params: KrnParams,
     now: u64,
+    now_pmt: u64,
     next_queue_seq: u64,
     records: BTreeMap<KrnId, KrnRecord>,
 }
 
 impl KrnRegistry {
     pub fn new(params: KrnParams) -> Self {
-        Self { params, now: 0, next_queue_seq: 0, records: BTreeMap::new() }
+        Self { params, now: 0, now_pmt: 0, next_queue_seq: 0, records: BTreeMap::new() }
     }
 
     pub fn now(&self) -> u64 {
         self.now
+    }
+
+    pub fn now_pmt(&self) -> u64 {
+        self.now_pmt
     }
 
     pub fn get(&self, id: &KrnId) -> Option<&KrnRecord> {
@@ -254,20 +295,40 @@ impl KrnRegistry {
         self.records.values()
     }
 
-    /// Advance the clock to `daa`, applying every due timeout at its exact deadline.
+    /// [`KrnRegistry::advance_at`] with the nominal 5 BPS past median time for `daa`.
     pub fn advance(&mut self, daa: u64) -> Result<(), KrnError> {
-        if daa < self.now {
-            return Err(KrnError::OutOfOrder { now: self.now, event: daa });
+        self.advance_at(Clock::nominal(daa))
+    }
+
+    /// Advance to `clock`, applying every due timeout. DAA deadlines (activation,
+    /// qualification, abandonment, unbonding) fire at their exact score. Grace is evaluated
+    /// against the clock's past median time; it is meant to be advanced once per block, and
+    /// when a qualification deadline and a grace lapse both fall inside one step the lapse
+    /// wins (the end state equals per-block stepping).
+    pub fn advance_at(&mut self, clock: Clock) -> Result<(), KrnError> {
+        if clock.daa < self.now {
+            return Err(KrnError::OutOfOrder { now: self.now, event: clock.daa });
+        }
+        if clock.pmt_ms < self.now_pmt {
+            return Err(KrnError::PmtOutOfOrder { now: self.now_pmt, event: clock.pmt_ms });
         }
         let p = self.params;
         for r in self.records.values_mut() {
-            Self::advance_record(&p, r, daa);
+            Self::advance_record(&p, r, clock);
         }
-        self.now = daa;
+        self.now = clock.daa;
+        self.now_pmt = clock.pmt_ms;
         Ok(())
     }
 
-    fn advance_record(p: &KrnParams, r: &mut KrnRecord, daa: u64) {
+    /// Whether the PMT gap since the last heartbeat exceeds grace at `pmt`. Overflow never lapses.
+    fn grace_exceeded(p: &KrnParams, r: &KrnRecord, pmt: u64) -> bool {
+        let last = r.last_heartbeat_pmt.expect("heartbeat implies heartbeat pmt");
+        last.checked_add(p.grace_pmt_ms).is_some_and(|d| pmt > d)
+    }
+
+    fn advance_record(p: &KrnParams, r: &mut KrnRecord, clock: Clock) {
+        let daa = clock.daa;
         loop {
             match r.state {
                 KrnState::Activating { until } if until <= daa => {
@@ -275,17 +336,9 @@ impl KrnRegistry {
                     r.activated_at = Some(until);
                 }
                 KrnState::Qualifying { streak_start: Some(start) } => {
-                    // Lapse: gap since the last heartbeat exceeds grace. Ties go to the lapse.
-                    let last = r.last_heartbeat.expect("streak implies heartbeat");
-                    let lapse = deadline(last, p.grace).and_then(|d| deadline(d, 1));
+                    // Lapse: PMT gap since the last heartbeat exceeds grace. Ties go to the lapse.
                     let qualified = deadline(start, p.qualification);
-                    // `None` (overflow) is later than every reachable score.
-                    let lapse_first = match (lapse, qualified) {
-                        (Some(l), Some(q)) => l <= q,
-                        (Some(_), None) => true,
-                        (None, _) => false,
-                    };
-                    if due(lapse, daa) && lapse_first {
+                    if Self::grace_exceeded(p, r, clock.pmt_ms) {
                         r.state = KrnState::Qualifying { streak_start: None };
                     } else if let Some(q) = qualified.filter(|&q| q <= daa) {
                         r.state = KrnState::Qualified { since: q };
@@ -302,8 +355,7 @@ impl KrnRegistry {
                     }
                 }
                 KrnState::Qualified { .. } => {
-                    let last = r.last_heartbeat.expect("qualified implies heartbeat");
-                    if due(deadline(last, p.grace).and_then(|d| deadline(d, 1)), daa) {
+                    if Self::grace_exceeded(p, r, clock.pmt_ms) {
                         // K-4: exceeding grace restarts qualification.
                         r.state = KrnState::Qualifying { streak_start: None };
                     } else {
@@ -316,7 +368,7 @@ impl KrnRegistry {
         }
     }
 
-    /// Register a KRN bonded by `outpoint` with exactly [`KRN_COLLATERAL_KAZMI`].
+    /// [`KrnRegistry::register_at`] at the nominal clock for `daa`.
     pub fn register(
         &mut self,
         daa: u64,
@@ -325,7 +377,20 @@ impl KrnRegistry {
         service_key: [u8; 32],
         reward_script: Vec<u8>,
     ) -> Result<KrnId, KrnError> {
-        self.advance(daa)?;
+        self.register_at(Clock::nominal(daa), outpoint, collateral, service_key, reward_script)
+    }
+
+    /// Register a KRN bonded by `outpoint` with exactly [`KRN_COLLATERAL_KAZMI`].
+    pub fn register_at(
+        &mut self,
+        clock: Clock,
+        outpoint: &Outpoint,
+        collateral: u64,
+        service_key: [u8; 32],
+        reward_script: Vec<u8>,
+    ) -> Result<KrnId, KrnError> {
+        self.advance_at(clock)?;
+        let daa = clock.daa;
         if collateral != KRN_COLLATERAL_KAZMI {
             return Err(KrnError::CollateralMismatch { expected: KRN_COLLATERAL_KAZMI, got: collateral });
         }
@@ -348,6 +413,7 @@ impl KrnRegistry {
                 reward_script,
                 state: KrnState::Activating { until },
                 last_heartbeat: None,
+                last_heartbeat_pmt: None,
                 activated_at: None,
                 queue_seq,
             },
@@ -364,7 +430,13 @@ impl KrnRegistry {
     /// Accept a heartbeat signed by the KRN's service key (signature verification is out of
     /// scope; the key is compared). Proves key liveness only (K-5).
     pub fn heartbeat(&mut self, daa: u64, id: &KrnId, service_key: &[u8; 32]) -> Result<(), KrnError> {
-        self.advance(daa)?;
+        self.heartbeat_at(Clock::nominal(daa), id, service_key)
+    }
+
+    /// Heartbeat in the block at `clock`; records both its DAA score and its PMT.
+    pub fn heartbeat_at(&mut self, clock: Clock, id: &KrnId, service_key: &[u8; 32]) -> Result<(), KrnError> {
+        self.advance_at(clock)?;
+        let daa = clock.daa;
         let seq = self.next_queue_seq;
         let r = self.records.get_mut(id).ok_or(KrnError::UnknownKrn)?;
         if &r.service_key != service_key {
@@ -387,6 +459,7 @@ impl KrnRegistry {
             }
         }
         r.last_heartbeat = Some(daa);
+        r.last_heartbeat_pmt = Some(clock.pmt_ms);
         if new_seq {
             self.next_queue_seq += 1;
         }
@@ -395,7 +468,13 @@ impl KrnRegistry {
 
     /// Start unbonding. No minimum commitment (K-3). Collateral is never reduced.
     pub fn request_unbond(&mut self, daa: u64, id: &KrnId) -> Result<(), KrnError> {
-        self.advance(daa)?;
+        self.request_unbond_at(Clock::nominal(daa), id)
+    }
+
+    /// Start unbonding in the block at `clock`.
+    pub fn request_unbond_at(&mut self, clock: Clock, id: &KrnId) -> Result<(), KrnError> {
+        self.advance_at(clock)?;
+        let daa = clock.daa;
         let unbonding = self.params.unbonding;
         let r = self.records.get_mut(id).ok_or(KrnError::UnknownKrn)?;
         match r.state {
@@ -446,17 +525,22 @@ impl KrnRegistry {
     /// accepted events of the block are still applied. (Whether a block carrying a rejected KRN
     /// event is itself invalid is a consensus-wiring decision outside this model.)
     pub fn apply_block(&mut self, daa: u64, events: &[KrnEvent]) -> Result<Vec<Result<(), KrnError>>, KrnError> {
-        self.advance(daa)?;
+        self.apply_block_at(Clock::nominal(daa), events)
+    }
+
+    /// [`KrnRegistry::apply_block`] for a block with an explicit past median time.
+    pub fn apply_block_at(&mut self, clock: Clock, events: &[KrnEvent]) -> Result<Vec<Result<(), KrnError>>, KrnError> {
+        self.advance_at(clock)?;
         let mut ordered: Vec<&KrnEvent> = events.iter().collect();
         ordered.sort_by_cached_key(|e| e.canonical_key());
         Ok(ordered
             .into_iter()
             .map(|e| match e {
                 KrnEvent::Register { outpoint, collateral, service_key, reward_script } => {
-                    self.register(daa, outpoint, *collateral, *service_key, reward_script.clone()).map(|_| ())
+                    self.register_at(clock, outpoint, *collateral, *service_key, reward_script.clone()).map(|_| ())
                 }
-                KrnEvent::Heartbeat { id, service_key } => self.heartbeat(daa, id, service_key),
-                KrnEvent::Unbond { id } => self.request_unbond(daa, id),
+                KrnEvent::Heartbeat { id, service_key } => self.heartbeat_at(clock, id, service_key),
+                KrnEvent::Unbond { id } => self.request_unbond_at(clock, id),
             })
             .collect())
     }
@@ -480,8 +564,14 @@ impl KrnRegistry {
             if r.state != KrnState::Released && !keys.insert(r.service_key) {
                 return Err(bad("service key shared by two bonded KRNs"));
             }
-            if r.last_heartbeat.is_some_and(|h| h > self.now) || r.activated_at.is_some_and(|a| a > self.now) {
+            if r.last_heartbeat.is_some_and(|h| h > self.now)
+                || r.activated_at.is_some_and(|a| a > self.now)
+                || r.last_heartbeat_pmt.is_some_and(|h| h > self.now_pmt)
+            {
                 return Err(bad("record timestamp is in the future"));
+            }
+            if r.last_heartbeat.is_some() != r.last_heartbeat_pmt.is_some() {
+                return Err(bad("heartbeat score and heartbeat PMT disagree"));
             }
             match r.state {
                 KrnState::Activating { until } => {
@@ -514,7 +604,7 @@ impl KrnRegistry {
         }
         // Every due timeout must already have been applied at `now`.
         let mut copy = self.clone();
-        copy.advance(self.now)?;
+        copy.advance_at(Clock { daa: self.now, pmt_ms: self.now_pmt })?;
         if copy.records != self.records {
             return Err(bad("record has an unapplied timeout"));
         }
@@ -528,6 +618,7 @@ impl KrnRegistry {
         let mut out = Vec::new();
         out.push(REGISTRY_ENCODING_VERSION);
         out.extend_from_slice(&self.now.to_le_bytes());
+        out.extend_from_slice(&self.now_pmt.to_le_bytes());
         out.extend_from_slice(&self.next_queue_seq.to_le_bytes());
         out.extend_from_slice(&(self.records.len() as u32).to_le_bytes());
         for r in self.records.values() {
@@ -548,7 +639,7 @@ impl KrnRegistry {
             if let Some(a) = a {
                 out.extend_from_slice(&a.to_le_bytes());
             }
-            for opt in [r.last_heartbeat, r.activated_at] {
+            for opt in [r.last_heartbeat, r.last_heartbeat_pmt, r.activated_at] {
                 match opt {
                     None => out.push(0),
                     Some(v) => {
@@ -570,6 +661,7 @@ impl KrnRegistry {
             return Err(KrnError::BadEncoding("unknown encoding version"));
         }
         let now = c.u64()?;
+        let now_pmt = c.u64()?;
         let next_queue_seq = c.u64()?;
         let n = c.u32()? as usize;
         let mut records = BTreeMap::new();
@@ -602,22 +694,35 @@ impl KrnRegistry {
                 }
             };
             let last_heartbeat = opt()?;
+            let last_heartbeat_pmt = opt()?;
             let activated_at = opt()?;
             let queue_seq = c.u64()?;
-            records
-                .insert(id, KrnRecord { id, collateral, service_key, reward_script, state, last_heartbeat, activated_at, queue_seq });
+            records.insert(
+                id,
+                KrnRecord {
+                    id,
+                    collateral,
+                    service_key,
+                    reward_script,
+                    state,
+                    last_heartbeat,
+                    last_heartbeat_pmt,
+                    activated_at,
+                    queue_seq,
+                },
+            );
         }
         if !c.b.is_empty() {
             return Err(KrnError::BadEncoding("trailing bytes"));
         }
-        let reg = Self { params, now, next_queue_seq, records };
+        let reg = Self { params, now, now_pmt, next_queue_seq, records };
         reg.check_invariants()?;
         Ok(reg)
     }
 }
 
-/// Version byte of the model registry encoding.
-pub const REGISTRY_ENCODING_VERSION: u8 = 0;
+/// Version byte of the model registry encoding (1: adds PMT clock and heartbeat PMT).
+pub const REGISTRY_ENCODING_VERSION: u8 = 1;
 
 struct Cursor<'a> {
     b: &'a [u8],
@@ -1285,10 +1390,16 @@ mod tests {
         let mut r = KrnRegistry::new(P);
         let id = reg(&mut r, 0, 3);
         let start = u64::MAX - P.qualification;
-        r.heartbeat(start, &id, &key(3)).unwrap();
-        // Long silence is a lapse even near the top of the range.
-        r.advance(start + P.grace + 1).unwrap();
+        r.heartbeat_at(Clock { daa: start, pmt_ms: 1_000 }, &id, &key(3)).unwrap();
+        // Long silence (in PMT) is a lapse even near the top of the DAA range.
+        r.advance_at(Clock { daa: start + 1, pmt_ms: 1_000 + P.grace_pmt_ms + 1 }).unwrap();
         assert_eq!(state(&r, &id), KrnState::Qualifying { streak_start: None });
+        // A heartbeat PMT so high that `pmt + grace` overflows never lapses and never panics.
+        let mut r = KrnRegistry::new(P);
+        let id = reg(&mut r, 0, 4);
+        r.heartbeat_at(Clock { daa: 24 * H, pmt_ms: u64::MAX - 10 }, &id, &key(4)).unwrap();
+        r.advance_at(Clock { daa: 24 * H + 1, pmt_ms: u64::MAX }).unwrap();
+        assert_eq!(state(&r, &id), KrnState::Qualifying { streak_start: Some(24 * H) });
     }
 
     #[test]
@@ -1442,7 +1553,7 @@ mod tests {
         long.push(0);
         assert_eq!(KrnRegistry::decode(P, &long), Err(KrnError::BadEncoding("trailing bytes")));
         let mut v = bytes.clone();
-        v[0] = 1;
+        v[0] = 0;
         assert_eq!(KrnRegistry::decode(P, &v), Err(KrnError::BadEncoding("unknown encoding version")));
         // Single-byte corruption anywhere never panics.
         for i in 0..bytes.len() {
@@ -1478,13 +1589,22 @@ mod tests {
         // A Qualified record whose grace already expired (unapplied timeout) is rejected.
         let mut bad = good.clone();
         let qid = *bad.records.iter().find(|(_, x)| matches!(x.state, KrnState::Qualified { .. })).unwrap().0;
-        bad.records.get_mut(&qid).unwrap().last_heartbeat = Some(0);
+        let rec = bad.records.get_mut(&qid).unwrap();
+        rec.last_heartbeat = Some(0);
+        rec.last_heartbeat_pmt = Some(0);
+        rejects(&bad);
+        // Heartbeat score without heartbeat PMT (or the reverse) is rejected.
+        let mut bad = good.clone();
+        bad.records.get_mut(&qid).unwrap().last_heartbeat_pmt = None;
+        rejects(&bad);
+        let mut bad = good.clone();
+        bad.records.get_mut(&qid).unwrap().last_heartbeat_pmt = Some(bad.now_pmt + 1);
         rejects(&bad);
         // Records out of canonical order in the byte stream are rejected.
         let mut swapped = good.clone();
         let ids: Vec<KrnId> = swapped.records.keys().copied().collect();
         let mut enc = swapped.encode();
-        let hdr = 1 + 8 + 8 + 4;
+        let hdr = 1 + 8 + 8 + 8 + 4;
         let rec_len = |r: &KrnRecord| {
             32 + 8
                 + 32
@@ -1497,8 +1617,9 @@ mod tests {
                         _ => 8,
                     }
                 }
-                + 2
+                + 3
                 + r.last_heartbeat.map_or(0, |_| 8)
+                + r.last_heartbeat_pmt.map_or(0, |_| 8)
                 + r.activated_at.map_or(0, |_| 8)
                 + 8
         };
@@ -1808,6 +1929,106 @@ mod tests {
         let (st, _) = krn_reward_state_for_settling_block(&units, true, &[], &seed).unwrap();
         assert_eq!(st, KrnRewardState::AllOffline);
         assert_eq!(krn_reward_state_for_settling_block(&[], true, &e, &seed), Err(KrnError::NoPaidUnits));
+    }
+
+    // ---- Grace in past median time (owner decision 2026-12-11, K6-1) ----
+
+    /// Blocks at `rate` x 5 BPS: DAA advances `5 * rate` per wall second, PMT 1,000 ms.
+    fn clock_at(wall_s: u64, rate: u64, base_daa: u64, base_wall_s: u64) -> Clock {
+        Clock { daa: base_daa + (wall_s - base_wall_s) * DAA_PER_SECOND_5BPS * rate, pmt_ms: wall_s * 1_000 }
+    }
+
+    #[test]
+    fn krn_pmt_grace_survives_hashrate_surge() {
+        // Activate at nominal rate, then blocks arrive 4x faster. Heartbeats every 30 wall
+        // minutes are 36,000 DAA apart (2x the DAA-equivalent grace) but only 30 PMT minutes.
+        let mut r = KrnRegistry::new(P);
+        let id = reg(&mut r, 0, 1);
+        let act_wall = 24 * 3_600;
+        let mut w = act_wall;
+        let start = clock_at(w, 4, 24 * H, act_wall);
+        while r.get(&id).map(|x| !matches!(x.state, KrnState::Qualified { .. })).unwrap() {
+            let c = clock_at(w, 4, 24 * H, act_wall);
+            r.heartbeat_at(c, &id, &key(1)).unwrap();
+            assert_eq!(
+                state(&r, &id),
+                if c.daa >= start.daa + P.qualification {
+                    KrnState::Qualified { since: start.daa + P.qualification }
+                } else {
+                    KrnState::Qualifying { streak_start: Some(start.daa) }
+                },
+                "the streak never restarts"
+            );
+            w += 1_800;
+        }
+        // 72 h of DAA at 4x is 18 wall hours: DAA timing for qualification is unchanged.
+        assert!(w - act_wall <= 18 * 3_600 + 1_800);
+    }
+
+    #[test]
+    fn krn_pmt_grace_lapses_on_slow_chain_even_with_small_daa_gap() {
+        // Blocks at 1/4 rate: a 61-minute PMT silence is only 4,575 DAA, yet it is a lapse.
+        let mut r = KrnRegistry::new(P);
+        let id = reg(&mut r, 0, 1);
+        let c0 = Clock { daa: 24 * H, pmt_ms: 10_000_000 };
+        r.heartbeat_at(c0, &id, &key(1)).unwrap();
+        r.advance_at(Clock { daa: c0.daa + 4_500, pmt_ms: c0.pmt_ms + P.grace_pmt_ms }).unwrap();
+        assert_eq!(state(&r, &id), KrnState::Qualifying { streak_start: Some(c0.daa) }, "exactly grace: kept");
+        r.advance_at(Clock { daa: c0.daa + 4_575, pmt_ms: c0.pmt_ms + P.grace_pmt_ms + 1 }).unwrap();
+        assert_eq!(state(&r, &id), KrnState::Qualifying { streak_start: None }, "one ms past grace: lapse");
+    }
+
+    #[test]
+    fn krn_pmt_out_of_order_is_rejected_without_state_change() {
+        let mut r = KrnRegistry::new(P);
+        let id = reg(&mut r, 0, 1);
+        r.heartbeat_at(Clock { daa: 24 * H, pmt_ms: 5_000_000 }, &id, &key(1)).unwrap();
+        let before = r.clone();
+        assert_eq!(
+            r.heartbeat_at(Clock { daa: 24 * H + 10, pmt_ms: 4_999_999 }, &id, &key(1)),
+            Err(KrnError::PmtOutOfOrder { now: 5_000_000, event: 4_999_999 })
+        );
+        assert_eq!(r, before);
+        // Equal PMT in a later block is fine (PMT may stall).
+        r.heartbeat_at(Clock { daa: 24 * H + 10, pmt_ms: 5_000_000 }, &id, &key(1)).unwrap();
+    }
+
+    #[test]
+    fn krn_pmt_grace_end_state_independent_of_step_granularity() {
+        // Random DAA/PMT block clocks; applying every block or only blocks with events gives
+        // the same end state, and nominal clocks reproduce the DAA-only API exactly.
+        for seed in 1..=20u64 {
+            let mut rng = Rng(seed * 31 + 7);
+            let blocks = random_blocks(seed * 17, 10, 300);
+            let mut pmt = 0u64;
+            let mut clocks = Vec::new();
+            let mut last_daa = 0;
+            for (t, _) in &blocks {
+                let dd = *t - last_daa;
+                last_daa = *t;
+                // PMT advances by a random multiple of the nominal step (0x..4x).
+                pmt += dd * 200 * rng.below(5) / 2 + rng.below(1_000);
+                clocks.push(Clock { daa: *t, pmt_ms: pmt });
+            }
+            let mut fine = KrnRegistry::new(P);
+            let mut coarse = KrnRegistry::new(P);
+            for ((_, evs), c) in blocks.iter().zip(&clocks) {
+                fine.apply_block_at(*c, evs).unwrap();
+                if !evs.is_empty() {
+                    coarse.apply_block_at(*c, evs).unwrap();
+                }
+                fine.check_invariants().unwrap();
+            }
+            let end = *clocks.last().unwrap();
+            coarse.advance_at(end).unwrap();
+            let strip = |r: &KrnRegistry| r.records().map(|x| (x.id, x.state, x.last_heartbeat, x.queue_seq)).collect::<Vec<_>>();
+            assert_eq!(strip(&fine), strip(&coarse), "seed {seed}");
+            let mut nominal = KrnRegistry::new(P);
+            for (t, evs) in &blocks {
+                nominal.apply_block_at(Clock::nominal(*t), evs).unwrap();
+            }
+            assert_eq!(nominal, replay(&blocks));
+        }
     }
 
     trait MinMax {
