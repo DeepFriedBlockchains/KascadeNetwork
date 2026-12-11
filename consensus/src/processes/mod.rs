@@ -1,8 +1,8 @@
 pub mod block_depth;
 pub mod coinbase;
 pub mod difficulty;
-#[cfg(any(test, feature = "phase6-staging-preview"))]
 pub mod emission_candidate;
+pub mod finite_emission;
 pub mod ghostdag;
 #[cfg(test)]
 mod issuance_checkpoint_model;

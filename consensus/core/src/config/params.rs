@@ -8,6 +8,7 @@ use crate::{
     constants::{BLOCK_VERSION, STORAGE_MASS_PARAMETER, TOCCATA_BLOCK_VERSION},
     mass::{BlockLaneLimits, BlockMassLimits, MassCofactors},
     network::{NetworkId, NetworkType},
+    tx::ScriptPublicKey,
 };
 use kaspa_addresses::Prefix;
 use kaspa_math::Uint256;
@@ -359,6 +360,35 @@ impl From<Params> for OverrideParams {
     }
 }
 
+/// Disabled-by-default finite-emission correction (Phase 6, 2026-12-10).
+///
+/// When `activation_daa_score` is `None` (every network today) the legacy subsidy curve,
+/// perpetual tail and 5% dev fee are used unchanged and the other fields are ignored.
+/// When it is `Some(score)`, blocks at or above `score` use the finite 29B KCADE schedule
+/// and the 90/10 or 90/8/2 reward split instead. See
+/// `docs/development/PHASE6_FINITE_EMISSION_CORRECTION_2026-12-10.md`.
+///
+/// No destination is invented: each is `None` on every network. An active schedule with a
+/// missing destination is an invalid configuration and fails closed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FiniteEmissionParams {
+    /// First DAA score governed by the finite schedule. `None` disables the correction.
+    pub activation_daa_score: Option<u64>,
+    /// Development Treasury output script. Required when the correction is active.
+    pub developer_destination: Option<ScriptPublicKey>,
+    /// KASCADE Community Fund output script. Required when the correction is active.
+    pub community_destination: Option<ScriptPublicKey>,
+}
+
+impl FiniteEmissionParams {
+    /// The inactive configuration used by every network.
+    pub const DISABLED: Self = Self { activation_daa_score: None, developer_destination: None, community_destination: None };
+
+    pub fn is_active(&self, daa_score: u64) -> bool {
+        self.activation_daa_score.is_some_and(|activation| daa_score >= activation)
+    }
+}
+
 /// Consensus parameters. Contains settings and configurations which are consensus-sensitive.
 /// Changing one of these on a network node would exclude and prevent it from reaching consensus
 /// with the other unmodified nodes.
@@ -517,6 +547,9 @@ pub struct Params {
     /// `None` disables the dev fee regardless of `dev_fee_permille`. Only meaningful on a
     /// `shielded_coinbase` network (the recipient is a shielded address).
     pub dev_fee_recipient: Option<[u8; 43]>,
+
+    /// Disabled-by-default finite-emission correction. `DISABLED` on every network.
+    pub finite_emission: FiniteEmissionParams,
 }
 
 impl Params {
@@ -802,6 +835,9 @@ impl Params {
             // Consensus-critical dev fee; not exposed as a CLI override.
             dev_fee_permille: self.dev_fee_permille,
             dev_fee_recipient: self.dev_fee_recipient,
+
+            // Consensus-critical monetary policy; not exposed as a CLI override.
+            finite_emission: self.finite_emission.clone(),
         }
     }
 }
@@ -990,6 +1026,7 @@ pub const MAINNET_PARAMS: Params = Params {
     // into the shielded pool like any miner reward.
     dev_fee_permille: ZKAS_DEV_FEE_PERMILLE,
     dev_fee_recipient: Some(ZKAS_DEV_FEE_RECIPIENT),
+    finite_emission: FiniteEmissionParams::DISABLED,
 };
 
 pub const TESTNET_PARAMS_SUFFIX: u32 = 10;
@@ -1067,6 +1104,7 @@ pub const TESTNET_PARAMS: Params = Params {
     // Dev fee mirrors mainnet so the coinbase (miner note + dev note) is identical to production.
     dev_fee_permille: ZKAS_DEV_FEE_PERMILLE,
     dev_fee_recipient: Some(ZKAS_DEV_FEE_RECIPIENT),
+    finite_emission: FiniteEmissionParams::DISABLED,
 };
 
 pub const SIMNET_PARAMS: Params = Params {
@@ -1129,6 +1167,7 @@ pub const SIMNET_PARAMS: Params = Params {
     // No dev fee on this network.
     dev_fee_permille: 0,
     dev_fee_recipient: None,
+    finite_emission: FiniteEmissionParams::DISABLED,
 };
 
 pub const DEVNET_PARAMS: Params = Params {
@@ -1206,6 +1245,7 @@ pub const DEVNET_PARAMS: Params = Params {
     // each (the pre-fork shape), blocks above it accrue and pay one note per 20 DAA.
     dev_fee_permille: ZKAS_DEV_FEE_PERMILLE,
     dev_fee_recipient: Some(ZKAS_DEV_FEE_RECIPIENT),
+    finite_emission: FiniteEmissionParams::DISABLED,
 };
 
 #[cfg(test)]
