@@ -47,22 +47,40 @@ therefore refuses to start rather than silently diverging.
 Still trusted locally: a state AND its record tampered consistently with each
 other and with the next block's field, which requires forging PoW-bound data.
 
+**Records are re-derivable from block data (V2R-1, 2026-12-11).** A chain
+block's settlement record can be rebuilt from its own validated data: its
+coinbase body (bound to the header merkle root), GHOSTDAG data and non-DAA
+mergeset, the subsidy in each merged block's coinbase payload (the source
+validation itself uses), its DAA score, and the consensus developer accrual
+before and after it. Mergeset fees are not needed: validation already checked
+`paid_subsidy + deferred_after == new_subsidy + deferred_before` against the real
+fees, so `paid_subsidy` follows from the accrual delta, and the result is refused
+if it would need negative recycled fees. The coinbase must carry the commitment
+of the authenticated parent state used. Tests check that re-derivation
+reproduces every record exactly, including dev accrual and payouts, red/non-DAA
+merges, a block recycling a signed spend's fee, and 241-block mergesets.
+
 **The sink is not PoW-bound yet (review V2R-7).** Until a child exists, nothing
-on chain commits to the sink's state. The audit therefore accepts a sink state
-only if it is reproducible from the sink's record; a disagreement is resolved
-only if the recomputed state alone matches the consensus dev-accrual ledger, and
-otherwise, or with a missing/undecodable record, the node refuses to start
-(V2R-1/V2R-2). On stock Simnet the dev fee is off, so that tie-break never
-discriminates and any sink disagreement is a refused start. Re-deriving the
-sink record from local block data (so no resync is needed) is still open.
+on chain commits to the sink's state. The audit re-derives the sink record and
+state from block data. It accepts the re-derived state if it agrees with every
+other usable source (stored state, stored record), rewrites a missing,
+undecodable or wrong record from it, and refuses to start when the stored state
+and record agree with each other but not with the block data. Mid-chain, a
+re-derived state authenticated by the next block's field repairs a block whose
+state and record are both corrupt (previously a refused start). Only when
+re-derivation is impossible does the older rule apply (record-reproducible
+state, dev-accrual tie-break, else refuse).
 
 **Trust list for the pruning point (review note).** Once its predecessor is
 pruned, the pruning point's state can no longer be re-derived. It is
 authenticated by (a) the startup audit against its selected child's field, or
 (b) for an imported state, the import checks below. In the window right after an
 import, before any block above the pruning point resolves, a present state is
-accepted as imported (V2R-8); comparing it against a child body that has already
-arrived is a possible hardening (re-review 0a9eb0c, low).
+accepted as imported (V2R-8) only if every stored child body that selects the
+pruning point carries its commitment; otherwise the import is marked incomplete
+and the next IBD fetches and authenticates it again (re-review 0a9eb0c residual,
+fixed 2026-12-11). A stored body with a wrong field can force at most a
+re-import (liveness, needs PoW for a child header), never acceptance.
 
 ## History pruning
 
@@ -101,7 +119,7 @@ within the schedule bound would be accepted by a fresh receiver. The schedule
 bound only stops gross inflation. Only genesis replay (the qualification cohort)
 is fully independent; that is why it stays.
 
-## Tests (local at 6f47599, `cargo test -p kaspa-consensus --lib`: 248 passed, 0 failed, 7 ignored; CI run 48689637698 8/8 green)
+## Tests (local at 2c110ce, `cargo test -p kaspa-consensus --lib`: see the integration candidate doc for the exact count and CI run)
 
 `consensus/src/consensus/simnet_issuance_v2_tests.rs`, with expected states
 derived independently on a rule-off witness node:
@@ -113,8 +131,9 @@ derived independently on a rule-off witness node:
 - real non-archival pruning, with all states and records older than two blocks
   deleted: validation still works (no history walk);
 - tampering: decodable and undecodable state corruption repaired from records;
-  record corruption reported; sink fault detected before validation and repaired;
-  state + record corruption refuses to start;
+  record corruption (mid-chain and sink: decodable, undecodable, missing) repaired
+  by re-derivation from block data; mid-chain state + record corruption repaired;
+  sink state + record tampered consistently refuses to start;
 - real developer fee accrual and payouts (permille 50, interval 4);
 - red (k = 1) and non-DAA (window 4) merges, one claim per eligible source;
 - pruning-point import: inflated, wrong-point, other-network, unbalanced and
@@ -123,11 +142,12 @@ derived independently on a rule-off witness node:
   decoding (trailing, truncated, empty, flipped history root);
 - history pruning below the pruning point, a reorganization right above it, a
   later pruning-point move and a restart with exact conservation;
-- review tests v2r2, v2r3, v2r8 (restart mid fresh-pruned IBD) un-ignored and
-  passing; v2r1 ignored by design (refusal, not recovery);
+- review tests v2r1, v2r2, v2r3, v2r8 (restart mid fresh-pruned IBD) un-ignored
+  and passing; restart at an imported pruning point with a forged stored state
+  re-imports (mutation check: disabling the child-body check fails the test);
 - daemon test `daemon_h2_v2_fresh_pruned_receiver_imports_authenticated_issuance_state`
-  (`testing/integration`, feature `h2-simnet-issuance-v2-experiment`; **not
-  compiled by CI**): a genuinely fresh node refuses a flipped history root
+  (`testing/integration`, feature `h2-simnet-issuance-v2-experiment`; run by a
+  focused CI step on the #178 branch since 3ccde4c): a genuinely fresh node refuses a flipped history root
   (CommitmentMismatch), a withheld state and trailing bytes from a dishonest
   syncer, then imports from the honest syncer and follows new V2 blocks. Passes
   locally (~30 s). With the IBD step disabled the receiver never syncs.
@@ -140,14 +160,18 @@ derived independently on a rule-off witness node:
 | width 8 | 4,800 | 3.49 | 3.58 | +2.6% | 54 / 17.1 KB |
 | width 16 | 9,600 | 5.66 | 5.68 | +0.4% | 36 / 18.3 KB |
 
+Worst-case mergeset (`v2_max_mergeset_cost_benchmark`, release, 40 rounds of 16
+strands x 16 deep merged by one block; mergeset 241 of the Simnet limit 248, up to
+125 reds): merger validation 20.19 ms rule off vs 21.03 ms V2 (+4.2%); all 10,280
+blocks 9.09 vs 9.33 ms/block. Output in project files
+`h2-v2/bench/release-max-mergeset-20261211.txt`.
+
 Per-block work is O(mergeset) and the stored history is bounded by the pruning
 window, independent of chain length. Single-run wall-clock numbers on a 4-core
 cloud container; not a qualification measurement.
 
 ## Not done
 
-- Re-derive an unusable sink record from local block data (full V2R-1 recovery).
-- Run the daemon test in CI (needs the feature enabled in a focused step).
 - Side-branch state audit (only the selected chain is audited).
 - Approved 90/10 then 90/8/2 reward split is not in live consensus (#173 gated off);
   V2 accounts whatever consensus pays.
