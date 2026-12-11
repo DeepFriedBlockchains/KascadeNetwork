@@ -43,8 +43,10 @@ not been re-derived for KASCADE; do not read any constant in
 
 Stated plainly, because it is the honest description of the current tree:
 
-- The monetary and issuance rules are **not finalised** and are not activated. The supply
-  cap in code does not match the cap in the specification.
+- The monetary and issuance rules are **not finalised** and are not activated. The approved
+  cap is 29B KCADE, but the live inherited emission code still pays a perpetual tail, so
+  cumulative issuance is not bounded in code. `MAX_SOMPI` only bounds single transactions.
+  See `docs/OWNER_DECISIONS.md`.
 - The Phase 6 "inactive monetary consensus" work — branch authority, import sessions,
   lease/generation guarding, guarded commits — is **in progress and incomplete**. It is
   present in this snapshot only to the extent it has landed on the exported branch.

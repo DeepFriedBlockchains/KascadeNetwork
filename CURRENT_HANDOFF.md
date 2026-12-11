@@ -1,6 +1,105 @@
 # KASCADE public development handoff
 
+Updated December 10, 2026. Owner decisions and superseded proposals: [`docs/OWNER_DECISIONS.md`](docs/OWNER_DECISIONS.md).
+
+## December 10 checkpoint (Claude Code) — session stop point
+
+Stopped 2026-12-10 ~08:35 UTC for usage limits. Owner decisions: [`docs/OWNER_DECISIONS.md`](docs/OWNER_DECISIONS.md) (K-2..K-7, H-2, M-7, N-3 added today). Private wallet and Phase 7 state is recorded in the private repository, not here.
+
+### Open draft PRs from this session (all stacked; none merged; nothing activated)
+
+| PR | Branch @ head | Base | Purpose | CI at stop |
+| --- | --- | --- | --- | --- |
+| #170 | `fix/phase6-coherent-dag-info-snapshot-20261210` @ `cf104fb` | #165 | Fix #165 failure: `getBlockDagInfo` returns sink and DAA score from one virtual-state snapshot | Run 48500494282: 7/8 passed (incl. Lints after clippy fix); **Test Suite running** |
+| #171 | `docs/owner-decision-register-20261210` | #165 | Decision register + this handoff (`[skip ci]`) | docs only |
+| #172 | `feat/phase6-configurable-tx-relay-interval-20261210` @ `1a59291` | #165 | `--tx-relay-interval-ms` (10..=5000, default 500 ms unchanged) | Run 48497979153: 7/8 passed; **Test Suite running** |
+| #173 | `feat/phase6-finite-emission-correction-20261210` @ `bbae567` | #165 | Finite 29B emission + 90/10, 90/8/2, KCF split, gated by `FiniteEmissionParams::DISABLED` on all networks | Run 48499243206: 7/8 passed (compiles, clippy clean); **Test Suite running** |
+| #174 | `docs/phase6-krn-selection-design-20261210` @ `d32fbd9` | #173 | `KRN_SELECTION_DESIGN.md` + `KRN_DESIGN_REVIEW_2026-12-10.md` (`[skip ci]`) | docs only |
+| #175 | `feat/phase6-pruned-issuance-authentication-20261210` @ `d01008c` | #167 | Test: pruning-point issuance carrier vs fresh replay; forged exports rejected | Run 48502891851: 6/8 passed; **Test Suite + Build Linux Release running** |
+
+Pushed without PR: `validation/phase6-tps-1000-1500-profiles-20261210` @ `47bc8a6` (workloads `48c2e50`, stacked on #172; `[skip ci]` head).
+
+**Not on GitHub:** KRN reference model `e118661` (pure, unwired `consensus/src/processes/krn.rs`) exists only in the authoring workspace and was deliberately not pushed (owner: keep unpushed until reconciled with K-3/K-4). A successor agent must re-implement it from `KRN_SELECTION_DESIGN.md` + the K-rulings.
+
+### Verified results today
+- #165 root cause: torn RPC read (`get_stats()` and `get_sink()` as separate `lkg_virtual_state` loads); downstream "no files" upload errors were consequences of skipped steps.
+- #169 (run 47590738748, job log): 5,000 spends; offered 506.2, admission 506.0, inclusion 489.3, fee-settlement 483.8 TPS; inclusion p50/p95/p99 493/756/851 ms; settlement 621/885/963 ms; mempool peak 449, final 0. Controlled Simnet.
+- #169 packing: ~51 blocks in the 10 s load window, 25 carried txs; empty blocks had no txs yet at the miner because tx relay batches every 500 ms. Full block = 307 spends (compute mass 499,182 / 500,000), estimated ~1,520 TPS ceiling for this tx shape (estimate, not measured).
+- Monetary audit: live `coinbase.rs` pays a perpetual tail and 5% dev fee; no KRN logic; 29B not enforced. #173 gates the correction (disabled).
+- Pruned issuance: a selected-parent commitment alone does not authenticate issuance for a fresh pruned receiver (no consensus rule checks it; #175 mines a consensus-valid forged carrier rejected only by independent replay).
+
+### Next tasks, in order
+1. **Read CI** for #170, #172, #173, #175 (runs above). Fix any failing job at root cause; never weaken assertions. #170 is validated only when all 8 jobs pass.
+2. **#172**: restrict `--tx-relay-interval-ms` to Simnet (reject on other networks; owner N-3), then push (one CI run). When green, open the draft PR for `validation/phase6-tps-1000-1500-profiles-20261210` against #172 and benchmark 500/250/100/50 ms at 1,000 and 1,500 offered TPS (accepted, included, settled TPS; latency; CPU; memory; bandwidth; backlog; block utilization).
+3. **#173 / M-7**: design and test unique rewarded-slot ownership across the DAG; prove competing blocks, duplicate DAA scores, reorgs, pruning and replay cannot exceed 29B. Open decisions in `docs/development/PHASE6_FINITE_EMISSION_CORRECTION_2026-12-10.md` (slot mapping, mode source, fresh genesis, shielded-coinbase Treasury/KCF outputs).
+4. **KRN (K-3..K-7)**: update `KRN_SELECTION_DESIGN.md` to the rulings (no 14-day commitment; abandoned KRNs lose queue priority; activation before qualification), then implement the pure, unwired reference model with `krn_`-prefixed tests on a branch off #173 and add them to the focused finite-emission CI step. Add a DAA-drift measurement on the #162 difficulty fixtures.
+5. **H-2**: done as an isolated Simnet experiment in draft **#178** (see the H-2 section below). Keep it draft; do not merge or activate. Next H-2 work is listed there.
+6. Integrate validated #170/#168 into the unified 5-BPS candidate; physical three-host preparation (#159 operator package) — no physical-host evidence exists yet.
+
+### H-2 isolated Simnet issuance rule — draft #178 (updated 2026-12-10 ~09:57 UTC)
+
+Owner ruling 09:43 UTC: #178 is preserved as an isolated Simnet experiment. Keep it draft; do not merge or activate. No migration anchor, no production consensus change; the genesis-replay qualification cohort is unchanged.
+
+- Branch `claude/project-thread-33p76s`, stacked on #175 (`d01008c`). Heads: `52a6c4d` rule, `5d1cccb` clippy, `74f449b` adversarial hardening + incremental model.
+- Rule: with `Config::simnet_issuance_commitment_rule` AND Simnet (rechecked in the processor), a chain block whose coinbase extra data starts with a v1 `IssuanceCommitmentField` qualifies only if it equals the checkpoint derived from the node's own replay from genesis. kaspad exposes no flag.
+- Local verification (this workspace compiles the workspace; not CI): `cargo test -p kaspa-consensus --lib` 230 passed, 0 failed, 2 ignored at `74f449b`; clippy clean for kaspa-consensus. CI on `5d1cccb`: Check, Check no_std, Lints, WASM32 jobs passed; Test Suite and Build Linux Release were still running when `74f449b` was pushed (one run on the final head replaces it).
+- Adversarial review: `docs/development/PHASE6_H2_ADVERSARIAL_REVIEW_2026-12-10.md` on #178. Fixed: corrupt replay record crashed the virtual processor (reproduced, now fails closed); replay depended on GHOSTDAG links pruning can delete (records now carry their parent; verified under real non-archival pruning); cycle guard. Pinned limits: tampered-but-decodable records are trusted locally; enabling the rule on an existing DB fails closed forever; optional field leaves pruning points unauthenticated; O(chain) per field-carrying block.
+- Incremental state: unwired research model `consensus/src/processes/incremental_issuance_state.rs` (v2 commitment, O(mergeset) per block, resumable from any state, property-tested against v1 totals).
+- Fresh pruned receiver design: mandatory field at pruning-point selected children, receiver checks peer-supplied S(P) against the PoW-authenticated field, schedule/UTXO cross-checks, then continues incrementally. Rests on honest-majority PoW like the UTXO commitment; genesis replay remains the only fully independent check.
+- Shortcomings still open: independent second-party review (H-2 requirement), fresh pruned IBD import, P2P authentication, reorg across the pruning boundary, red/non-DAA merges and dev-fee payouts in a live chain, shielded-coinbase networks (attribution fails closed).
+- Next H-2 tasks: (1) independent review of F4/F6/F7; (2) owner decisions on the v2 incremental format and mandatory carriage; (3) if approved, wire the incremental state behind the Simnet gate in place of the O(chain) walk; (4) fresh pruned import exercise with forged S(P) and cross-boundary reorg.
+- **10:01 UTC owner approval:** isolated Simnet V2 incremental issuance state with MANDATORY commitments (experimental profile only). Requirements recorded in the thread; independent non-author reviewer required.
+- **Independent review (non-author thread) of 74f449b:** branch `claude/project-thread-yj96zi` @ `b65c9eb`, doc `docs/development/PHASE6_H2_INDEPENDENT_REVIEW_2026-12-10.md`. R-1 (V1: one unreadable parent record severs replay for all descendants) and R-2 (V1: local replay fault becomes a permanent disqualification) are real V1 defects; V2 is designed to avoid both.
+- **V2 status (~10:40 UTC): implemented and tested LOCALLY, not pushed** (owner: finish #178's current CI first). Local commits on `claude/project-thread-33p76s`: `f0fb307`, `48dc0b0`, plus a docs commit; backup patches in the project file store under `h2-v2/`. `cargo test -p kaspa-consensus --lib`: 238 passed, 0 failed, 2 ignored; clippy clean. Design and results: `docs/development/PHASE6_H2_V2_INCREMENTAL_STATE_2026-12-10.md` (in those commits).
+- **#178 CI on 74f449b:** Check, Check no_std, Lints, WASM32 (3), Build Linux Release passed; **Test Suite failed** (run 48519885473, job 149059680078) in `real_pruning_keeps_verifying_from_self_contained_replay_records` (`pp_index > 20`). Root cause: the pruning processor runs asynchronously on coalesced sink messages and the test asserted before it caught up. Reproduced locally by injecting a 700 ms delay into `advance_pruning_point_if_possible` (old test fails at the same line, fixed test passes). Fix `b8f4235` (pushed, #178 head): `TestConsensus::wait_for_pruning_to_settle` computes the pruning point the sink implies and waits for pruning point, UTXO-set position and retention checkpoint to reach it; assertions unchanged. Local: 230 passed, 0 failed, 2 ignored. CI on `b8f4235` pending.
+- **V2 local head `3bccd04`** (rebased onto `b8f4235`, not pushed; same wait applied to the two V2 pruning tests): 238 passed, 0 failed, 2 ignored. Patches: `/mnt/project-files/h2-v2/rebased-on-b8f4235/`.
+- **Immediate next actions:** when the b8f4235 Test Suite is green, push the V2 commits to `claude/project-thread-33p76s` (one CI run) and keep #178 draft. Then: real P2P fresh-pruned IBD (P2P message + IBD step + daemon test with a forging syncer); prune states/records below the pruning point; independent review of V2.
+
+### Address identity `kcade*` (owner N-4), draft #181, updated 2026-12-10 ~11:15 UTC
+
+- Branch `claude/address-identity-kcade-20261210` @ `462ffd8`, stacked on #165 (`428286c`). Draft. Not active on any network.
+- Non-default feature `kaspa-addresses/kascade-address-identity`:
+  - `kcade`/`kcadetest`/`kcadesim`/`kcadedev` are canonical
+  - `zkas*`/`firecash*` are refused (`LegacyPrefix`), never aliased
+  - `convert_inherited_address()` is the only explicit conversion
+  - `kaspa:` is kept for merge-mining
+  - borsh discriminants are unchanged
+- Default build is unchanged (5/5 tests). Feature build 8/8, with independent vectors.
+- Live run, 11/11: release kaspad built with the feature mines to `kcadesim:` and refuses `zkassim:` payout and balance queries, and the desktop wallet (with its matching feature) reads balances equal to the observer. Control: the default kaspad refuses `kcadesim:`.
+- Audit and migration plan: `docs/development/ADDRESS_IDENTITY_KCADE_PLAN_2026-12-10.md` on #181.
+- **Must not change** with this work: the genesis payload ASCII (`zkas-simnet`, …) and the shielded BLAKE2 personalizations.
+- Network-id string `zkas-<net>` (P2P handshake, datadir) is open question Q1. It needs the final network-identity approval.
+- Next:
+  - F-3: feature-mode vectors for wallet core, keys, sdk and shielded.
+  - F-4: open a copy of an existing Simnet datadir with the feature build.
+  - Multi-node mixed-identity peering test.
+
 Updated December 3, 2026.
+
+### Three-node convergence #170 and integration candidate (updated 2026-12-10 ~11:55 UTC)
+
+**Integrated (owner-approved 2026-12-10 19:14 UTC, isolated #165 branch only):** #170 was merged into `validation/phase6-unified-five-bps-hard-exit-20261205` as `10acd5a` (no-ff; tree identical to `b8d8fc8`). #170 shows as merged. Nothing was merged to main and nothing was activated.
+- Tests run [48626024239](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/48626024239) on `10acd5a` passed **8/8**:
+  - The routed convergence step passed 12/12 sequences.
+  - The regression `daemon_block_dag_info_pairs_sink_with_daa_score` passed.
+  - Workspace nextest: 1630 passed, 36 skipped. Phase 6 authority integration: 47 passed. no-asm: 32 passed.
+- Native Simnet lab package run [48626024209](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/48626024209): package-and-smoke passed.
+- Candidate run 48530409665 (`90d7c47`, #165 + #170 + rpc-stress) finished 8/8.
+- Base for downstream work (Simnet MVP): #165 @ `10acd5a`. PRs stacked on the old #165 head (#171–#173) now sit on a base that includes #170.
+
+Packages: [`handoffs/2026-12-10/01_CORE_CONVERGENCE.md`](handoffs/2026-12-10/01_CORE_CONVERGENCE.md), [`02_UNIFIED_PHASE6_INTEGRATION.md`](handoffs/2026-12-10/02_UNIFIED_PHASE6_INTEGRATION.md).
+
+- **#170 @ `b8d8fc8` qualified:** run [48519119880](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/48519119880) passed 8/8.
+  - The routed three-namespace convergence step ran (branch added to its gate) and passed 12/12 sequences in 110–113 ms.
+  - New regression `daemon_block_dag_info_pairs_sink_with_daa_score` passed. Locally it fails 3/3 against the pre-fix handler.
+  - Nextest: 1630 passed.
+  - Local routed A/B: `428286c` failed 5/25, the fix passed 28/28.
+  - **Not merged; merging into #165 needs owner approval.**
+- **Candidate `claude/project-thread-vq1tfr` @ `90d7c47`** (#165 + #170, on all 29 #165 gates, plus an rpc-stress step):
+  - Run [48530409665](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/48530409665): 7/8 jobs passed. Test Suite was still in nextest at 11:55 UTC; read the final result.
+  - RPC stress under netem (delay 35±10 ms, 1% loss, 5 packets dropped on the impaired link): 300 native blocks at **5.015329 submitted BPS**; **232,843 `getBlockDagInfo` readings across three nodes, 0 torn**; converged at 59.921 s.
+  - Also passed: three-namespace convergence, impaired-link and constrained-egress recovery, bootstrap-offline catch-up, and restart and staging cleanup recovery steps.
+- An UNVERIFIED TPS-load coherence observer patch (for #179 + #170) is in `handoffs/2026-12-10/patches/`.
 
 ## December 3 combined Simnet qualification
 
