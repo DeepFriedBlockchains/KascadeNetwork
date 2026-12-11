@@ -31,42 +31,49 @@ pub fn register(ctx: FlowContext, router: Arc<Router>, protocol_version: u32) ->
     let (ibd_sender, relay_receiver) = channel::job();
     let body_only_ibd_permitted = true;
     let header_format = HeaderFormat::from(protocol_version);
+    // Owner decision H-2 V2 (isolated Simnet experiment): the issuance-state messages
+    // are routed only when the experiment is active on Simnet, so every other build and
+    // network treats them as unknown (review finding V2R-8 note 1).
+    let h2_v2 =
+        ctx.config.simnet_issuance_v2_mandatory && ctx.config.net.network_type == kaspa_consensus_core::network::NetworkType::Simnet;
+    let mut ibd_payload_types = vec![
+        KaspadMessagePayloadType::BlockHeaders,
+        KaspadMessagePayloadType::DoneHeaders,
+        KaspadMessagePayloadType::IbdBlockLocatorHighestHash,
+        KaspadMessagePayloadType::IbdBlockLocatorHighestHashNotFound,
+        KaspadMessagePayloadType::BlockWithTrustedDataV4,
+        KaspadMessagePayloadType::DoneBlocksWithTrustedData,
+        KaspadMessagePayloadType::IbdChainBlockLocator,
+        KaspadMessagePayloadType::IbdBlock,
+        KaspadMessagePayloadType::BlockBody,
+        KaspadMessagePayloadType::TrustedData,
+        KaspadMessagePayloadType::PruningPoints,
+        KaspadMessagePayloadType::PruningPointProof,
+        KaspadMessagePayloadType::UnexpectedPruningPoint,
+        KaspadMessagePayloadType::PruningPointUtxoSetChunk,
+        KaspadMessagePayloadType::DonePruningPointUtxoSetChunks,
+        KaspadMessagePayloadType::SmtMetadata,
+        KaspadMessagePayloadType::SmtLaneChunk,
+        KaspadMessagePayloadType::ShieldedMetadata,
+        KaspadMessagePayloadType::ShieldedNullifierChunk,
+        // The backfill REPLY. Without this the router has no flow registered for the
+        // message and closes the connection the moment a peer answers — so the request
+        // was only ever answerable by a peer that ignored it. Measured 2026-08-08
+        // between two nodes that both support the request: the server served the chunk
+        // correctly and the REQUESTER dropped the link, logging
+        // "no flow has been registered for message type ShieldedHistoryChunk".
+        // That was read as "peers do not support this" and it is the reason the backfill
+        // has never once completed.
+        KaspadMessagePayloadType::ShieldedHistoryChunk,
+    ];
+    if h2_v2 {
+        ibd_payload_types.push(KaspadMessagePayloadType::PruningPointIssuanceState);
+    }
     let mut flows: Vec<Box<dyn Flow>> = vec![
         Box::new(IbdFlow::new(
             ctx.clone(),
             router.clone(),
-            router.subscribe(vec![
-                KaspadMessagePayloadType::BlockHeaders,
-                KaspadMessagePayloadType::DoneHeaders,
-                KaspadMessagePayloadType::IbdBlockLocatorHighestHash,
-                KaspadMessagePayloadType::IbdBlockLocatorHighestHashNotFound,
-                KaspadMessagePayloadType::BlockWithTrustedDataV4,
-                KaspadMessagePayloadType::DoneBlocksWithTrustedData,
-                KaspadMessagePayloadType::IbdChainBlockLocator,
-                KaspadMessagePayloadType::IbdBlock,
-                KaspadMessagePayloadType::BlockBody,
-                KaspadMessagePayloadType::TrustedData,
-                KaspadMessagePayloadType::PruningPoints,
-                KaspadMessagePayloadType::PruningPointProof,
-                KaspadMessagePayloadType::UnexpectedPruningPoint,
-                KaspadMessagePayloadType::PruningPointUtxoSetChunk,
-                KaspadMessagePayloadType::DonePruningPointUtxoSetChunks,
-                KaspadMessagePayloadType::SmtMetadata,
-                KaspadMessagePayloadType::SmtLaneChunk,
-                KaspadMessagePayloadType::ShieldedMetadata,
-                KaspadMessagePayloadType::ShieldedNullifierChunk,
-                // The backfill REPLY. Without this the router has no flow registered for the
-                // message and closes the connection the moment a peer answers — so the request
-                // was only ever answerable by a peer that ignored it. Measured 2026-08-08
-                // between two nodes that both support the request: the server served the chunk
-                // correctly and the REQUESTER dropped the link, logging
-                // "no flow has been registered for message type ShieldedHistoryChunk".
-                // That was read as "peers do not support this" and it is the reason the backfill
-                // has never once completed.
-                KaspadMessagePayloadType::ShieldedHistoryChunk,
-                // H-2 V2 (isolated Simnet experiment) reply.
-                KaspadMessagePayloadType::PruningPointIssuanceState,
-            ]),
+            router.subscribe(ibd_payload_types),
             relay_receiver,
             body_only_ibd_permitted,
             header_format,
@@ -126,11 +133,6 @@ pub fn register(ctx: FlowContext, router: Arc<Router>, protocol_version: u32) ->
             router.clone(),
             router.subscribe(vec![KaspadMessagePayloadType::RequestShieldedHistory]),
         )),
-        Box::new(RequestPruningPointIssuanceStateFlow::new(
-            ctx.clone(),
-            router.clone(),
-            router.subscribe(vec![KaspadMessagePayloadType::RequestPruningPointIssuanceState]),
-        )),
         Box::new(RequestPruningPointShieldedStateFlow::new(
             ctx.clone(),
             router.clone(),
@@ -183,6 +185,14 @@ pub fn register(ctx: FlowContext, router: Arc<Router>, protocol_version: u32) ->
             router.subscribe(vec![KaspadMessagePayloadType::RequestBlockLocator]),
         )),
     ];
+
+    if h2_v2 {
+        flows.push(Box::new(RequestPruningPointIssuanceStateFlow::new(
+            ctx.clone(),
+            router.clone(),
+            router.subscribe(vec![KaspadMessagePayloadType::RequestPruningPointIssuanceState]),
+        )));
+    }
 
     let invs_route = router.subscribe_with_capacity(vec![KaspadMessagePayloadType::InvRelayBlock], ctx.block_invs_channel_size());
     let shared_invs_route = SharedIncomingRoute::new(invs_route);
