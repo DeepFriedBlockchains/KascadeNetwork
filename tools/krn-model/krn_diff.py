@@ -16,7 +16,7 @@ import sys
 
 HOUR = 3600 * 5  # DAA score per hour at 5 BPS (K-6, experimental)
 ACTIVATION, QUALIFICATION, GRACE, ABANDON, UNBOND = 24 * HOUR, 72 * HOUR, HOUR, 24 * HOUR, 7 * 24 * HOUR
-GRACE_PMT_MS = 3_600_000  # owner decision 2026-12-11 (K6-1): grace is measured in past median time
+GRACE_PMT_MS = 3_600_000  # isolated dual-clock rule: PMT and DAA must both exceed grace
 COLLATERAL = 30_000 * 100_000_000
 CAP = 300
 U64 = (1 << 64) - 1
@@ -50,10 +50,10 @@ class Krn:
         # of the current streak while still activating.
         self.streak = None
 
-    def next_transition(self, pmt):
+    def next_transition(self, t, pmt):
         """(score, new_phase, new_at) of the next timed transition, or None. A grace lapse is
-        judged on the step's PMT and, being unscheduled in DAA, takes effect immediately."""
-        lapsed = (self.phase in ("qs", "ok") or (self.phase == "act" and self.streak is not None)) and pmt - self.last_pmt > GRACE_PMT_MS
+        judged on both step clocks and takes effect when both deadlines have passed."""
+        lapsed = (self.phase in ("qs", "ok") or (self.phase == "act" and self.streak is not None)) and t - self.last > GRACE and pmt - self.last_pmt > GRACE_PMT_MS
         if self.phase == "act":
             if lapsed:
                 return (-1, "act-lapse", None)
@@ -76,7 +76,7 @@ class Krn:
 
     def run_until(self, t, pmt):
         while True:
-            nxt = self.next_transition(pmt)
+            nxt = self.next_transition(t, pmt)
             if nxt is None or nxt[0] > t:
                 return
             score, phase, at = nxt
