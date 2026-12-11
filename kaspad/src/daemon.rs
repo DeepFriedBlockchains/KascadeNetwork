@@ -1146,7 +1146,8 @@ mod network_identity_tests {
     #[cfg(feature = "kascade-experimental-genesis")]
     #[test]
     fn experimental_genesis_refuses_profile_from_old_genesis() {
-        let tag = Params::from(NetworkType::Simnet).p2p_network_tag();
+        let tag =
+            kaspa_consensus_core::config::params::Params::from(kaspa_consensus_core::network::NetworkType::Simnet).p2p_network_tag();
         assert!(tag.starts_with("kcade-simnet/genesis-"), "{tag}");
         let app = tmp("oldgenesis");
         let db = app.join("kcade-simnet").join("datadir");

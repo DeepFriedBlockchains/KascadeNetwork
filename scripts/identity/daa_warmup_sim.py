@@ -37,6 +37,9 @@ SAMPLE_RATE = 20  # BPS(5) * DIFFICULTY_WINDOW_SAMPLE_INTERVAL(4 s)
 WINDOW = 661
 MIN_WINDOW = 150
 MAX_BPS = 300.0  # node/miner throughput ceiling (MVP run 1 observed ~284)
+# Fixed per-block template round trip in ms (0 = none). Models a latency-bound miner, e.g.
+# netem 25 ms +/- 10 ms with 2% loss on loopback, observed at ~8 BPS at difficulty 1.
+LAT_MS = 0.0
 
 # Reference capability: one bundled zkas-miner thread on the 4-vCPU cloud VM of
 # MVP run 2 settled near difficulty ~27,000 at 5 BPS (24,581 at 5.583 BPS).
@@ -71,7 +74,7 @@ def simulate(h_schedule, d0, seconds, seed):
         d = 1.0 / target
         h = [c for (s, c) in sched if s * 1000 <= t_ms][-1]
         rate = min(h / d, MAX_BPS)
-        t_ms += max(rng.expovariate(h / d) * 1000.0, 1000.0 / MAX_BPS) if rate > 0 else 1e9
+        t_ms += max(rng.expovariate(h / d) * 1000.0, 1000.0 / MAX_BPS) + LAT_MS if rate > 0 else 1e9
         sec = int(t_ms // 1000)
         if sec > seconds:
             break

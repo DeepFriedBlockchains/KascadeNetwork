@@ -10,11 +10,22 @@ the acceptance harness share one pinned profile.
 - [x] Recovered #181 (address identity) and the kcade-<net> network identity on top of #184.
 - [x] Deterministic DAA warm-up model: `scripts/identity/daa_warmup_sim.py`
       (reproduces the ~33 min warm-up from difficulty 1 at 5 BPS).
-- [ ] Feature `kascade-experimental-genesis` (off by default): distinct simnet genesis,
-      calibrated bits, reproducible generator, hash test.
-- [ ] Genesis bound into the datadir identity marker and the P2P handshake tag.
-- [ ] Shared pinned network profile + wallet genesis pin (separate Duet wallet branch).
-- [ ] Live multi-node isolation and warm-up tests.
+- [x] Feature `kascade-experimental-genesis` (off by default): genesis fe321866..., difficulty
+      16,384, generator `kcade_experimental_genesis`, hash test (1bf4438).
+- [x] Genesis bound into the datadir marker and the P2P handshake tag (`kcade-simnet/genesis-fe32186657bf3947`).
+- [x] Pinned profile `docs/network-profiles/kcade-simnet-experimental-2026-12-11.json`; wallet
+      branch `duet/wallet-kcade-genesis-pin-20261211` @ 46412c7 accepts both pins (6/6).
+- [x] Live: acceptance harness all steps passed, warm-up 601 s vs 1,982 s; isolation refusals;
+      hashrate step up/down. See docs/development/KCADE_EXPERIMENTAL_GENESIS_RESULTS_2026-12-11.md.
+- [ ] One impaired (netem) Linux CI run of the experimental package to confirm the latency-bound fix.
+
+## Using the profile (other lanes)
+Build: `cargo build --release -p kaspad -p kaspa-miner --bin kaspad --bin zkas-miner --features
+kaspad/kascade-experimental-genesis,kaspa-addresses/kascade-address-identity`; test wallet:
+`-p rothschild --bin kcade-simnet-testwallet --features kaspa-addresses/kascade-address-identity,kaspa-consensus-core/kascade-experimental-genesis`.
+Use the 5 BPS override from `phase6_native_five_bps_profile` and a fresh appdir.
+- Workflows: all upload/download-artifact steps removed on this branch (same policy as 27fbe5c); impaired job builds its own package.
+Note: the acceptance harness left one `zkas-miner` running after cleanup (port base 19400).
 
 ## Constraints kept
 Off by default; no public activation; no automatic database migration; existing
