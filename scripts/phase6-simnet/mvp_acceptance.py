@@ -25,7 +25,7 @@ SPAWN = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if WINDOWS else {
 
 
 class Acceptance:
-    def __init__(self, package, evidence, port_base, desktop_wallet, warmup_timeout):
+    def __init__(self, package, evidence, port_base, desktop_wallet, warmup_timeout, impair=None):
         self.package = package.resolve()
         self.evidence = evidence.resolve()
         self.evidence.mkdir(parents=True, exist_ok=True)
@@ -34,6 +34,8 @@ class Acceptance:
         self.port_base = port_base
         self.desktop_wallet = desktop_wallet.resolve() if desktop_wallet else None
         self.warmup_timeout = warmup_timeout
+        self.impair_spec = impair
+        self.impaired = False
         self.nodes = {}
         self.processes = {}
         self.steps = []
@@ -201,7 +203,27 @@ class Acceptance:
         self.record("09b_desktop_wallet_interop", ok and d_address.startswith("kcadesim:"), desktop_address=d_address,
                     package_to_desktop=to_d, desktop_balance=d_balance, desktop_send=sent, cross_check=cross)
 
+    def tc(self, *args, check=True):
+        return subprocess.run(["sudo", "-n", "tc", *args], capture_output=True, text=True, check=check).stdout
+
+    def impair(self):
+        """Linux only: netem on loopback P2P traffic only, so miner and wallet RPC stay unimpaired."""
+        ports = [int(node["p2p"].rsplit(":", 1)[1]) for node in self.nodes.values()]
+        self.tc("qdisc", "add", "dev", "lo", "root", "handle", "1:", "prio", "bands", "3",
+                "priomap", *(["1"] * 16))
+        self.impaired = True
+        self.tc("qdisc", "add", "dev", "lo", "parent", "1:3", "handle", "30:", "netem", *self.impair_spec.split())
+        for port in ports:
+            for direction in ("dport", "sport"):
+                self.tc("filter", "add", "dev", "lo", "parent", "1:0", "protocol", "ip", "prio", "1", "u32",
+                        "match", "ip", direction, str(port), "0xffff", "flowid", "1:3")
+        shown = self.tc("qdisc", "show", "dev", "lo") + self.tc("filter", "show", "dev", "lo")
+        (self.evidence / "netem.txt").write_text(shown)
+        return {"spec": self.impair_spec, "p2p_ports": ports, "tc": shown}
+
     def cleanup(self):
+        if self.impaired:
+            self.tc("qdisc", "del", "dev", "lo", "root", check=False)
         for name in list(self.processes):
             try:
                 self.stop(name)
@@ -250,6 +272,8 @@ class Acceptance:
         seed = self.start_node("seed")
         self.record("04_seed_reopens_with_bootstrap_tip", seed["sink"] == boot["sink"] or seed["virtual_daa_score"] >= boot["virtual_daa_score"],
                     reopened=seed)
+        if self.impair_spec:
+            self.record("04b_p2p_impairment_applied", True, impairment=self.impair())
         self.start_node("node-b", peer="seed")
         # lab.py uses --connect, which disables inbound peers on followers, so the lab is a star around the seed.
         self.start_node("node-c", peer="seed")
@@ -257,7 +281,8 @@ class Acceptance:
         self.wait_peers("node-b", 1)
         self.wait_peers("node-c", 1)
         joined = self.converged(["seed", "node-b", "node-c"])
-        self.record("05_three_nodes_connected", True, peers={n: self.info(n)["peers"] for n in self.nodes}, agreement=joined)
+        identity = {name: sorted(p.name for p in node["data"].iterdir() if p.is_dir()) for name, node in self.nodes.items()}
+        self.record("05_three_nodes_connected", all(dirs == ["kcade-simnet"] for dirs in identity.values()), datadir_identity=identity, peers={n: self.info(n)["peers"] for n in self.nodes}, agreement=joined)
 
         # Native mining on the three-node network: measure the accepted rate over a fixed window.
         self.start_miner(keys["a"])
@@ -364,8 +389,10 @@ def main():
                         help="headless CLI of the desktop wallet (wallet PR #37); adds interoperability step 09b")
     parser.add_argument("--warmup-timeout", type=int, default=5400,
                         help="seconds allowed for difficulty to converge near 5 BPS during the peerless bootstrap")
+    parser.add_argument("--impair", help="Linux only, needs passwordless sudo: netem arguments applied to P2P "
+                        "traffic after warm-up, e.g. 'delay 25ms 10ms distribution normal loss 2%%'")
     args = parser.parse_args()
-    run = Acceptance(args.package, args.evidence, args.port_base, args.desktop_wallet_cli, args.warmup_timeout)
+    run = Acceptance(args.package, args.evidence, args.port_base, args.desktop_wallet_cli, args.warmup_timeout, args.impair)
     try:
         run.run()
     finally:
