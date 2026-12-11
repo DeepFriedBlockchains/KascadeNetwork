@@ -83,6 +83,8 @@ def main():
         help="allow mining from stale genesis on a peerless loopback lab node",
     )
     parser.add_argument("--mining-address")
+    parser.add_argument("--miner-threads", type=int, default=1, choices=range(1, 65), metavar="1..64",
+                        help="CPU threads for the bundled miner (default 1)")
     parser.add_argument(
         "--json-rpc-port", type=port,
         help="also serve JSON wRPC on 127.0.0.1:PORT (desktop wallet)",
@@ -113,7 +115,7 @@ def main():
             parser.error("mine requires --mining-address with a disposable Simnet payout address")
         command = [
             str(ROOT / f"bin/zkas-miner{EXE}"), "--rpc-server", rpc,
-            "--mining-address", args.mining_address, "--threads", "1",
+            "--mining-address", args.mining_address, "--threads", str(args.miner_threads),
         ]
         replace_process(command, environment)
 

@@ -28,12 +28,15 @@ SOURCE = Path(__file__).resolve().parents[2]
 WINDOWS = os.name == "nt"
 EXE = ".exe" if WINDOWS else ""
 NAME = "kascade-private-simnet-mvp"
+FEATURES = "kaspa-addresses/kascade-address-identity,kaspa-consensus-core/kascade-simnet-genesis,kaspad/kascade-network-identity"
+KASCADE_SIMNET_GENESIS = "03d59853a822dfc64309e0a46a569936a972dc366ff38c57d3f5aa97515b9091"
 BINARIES = ("kaspad", "zkas-miner", "kcade-simnet-testwallet")
 ASSETS = {
     "LICENSE": "LICENSE",
     "NOTICE": "NOTICE",
     "lab.py": "scripts/phase6-simnet/lab.py",
     "mvp_acceptance.py": "scripts/phase6-simnet/mvp_acceptance.py",
+    "calibrate_difficulty.py": "scripts/phase6-simnet/calibrate_difficulty.py",
     "README.md": "docs/development/PHASE6_PRIVATE_SIMNET_MVP.md",
 }
 
@@ -70,6 +73,8 @@ def main():
             text=True))
         if inspected.get("target_time_per_block_ms") != 200 or inspected.get("skip_proof_of_work") is not False:
             sys.exit(f"packaged daemon does not report the native 200 ms profile: {inspected}")
+        if inspected.get("configured_genesis_hash") != KASCADE_SIMNET_GENESIS:
+            sys.exit(f"packaged daemon was not built with the kcade-simnet-v1 genesis ({FEATURES}): {inspected}")
         key = json.loads(subprocess.check_output(
             [str(pack / "bin" / f"kcade-simnet-testwallet{EXE}"), "keygen", "--out", str(Path(work) / "probe.json")], text=True))
         if not key["address"].startswith("kcadesim:"):
@@ -77,13 +82,16 @@ def main():
         effective = dict(inspected)
         effective["coinbase_maturity_daa"] = json.loads(profile)["blockrate"]["coinbase_maturity"]
         effective["address_prefix"] = "kcadesim"
+        effective["genesis_name"] = "kcade-simnet-v1"
+        effective["starting_difficulty"] = 16384
+        effective["network_identity"] = "kcade-simnet"
         (pack / "EFFECTIVE-PROFILE.json").write_text(json.dumps(effective, indent=2, sort_keys=True) + "\n", newline="\n")
 
         provenance = [
             f"package={NAME}",
             f"source_commit={run('git', 'rev-parse', 'HEAD').strip()}",
             f"cargo_lock_sha256={sha256(SOURCE / 'Cargo.lock')}",
-            "cargo_features=kaspa-addresses/kascade-address-identity",
+            f"cargo_features={FEATURES}",
             f"build_host={platform.system()} {platform.machine()}",
             run("rustc", "--version", "--verbose").strip(),
             run("cargo", "--version").strip(),

@@ -22,7 +22,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  FEATURES: kaspa-addresses/kascade-address-identity
+  FEATURES: kaspa-addresses/kascade-address-identity,kaspa-consensus-core/kascade-simnet-genesis,kaspad/kascade-network-identity
 
 jobs:
   linux:
@@ -77,17 +77,15 @@ jobs:
         with:
           name: kascade-private-simnet-mvp-linux-x64
           path: dist
-      - name: Acceptance under loopback packet loss and delay
+      - name: Acceptance with packet loss and delay on P2P links
         run: |
           sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" || true
           sudo modprobe sch_netem || true
-          sudo tc qdisc add dev lo root netem delay 25ms 10ms distribution normal loss 2%
-          tc qdisc show dev lo | tee "$RUNNER_TEMP/netem.txt"
+          sudo modprobe sch_prio || true
           (cd dist && sha256sum -c kascade-private-simnet-mvp-linux-x64.tar.gz.sha256)
           tar -xf dist/kascade-private-simnet-mvp-linux-x64.tar.gz
           cd kascade-private-simnet-mvp && sha256sum -c SHA256SUMS
-          python3 mvp_acceptance.py . "$RUNNER_TEMP/evidence"
-          cp "$RUNNER_TEMP/netem.txt" "$RUNNER_TEMP/evidence/"
+          python3 mvp_acceptance.py . "$RUNNER_TEMP/evidence" --impair "delay 25ms 10ms distribution normal loss 2%"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -97,6 +95,36 @@ jobs:
             ${{ runner.temp }}/evidence/*.json
             ${{ runner.temp }}/evidence/*.log
             ${{ runner.temp }}/evidence/*.txt
+
+  genesis-calibration:
+    # Cold start from the kcade-simnet-v1 genesis at different CPU miner hashrates, then sudden
+    # hashrate changes. One peerless node per runner; separate runners avoid CPU contention.
+    needs: linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        schedule: ["1:40,3:25,1:25", "3:40,1:25,3:25", "2:60"]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: kascade-private-simnet-mvp-linux-x64
+          path: dist
+      - name: Calibrate
+        run: |
+          (cd dist && sha256sum -c kascade-private-simnet-mvp-linux-x64.tar.gz.sha256)
+          tar -xf dist/kascade-private-simnet-mvp-linux-x64.tar.gz
+          nproc | tee "$RUNNER_TEMP/nproc.txt"
+          python3 kascade-private-simnet-mvp/calibrate_difficulty.py kascade-private-simnet-mvp "$RUNNER_TEMP/calibration" --schedule "${{ matrix.schedule }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: genesis-calibration-${{ strategy.job-index }}
+          path: |
+            ${{ runner.temp }}/calibration/*.jsonl
+            ${{ runner.temp }}/calibration/*.json
+            ${{ runner.temp }}/nproc.txt
 
   windows:
     if: github.event_name == 'workflow_dispatch' || github.head_ref == 'claude/project-thread-n1wnsu'
