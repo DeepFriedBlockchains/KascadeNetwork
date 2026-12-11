@@ -21,7 +21,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  FEATURES: kaspa-addresses/kascade-address-identity
+  FEATURES: kaspa-addresses/kascade-address-identity,kaspa-consensus-core/kascade-simnet-genesis,kaspad/kascade-network-identity
   RC: rc1
 
 jobs:

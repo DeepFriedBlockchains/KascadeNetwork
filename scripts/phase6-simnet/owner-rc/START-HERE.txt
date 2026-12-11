@@ -17,7 +17,7 @@ Nothing to install: no Python, Rust or compilers. Windows 10/11 x64 is enough.
 
        kascade.cmd verify      check every file's SHA-256 and the node's network profile
        kascade.cmd wallets     create test wallets A and B and show their kcadesim: addresses
-       kascade.cmd warmup      first run only, about 30-60 minutes (see docs\MINING-AND-WALLET.md)
+       kascade.cmd warmup      first run only, about 10-20 minutes (see docs\MINING-AND-WALLET.md)
        kascade.cmd start       start 3 nodes and the miner (mining pays wallet A)
        kascade.cmd status      see the 3 nodes, block height (DAA score), peers, difficulty
 

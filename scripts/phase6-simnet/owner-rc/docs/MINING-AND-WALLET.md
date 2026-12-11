@@ -18,13 +18,14 @@ Chain data lives in `data\seed`, `data\node-b`, `data\node-c`.
 
 ## First run: difficulty warm-up
 
-This build still uses the inherited Simnet genesis block, which starts at the minimum difficulty.
-On a fresh chain the miner first produces hundreds of blocks per second; the difficulty
-adjustment then raises difficulty until the rate settles near the 5 blocks per second target.
+This build uses the experimental calibrated genesis `kcade-simnet-v1`, which starts at difficulty
+16,384 instead of the inherited minimum of 1. A single CPU thread first produces roughly 9-10 blocks
+per second; the difficulty adjustment then raises difficulty until the rate settles near the 5 blocks
+per second target. A much faster or slower PC starts further from 5 and takes longer.
 `kascade.cmd warmup` runs the seed and miner alone and samples the rate every 60 seconds. It
 finishes after three consecutive 60-second windows between 4.0 and 6.5 blocks (DAA score) per
-second with difficulty no longer falling. Measured: about 32 minutes on GitHub's Windows runner and
-over 20 minutes on a 4-core cloud VM. It gives up after 120 minutes (`-MaxWarmupMinutes`).
+second with difficulty no longer falling. Measured on a 4-core cloud VM with one miner thread: about
+10 minutes (the inherited genesis needed about 33). It gives up after 120 minutes (`-MaxWarmupMinutes`).
 
 You only do this once: the warmed-up chain is kept in `data\seed`. `kascade.cmd start` refuses to
 run before warm-up unless you pass `-Force` (then blocks arrive far faster than 5 per second).
@@ -75,7 +76,8 @@ Refusals, with nothing sent:
 
 The KASCADE desktop wallet is developed in the private wallet repository and is **not inside this
 zip**. Its Simnet build talks JSON wRPC; point it at `ws://127.0.0.1:19112` (seed), `19212`
-(node-b) or `19312` (node-c). It must use `kcadesim:` addresses and coinbase maturity 500.
+(node-b) or `19312` (node-c). It must use `kcadesim:` addresses, coinbase maturity 500 and accept the `kcade-simnet-v1`
+genesis (`03d59853...`); wallet builds that pin the inherited genesis will refuse this network.
 
 ## Engineering acceptance (optional, needs Python 3.9+)
 

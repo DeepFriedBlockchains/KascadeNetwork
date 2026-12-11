@@ -7,19 +7,19 @@ tail and developer fee inherited from the code lineage). The approved KASCADE po
 = 21B main + 8B tail, 90/10 then 90/8/2 miner/KRN/developer split, KRN lottery) is **not active**.
 Balances and rewards here say nothing about KASCADE economics.
 
-**Not the KASCADE network identity.** Network id is the inherited `simnet` with the inherited
-Simnet genesis (`f2957153...`). The `kcade-<net>` identity and a dedicated KASCADE Simnet genesis
-are under separate isolated qualification and are not in this package. Only the address prefix
-`kcadesim:` is KASCADE-native. Keep this network on 127.0.0.1.
+**Experimental network identity.** This build uses the provisional `kcade-simnet` identity
+(data folders `kcade-simnet`) and the experimental calibrated genesis `kcade-simnet-v1`
+(`03d59853...`), approved for isolated testing only. Both may change before any shared network;
+a later package can be incompatible. Addresses are `kcadesim:`. Keep this network on 127.0.0.1.
 
 **Experimental rules not included.** H-2 issuance commitments, finite emission, M-7 reward slots,
 KRN, and Phase 7 post-quantum authorization are not enabled.
 
-**Slow first start.** Difficulty starts at the genesis minimum, so the first `warmup` takes roughly
-30-60 minutes depending on CPU. A calibrated-difficulty Simnet genesis is being qualified separately.
+**First-start warm-up.** The calibrated genesis starts at difficulty 16,384, tuned for about one CPU
+thread; the first `warmup` takes about 10 minutes there and longer on much faster or slower PCs.
 
 **Measured block rate is near, not exactly, 5 BPS.** The target is 200 ms per block. Measured windows
-on the engineering acceptance runs were about 4.0-6.5 blocks per second (one local run averaged 5.58)
+on the engineering acceptance runs were about 4.0-6.5 blocks per second (local runs measured 5.58 and 5.33 over 120 s shortly after warm-up, while difficulty was still rising)
 because difficulty keeps tracking a single CPU miner's noisy hash rate. Earlier, longer runs on a
 different build reported ~4.97 BPS; this package has not had a multi-hour rate measurement yet.
 

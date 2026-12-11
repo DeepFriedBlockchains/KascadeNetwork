@@ -10,7 +10,7 @@ kascade.cmd logs -Name seed         :: last 40 lines of a node's console output 
 kascade.cmd logs -Name miner -Tail 100
 ```
 
-Each node also writes rotating log files to `data\<node>\zkas-simnet\logs\`.
+Each node also writes rotating log files to `data\<node>\kcade-simnet\logs\`.
 
 ## Ports (all bound to 127.0.0.1 only)
 

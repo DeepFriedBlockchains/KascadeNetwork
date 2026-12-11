@@ -324,8 +324,8 @@ function Cmd-Warmup {
     Cmd-Wallets
     Start-Node "seed"
     Start-Miner
-    Say "warming up difficulty. Fresh chains start at minimum difficulty: the rate starts in the hundreds"
-    Say "of blocks per second and falls toward 5 as difficulty adjusts. This can take 30 minutes or more."
+    Say "warming up difficulty: the rate starts above 5 blocks per second and settles toward 5 as"
+    Say "difficulty adjusts. About 10 minutes on the kcade-simnet-v1 genesis (longer on slow or very fast PCs)."
     $history = @(); $inBand = 0; $previous = $null
     $deadline = (Get-Date).AddMinutes($MaxWarmupMinutes)
     while ($inBand -lt 3) {
@@ -414,8 +414,8 @@ function Cmd-Logs {
         $f = Join-Path $Logs "$Name.$suffix.log"
         if (Test-Path $f) { Write-Host "---- $f"; Get-Content $f -Tail $Tail | Write-Host }
     }
-    $nodeLogs = Join-Path $Data "$Name\zkas-simnet\logs"
-    if (Test-Path $nodeLogs) { Say "node log files: $nodeLogs" }
+    $nodeDir = Join-Path $Data $Name
+    if (Test-Path $nodeDir) { Get-ChildItem $nodeDir -Directory | ForEach-Object { $l = Join-Path $_.FullName "logs"; if (Test-Path $l) { Say "node log files: $l" } } }
 }
 
 function Cmd-Reset {
