@@ -10,7 +10,7 @@ runner_uid=$5
 runner_gid=$6
 mode=${7:-baseline}
 case "$mode" in
-    baseline|impairment|constrained-recovery) ;;
+    baseline|impairment|constrained-recovery|rpc-stress) ;;
     *) echo "Unknown routed peer link mode: $mode" >&2; exit 2 ;;
 esac
 
@@ -111,7 +111,16 @@ done
 
 test_name=phase6_native_blocks_converge_over_distinct_namespace_links
 test_env=(KASCADE_CLI_ROUTED_NAMESPACE="$hub_namespace")
-if [[ $mode != baseline ]]; then
+if [[ $mode == rpc-stress ]]; then
+    test_name=phase6_rpc_snapshots_stay_coherent_under_sustained_native_load
+    test_env+=(KASCADE_CLI_RPC_STRESS=1)
+    # Static impairment for the whole run: only the hub's P2P responses to the first
+    # leaf are delayed, jittered and dropped; gRPC observations stay unimpaired.
+    tc qdisc add dev hub11 root handle 1: prio bands 2 priomap 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+    tc filter add dev hub11 protocol ip parent 1: prio 1 flower ip_proto tcp src_port 19111 classid 1:2
+    tc qdisc add dev hub11 parent 1:2 handle 20: netem delay 35ms 10ms loss 1%
+    tc -s qdisc show dev hub11
+elif [[ $mode != baseline ]]; then
     test_name=phase6_native_blocks_recover_over_impaired_namespace_link
     test_env+=("KASCADE_CLI_IMPAIRMENT_CONTROL=$data")
     if [[ $mode == constrained-recovery ]]; then
@@ -126,7 +135,7 @@ if [[ $mode != baseline ]]; then
 fi
 "${unprivileged[@]}" env "${test_env[@]}" "$test_binary" --exact "$test_name" --ignored --nocapture &
 test_pid=$!
-if [[ $mode != baseline ]]; then
+if [[ $mode != baseline && $mode != rpc-stress ]]; then
     while [[ ! -e "$data/pause-requested" ]]; do
         kill -0 "$test_pid"
         sleep 0.05
@@ -149,6 +158,11 @@ if [[ $mode != baseline ]]; then
 fi
 wait "$test_pid"
 test_pid=
+if [[ $mode == rpc-stress ]]; then
+    # Show that the impaired link actually dropped P2P traffic during the run.
+    tc -s qdisc show dev hub11 | tee "$evidence/p2p-rpc-stress.log"
+    awk '/qdisc netem 20:/ { getline; if (/dropped [1-9][0-9]*/) dropped=1 } END {exit !dropped}' "$evidence/p2p-rpc-stress.log"
+fi
 if [[ $mode == constrained-recovery ]]; then
     tc -s qdisc show dev hub11 | tee "$evidence/p2p-constrained-recovery.log"
     awk '/^qdisc tbf 30:/ { getline; if ($1 == "Sent" && $2 > 0 && $4 > 0) traffic=1 } END {exit !traffic}' \

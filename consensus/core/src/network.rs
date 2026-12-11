@@ -185,6 +185,13 @@ pub enum NetworkIdError {
     #[error("Invalid network id: '{0}'")]
     InvalidNetworkId(String),
 
+    /// The string names a network of the other identity family (inherited
+    /// `zkas-`/`firecash-`/`kaspa-` vs KASCADE-native `kcade-`). Only produced
+    /// with the `kascade-network-identity` feature: the two families are never
+    /// accepted interchangeably.
+    #[error("Network name {0} belongs to a different network identity; this build uses '{1}-'")]
+    ForeignIdentity(String, &'static str),
+
     #[error(transparent)]
     Wasm(#[from] workflow_wasm::error::Error),
 }
@@ -299,17 +306,23 @@ impl NetworkId {
         NETWORK_IDS.iter().copied()
     }
 
-    /// Returns a textual description of the network prefixed with `zkas-`.
+    /// Returns a textual description of the network prefixed with the
+    /// network-identity family ([`NETWORK_ID_FAMILY`]): `zkas-` by default,
+    /// `kcade-` with the `kascade-network-identity` feature.
     ///
     /// This string is the network's *wire and disk* identity, not a display
     /// name: it is compared byte-for-byte in the p2p handshake and names the
     /// datadir/logdir folder (`<appdir>/zkas-mainnet/...`). The reset genesis
     /// adopts the `zkas-` spelling everywhere; `from_prefixed` still accepts the
     /// pre-rebrand `firecash-` spelling so a legacy string decodes.
+    ///
+    /// It is independent of the *address* prefix (`kaspa-addresses`), which is
+    /// a separate feature: the two may be enabled separately.
     pub fn to_prefixed(&self) -> String {
-        format!("zkas-{}", self)
+        format!("{NETWORK_ID_FAMILY}-{}", self)
     }
 
+    #[cfg(not(feature = "kascade-network-identity"))]
     pub fn from_prefixed(prefixed: &str) -> Result<Self, NetworkIdError> {
         if let Some(stripped) =
             prefixed.strip_prefix("zkas-").or_else(|| prefixed.strip_prefix("firecash-")).or_else(|| prefixed.strip_prefix("kaspa-"))
@@ -319,7 +332,31 @@ impl NetworkId {
             Err(NetworkIdError::InvalidPrefix(prefixed.to_string()))
         }
     }
+
+    /// KASCADE-native identity (owner provisional approval 2026-12-10,
+    /// isolated fresh profiles only): strict. Inherited `zkas-`, `firecash-`
+    /// and `kaspa-` names are refused, so a KASCADE RPC client never accepts
+    /// an inherited node as its own network.
+    #[cfg(feature = "kascade-network-identity")]
+    pub fn from_prefixed(prefixed: &str) -> Result<Self, NetworkIdError> {
+        if let Some(stripped) = prefixed.strip_prefix("kcade-") {
+            Self::from_str(stripped)
+        } else if ["zkas-", "firecash-", "kaspa-"].iter().any(|p| prefixed.starts_with(p)) {
+            Err(NetworkIdError::ForeignIdentity(prefixed.to_string(), NETWORK_ID_FAMILY))
+        } else {
+            Err(NetworkIdError::InvalidPrefix(prefixed.to_string()))
+        }
+    }
 }
+
+/// Network-identity family used by [`NetworkId::to_prefixed`]: the p2p
+/// handshake network name and the datadir folder name.
+#[cfg(not(feature = "kascade-network-identity"))]
+pub const NETWORK_ID_FAMILY: &str = "zkas";
+/// Network-identity family used by [`NetworkId::to_prefixed`]: the p2p
+/// handshake network name and the datadir folder name.
+#[cfg(feature = "kascade-network-identity")]
+pub const NETWORK_ID_FAMILY: &str = "kcade";
 
 impl Deref for NetworkId {
     type Target = NetworkType;
@@ -519,5 +556,39 @@ mod tests {
                 Err(err) => assert_eq!(err.to_string(), expected.unwrap_err().to_string(), "{}: unexpected error", name),
             }
         }
+    }
+
+    #[test]
+    fn network_id_family_prefixes() {
+        let sim = NetworkId::new(NetworkType::Simnet);
+        let tn = NetworkId::with_suffix(NetworkType::Testnet, 10);
+        assert_eq!(sim.to_prefixed(), format!("{NETWORK_ID_FAMILY}-simnet"));
+        assert_eq!(tn.to_prefixed(), format!("{NETWORK_ID_FAMILY}-testnet-10"));
+        for id in NetworkId::iter() {
+            assert_eq!(NetworkId::from_prefixed(&id.to_prefixed()).unwrap(), id);
+        }
+    }
+
+    #[cfg(not(feature = "kascade-network-identity"))]
+    #[test]
+    fn inherited_identity_is_default_and_refuses_kcade() {
+        assert_eq!(NETWORK_ID_FAMILY, "zkas");
+        assert_eq!(NetworkId::new(NetworkType::Simnet).to_prefixed(), "zkas-simnet");
+        assert!(NetworkId::from_prefixed("firecash-simnet").is_ok());
+        assert!(matches!(NetworkId::from_prefixed("kcade-simnet"), Err(NetworkIdError::InvalidPrefix(_))));
+    }
+
+    #[cfg(feature = "kascade-network-identity")]
+    #[test]
+    fn kascade_identity_refuses_inherited_names() {
+        assert_eq!(NETWORK_ID_FAMILY, "kcade");
+        assert_eq!(NetworkId::new(NetworkType::Simnet).to_prefixed(), "kcade-simnet");
+        assert_eq!(NetworkId::new(NetworkType::Mainnet).to_prefixed(), "kcade-mainnet");
+        assert_eq!(NetworkId::new(NetworkType::Devnet).to_prefixed(), "kcade-devnet");
+        for s in ["zkas-simnet", "firecash-simnet", "kaspa-mainnet", "zkas-testnet-10"] {
+            assert!(matches!(NetworkId::from_prefixed(s), Err(NetworkIdError::ForeignIdentity(_, "kcade"))), "{s}");
+        }
+        assert!(matches!(NetworkId::from_prefixed("kcadesim"), Err(NetworkIdError::InvalidPrefix(_))));
+        assert!(matches!(NetworkId::from_prefixed("KCADE-simnet"), Err(NetworkIdError::InvalidPrefix(_))));
     }
 }
