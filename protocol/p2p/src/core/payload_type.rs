@@ -59,6 +59,9 @@ pub enum KaspadMessagePayloadType {
     ShieldedHistoryChunk,
     RequestNextShieldedHistoryChunk,
     RequestNextPruningPointShieldedChunk,
+    // H-2 V2 (isolated Simnet experiment); appended to keep existing discriminants.
+    RequestPruningPointIssuanceState,
+    PruningPointIssuanceState,
 }
 
 impl From<&KaspadMessagePayload> for KaspadMessagePayloadType {
@@ -120,6 +123,8 @@ impl From<&KaspadMessagePayload> for KaspadMessagePayloadType {
             KaspadMessagePayload::SmtLaneChunk(_) => KaspadMessagePayloadType::SmtLaneChunk,
             KaspadMessagePayload::RequestNextPruningPointSmtChunk(_) => KaspadMessagePayloadType::RequestNextPruningPointSmtChunk,
             KaspadMessagePayload::RequestPruningPointShieldedState(_) => KaspadMessagePayloadType::RequestPruningPointShieldedState,
+            KaspadMessagePayload::RequestPruningPointIssuanceState(_) => KaspadMessagePayloadType::RequestPruningPointIssuanceState,
+            KaspadMessagePayload::PruningPointIssuanceState(_) => KaspadMessagePayloadType::PruningPointIssuanceState,
             KaspadMessagePayload::ShieldedMetadata(_) => KaspadMessagePayloadType::ShieldedMetadata,
             KaspadMessagePayload::ShieldedNullifierChunk(_) => KaspadMessagePayloadType::ShieldedNullifierChunk,
             KaspadMessagePayload::RequestShieldedHistory(_) => KaspadMessagePayloadType::RequestShieldedHistory,

@@ -396,6 +396,65 @@ impl CoinbaseManager {
     ) -> Option<CoinbaseClaimBatch> {
         let settlement =
             Self::reconcile_settlement(template, ghostdag_data, mergeset_rewards, mergeset_non_daa, context.deferred_before)?;
+        self.attribute_reconciled(
+            settlement,
+            ghostdag_data,
+            |source| mergeset_rewards.get(source).map(|reward| reward.subsidy),
+            mergeset_non_daa,
+            context,
+        )
+    }
+
+    /// Re-derive the claims of an already validated chain block from data that
+    /// does not include its mergeset fees (H-2 V2 recovery of a damaged settlement
+    /// record). The reconciliation identity `paid_subsidy + deferred_after ==
+    /// new_subsidy + deferred_before` was checked against the real fees when the
+    /// block was validated, so here it determines `paid_subsidy` from the locally
+    /// stored developer accrual before and after the block. The result is refused
+    /// if it would need negative recycled fees, i.e. if it is not consistent with
+    /// the block's coinbase outputs.
+    pub fn rederive_settlement_claims(
+        &self,
+        coinbase_total_paid: u64,
+        ghostdag_data: &GhostdagData,
+        subsidy_of: impl Fn(&Hash) -> Option<u64>,
+        mergeset_non_daa: &BlockHashSet,
+        context: CoinbaseClaimContext,
+        deferred_after: u64,
+    ) -> Option<CoinbaseClaimBatch> {
+        let mut seen = BlockHashSet::default();
+        let mut new_reward_claims = 0u64;
+        let mut new_subsidy = 0u64;
+        for (source, eligible) in Self::settlement_sources(ghostdag_data, mergeset_non_daa) {
+            if !seen.insert(*source) {
+                return None;
+            }
+            if eligible {
+                new_reward_claims = new_reward_claims.checked_add(1)?;
+                new_subsidy = new_subsidy.checked_add(subsidy_of(source)?)?;
+            }
+        }
+        let paid_subsidy = new_subsidy.checked_add(context.deferred_before)?.checked_sub(deferred_after)?;
+        let recycled_fees = coinbase_total_paid.checked_sub(paid_subsidy)?;
+        let settlement = CoinbaseSettlement {
+            new_reward_claims,
+            new_subsidy,
+            paid_subsidy,
+            recycled_fees,
+            deferred_before: context.deferred_before,
+            deferred_after,
+        };
+        self.attribute_reconciled(settlement, ghostdag_data, subsidy_of, mergeset_non_daa, context)
+    }
+
+    fn attribute_reconciled(
+        &self,
+        settlement: CoinbaseSettlement,
+        ghostdag_data: &GhostdagData,
+        subsidy_of: impl Fn(&Hash) -> Option<u64>,
+        mergeset_non_daa: &BlockHashSet,
+        context: CoinbaseClaimContext,
+    ) -> Option<CoinbaseClaimBatch> {
         let accrual_active = self.dev_fee_accrual_activation.is_active(context.daa_score);
         let mut claims = Vec::new();
         let mut paid_sources = 0u64;
@@ -403,7 +462,7 @@ impl CoinbaseManager {
             if !eligible {
                 continue;
             }
-            let subsidy = mergeset_rewards.get(source)?.subsidy;
+            let subsidy = subsidy_of(source)?;
             let cut = if accrual_active { self.dev_fee_cut(subsidy) } else { 0 };
             let paid = subsidy.checked_sub(cut)?;
             paid_sources = paid_sources.checked_add(paid)?;

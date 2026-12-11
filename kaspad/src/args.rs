@@ -91,6 +91,14 @@ pub struct Args {
     #[cfg(feature = "devnet-prealloc")]
     pub prealloc_amount: u64,
 
+    /// Owner decision H-2 V2 (isolated Simnet experiment). Not a command-line flag
+    /// and not readable from a config file: only a build with the
+    /// `h2-simnet-issuance-v2-experiment` feature has it, and only tests set it.
+    /// Consensus additionally ignores it off Simnet.
+    #[cfg(feature = "h2-simnet-issuance-v2-experiment")]
+    #[serde(skip)]
+    pub simnet_issuance_v2_experiment: bool,
+
     pub disable_upnp: bool,
     #[serde(rename = "nodnsseed")]
     pub disable_dns_seeding: bool,
@@ -164,6 +172,8 @@ impl Default for Args {
             prealloc_address: None,
             #[cfg(feature = "devnet-prealloc")]
             prealloc_amount: 10_000_000_000,
+            #[cfg(feature = "h2-simnet-issuance-v2-experiment")]
+            simnet_issuance_v2_experiment: false,
 
             disable_upnp: false,
             disable_dns_seeding: false,
@@ -200,6 +210,10 @@ impl Args {
         config.externalip = self.externalip.map(|v| v.normalize(config.default_listen_p2p_port()));
         config.ram_scale = self.ram_scale;
         config.retention_period_days = self.retention_period_days;
+        #[cfg(feature = "h2-simnet-issuance-v2-experiment")]
+        {
+            config.simnet_issuance_v2_mandatory = self.simnet_issuance_v2_experiment;
+        }
 
         #[cfg(feature = "devnet-prealloc")]
         if let Some(num_prealloc_utxos) = self.num_prealloc_utxos {
@@ -637,6 +651,8 @@ impl Args {
             prealloc_address: m.get_one::<String>("prealloc-address").cloned(),
             #[cfg(feature = "devnet-prealloc")]
             prealloc_amount: arg_match_unwrap_or::<u64>(&m, "prealloc-amount", defaults.prealloc_amount),
+            #[cfg(feature = "h2-simnet-issuance-v2-experiment")]
+            simnet_issuance_v2_experiment: false,
             override_params_file: m.get_one::<String>("override-params-file").cloned().or(defaults.override_params_file),
             inspect_network_profile: m.get_flag("inspect-network-profile"),
             rocksdb_preset: m.get_one::<String>("rocksdb-preset").cloned().or(defaults.rocksdb_preset),

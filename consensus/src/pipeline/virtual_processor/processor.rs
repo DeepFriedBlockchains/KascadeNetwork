@@ -75,7 +75,7 @@ use kaspa_consensus_notify::{
     root::ConsensusNotificationRoot,
 };
 use kaspa_consensusmanager::SessionLock;
-use kaspa_core::{debug, info, time::unix_now, trace, warn};
+use kaspa_core::{debug, error, info, time::unix_now, trace, warn};
 use kaspa_database::prelude::{StoreError, StoreResultExt, StoreResultUnitExt};
 use kaspa_hashes::{Hash, ZERO_HASH};
 use kaspa_muhash::MuHash;
@@ -133,12 +133,18 @@ pub struct VirtualStateProcessor {
     pub(super) thread_pool: Arc<ThreadPool>,
 
     // DB
-    db: Arc<DB>,
+    pub(super) db: Arc<DB>,
     #[cfg(any(test, feature = "phase6-staging-preview"))]
     branch_authority: super::persistent_branch_authority::PersistentBranchAuthority,
 
     // Config
     pub(super) genesis: GenesisBlock,
+    /// Owner decision H-2: isolated Simnet-only issuance commitment rule.
+    pub(super) simnet_issuance_rule: bool,
+    pub(super) simnet_issuance_replay_store: crate::model::stores::simnet_issuance_replay::DbSimnetIssuanceReplayStore,
+    /// Owner decision H-2 V2: mandatory incremental issuance-state commitments (Simnet only).
+    pub(super) simnet_issuance_v2: bool,
+    pub(super) simnet_issuance_state_store: crate::model::stores::simnet_issuance_replay::DbSimnetIssuanceStateStore,
     pub(super) max_block_parents: u8,
     pub(super) mergeset_size_limit: u64,
     pub(super) finality_depth: u64,
@@ -170,8 +176,7 @@ pub struct VirtualStateProcessor {
     pub(super) body_tips_store: Arc<RwLock<DbTipsStore>>,
     pub(super) depth_store: Arc<DbDepthStore>,
     pub(super) selected_chain_store: Arc<RwLock<DbSelectedChainStore>>,
-    #[cfg(any(test, feature = "phase6-staging-preview"))]
-    headers_selected_tip_store: Arc<RwLock<crate::model::stores::headers_selected_tip::DbHeadersSelectedTipStore>>,
+    pub(super) headers_selected_tip_store: Arc<RwLock<crate::model::stores::headers_selected_tip::DbHeadersSelectedTipStore>>,
     pub(super) pruning_samples_store: Arc<DbPruningSamplesStore>,
 
     // Utxo-related stores
@@ -258,6 +263,8 @@ impl VirtualStateProcessor {
         notification_root: Arc<ConsensusNotificationRoot>,
         counters: Arc<ProcessingCounters>,
         mining_rules: Arc<MiningRules>,
+        simnet_issuance_rule: bool,
+        simnet_issuance_v2: bool,
     ) -> Self {
         // Mandatory-circuit guard (consensus safety): on a shielded-coinbase
         // network every block reward — and every payment — lives in the Orchard
@@ -287,6 +294,15 @@ impl VirtualStateProcessor {
             pruning_receiver,
             thread_pool,
 
+            // Owner decision H-2: the caller passes `rule_active`, which is false
+            // off Simnet; re-check here as defense in depth.
+            simnet_issuance_rule: crate::processes::issuance_commitment_rule::rule_active(
+                simnet_issuance_rule,
+                params.net.network_type,
+            ),
+            simnet_issuance_replay_store: crate::model::stores::simnet_issuance_replay::DbSimnetIssuanceReplayStore::new(db.clone()),
+            simnet_issuance_v2: crate::processes::issuance_commitment_rule::rule_active(simnet_issuance_v2, params.net.network_type),
+            simnet_issuance_state_store: crate::model::stores::simnet_issuance_replay::DbSimnetIssuanceStateStore::new(db.clone()),
             genesis: params.genesis.clone(),
             max_block_parents: params.max_block_parents(),
             mergeset_size_limit: params.mergeset_size_limit(),
@@ -306,7 +322,6 @@ impl VirtualStateProcessor {
             body_tips_store: storage.body_tips_store.clone(),
             depth_store: storage.depth_store.clone(),
             selected_chain_store: storage.selected_chain_store.clone(),
-            #[cfg(any(test, feature = "phase6-staging-preview"))]
             headers_selected_tip_store: storage.headers_selected_tip_store.clone(),
             pruning_samples_store: storage.pruning_samples_store.clone(),
             utxo_diffs_store: storage.utxo_diffs_store.clone(),
@@ -1219,6 +1234,8 @@ impl VirtualStateProcessor {
                             // Commit UTXO + SMT + shielded data for current chain block
                             let shielded_computed = ctx.shielded_computed.take();
                             let dev_accrued = ctx.dev_accrued;
+                            let issuance_replay = ctx.issuance_replay.take();
+                            let issuance_state = ctx.issuance_state.take();
                             self.commit_utxo_state(
                                 current,
                                 ctx.mergeset_diff,
@@ -1229,6 +1246,8 @@ impl VirtualStateProcessor {
                                 header.blue_score,
                                 shielded_computed,
                                 dev_accrued,
+                                issuance_replay,
+                                issuance_state,
                             );
                             // Count the number of UTXO-processed chain blocks
                             chain_block_counter += 1;
@@ -1252,6 +1271,7 @@ impl VirtualStateProcessor {
         diff_point
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn commit_utxo_state(
         &self,
         current: Hash,
@@ -1263,6 +1283,8 @@ impl VirtualStateProcessor {
         blue_score: u64,
         shielded_computed: Option<crate::processes::shielded::ComputedBlockShielded>,
         dev_accrued: u64,
+        issuance_replay: Option<crate::model::stores::simnet_issuance_replay::SimnetIssuanceReplayRecord>,
+        issuance_state: Option<crate::processes::incremental_issuance_state::IncrementalIssuanceState>,
     ) {
         let mut batch = WriteBatch::default();
         self.utxo_diffs_store.insert_batch(&mut batch, current, Arc::new(mergeset_diff)).unwrap();
@@ -1291,6 +1313,14 @@ impl VirtualStateProcessor {
         // the store's default for a missing key, so pre-activation blocks write nothing.
         if dev_accrued > 0 {
             self.shielded_state_manager.set_dev_accrued(&mut batch, current, dev_accrued).unwrap();
+        }
+        // Owner decision H-2 (Simnet only): this block's own attributed settlement,
+        // in the same atomic batch as its UTXO-valid status.
+        if let Some(record) = issuance_replay {
+            self.simnet_issuance_replay_store.insert_batch(&mut batch, current, record).unwrap();
+        }
+        if let Some(state) = issuance_state {
+            self.simnet_issuance_state_store.insert_batch(&mut batch, current, state).unwrap();
         }
         let write_guard = self.statuses_store.set_batch(&mut batch, current, StatusUTXOValid).unwrap();
         self.db.write(batch).unwrap();
@@ -2228,6 +2258,23 @@ impl VirtualStateProcessor {
         let shielded_commitment = self.shielded_state_manager.state_root_at(virtual_state.ghostdag_data.selected_parent).unwrap();
         let parent_daa_score = self.headers_store.get_daa_score(virtual_state.ghostdag_data.selected_parent).unwrap();
         let dev_accrued_parent = self.shielded_state_manager.dev_accrued_at(virtual_state.ghostdag_data.selected_parent).unwrap();
+        // Owner decision H-2 V2 (Simnet only): the coinbase must open with the
+        // selected parent's issuance-state commitment. A local state fault refuses
+        // the template instead of silently producing a block every V2 node rejects
+        // (review finding V2R-6).
+        let miner_data = match self.simnet_issuance_v2_parent_state(virtual_state.ghostdag_data.selected_parent) {
+            Some(Ok(state)) => {
+                let mut extra_data = crate::processes::incremental_issuance_state::encode_state_field(&state).to_vec();
+                extra_data.extend_from_slice(&miner_data.extra_data);
+                MinerData::new(miner_data.script_public_key, extra_data)
+            }
+            Some(Err(fault)) => {
+                let parent = virtual_state.ghostdag_data.selected_parent;
+                error!("H-2 V2: no block template: local issuance state fault at {parent}: {fault}; restart to audit, or resync");
+                return Err(RuleError::BadSimnetIssuanceCommitment(parent, format!("local issuance state fault: {fault}")));
+            }
+            None => miner_data,
+        };
         let coinbase = self
             .coinbase_manager
             .expected_coinbase_transaction(
@@ -2322,6 +2369,8 @@ impl VirtualStateProcessor {
             0,
             None,
             0,
+            None,
+            None,
         );
 
         // Init the virtual selected chain store
@@ -2681,6 +2730,45 @@ impl VirtualStateProcessor {
         child: &kaspa_consensus_core::block::Block,
     ) -> kaspa_database::prelude::StoreResult<super::persistent_branch_authority::PersistentBranchLease> {
         self.finish_verified_ibd_import_with_issuance(token, proof, child, None)
+    }
+
+    /// Independent H-2 review: the consensus dev-fee balance a block carries
+    /// forward, read from the same store the coinbase rule uses.
+    #[cfg(test)]
+    pub(crate) fn dev_accrued_for_tests(&self, block: Hash) -> u64 {
+        self.shielded_state_manager.dev_accrued_at(block).unwrap()
+    }
+
+    /// Owner decision H-2: whether the isolated Simnet issuance rule is enforced.
+    #[cfg(test)]
+    pub(crate) fn simnet_issuance_rule_active(&self) -> bool {
+        self.simnet_issuance_rule
+    }
+
+    #[cfg(test)]
+    pub(crate) fn simnet_issuance_state_for_test(
+        &self,
+        block: Hash,
+    ) -> Option<crate::processes::incremental_issuance_state::IncrementalIssuanceState> {
+        self.simnet_issuance_state_store.get(block).unwrap()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn simnet_issuance_record_for_test(
+        &self,
+        block: Hash,
+    ) -> Option<crate::model::stores::simnet_issuance_replay::SimnetIssuanceReplayRecord> {
+        self.simnet_issuance_replay_store.get(block).unwrap()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn simnet_issuance_v2_parent_check_for_test(&self, selected_parent: Hash) -> Result<(), String> {
+        self.simnet_issuance_v2_parent_state(selected_parent).expect("V2 active").map(|_| ())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn dev_accrued_at_for_test(&self, block: Hash) -> u64 {
+        self.shielded_state_manager.dev_accrued_at(block).unwrap()
     }
 
     /// Check the proposed coinbase field against independent replay in Simnet fixtures.
