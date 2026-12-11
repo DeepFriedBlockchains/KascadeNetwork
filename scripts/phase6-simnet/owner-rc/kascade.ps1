@@ -75,6 +75,7 @@ $Nodes = [ordered]@{
 $ExpectedProfile = [ordered]@{
     network_id = "simnet"; target_time_per_block_ms = 200; skip_proof_of_work = $false
     shielded_coinbase = $false; dns_seeding_enabled = $false; grpc_enabled = $true; unsafe_rpc_enabled = $false
+    configured_genesis_hash = "03d59853a822dfc64309e0a46a569936a972dc366ff38c57d3f5aa97515b9091"
 }
 
 function Say([string]$Text) { Write-Host "[kascade] $Text" }
