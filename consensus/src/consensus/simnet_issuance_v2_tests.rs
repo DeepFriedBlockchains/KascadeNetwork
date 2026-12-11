@@ -975,6 +975,78 @@ async fn v2_long_chain_cost_benchmark() {
     println!("H2-BENCH V2 overhead: {:+.1}%", (report[1].as_secs_f64() / report[0].as_secs_f64() - 1.0) * 100.0);
 }
 
+/// Worst-case mergeset benchmark (manual: `cargo test --release -p kaspa-consensus
+/// --lib v2_max_mergeset_cost_benchmark -- --ignored --nocapture`). Each round grows
+/// `H2_BENCH_STRANDS` (default 16 = max block parents on Simnet) independent strands
+/// of `H2_BENCH_DEPTH` (default 16) blocks from the last merger, then one merger
+/// block references every strand tip, so its mergeset is
+/// `(strands - 1) * depth + 1` blocks (241 by default, against the Simnet mergeset
+/// limit of 248) with many reds (anticones exceed k = 124). V2 settles every one of
+/// those sources in the merger's coinbase. Reports the validation time of merger
+/// blocks alone and of all blocks, rule off vs V2; asserts conservation, the merger
+/// mergeset size, and that each merger's record re-derives exactly from block data.
+#[tokio::test]
+#[ignore = "benchmark; run manually with --release"]
+async fn v2_max_mergeset_cost_benchmark() {
+    let env = |name: &str, default: usize| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default);
+    let (strands, depth, rounds) = (env("H2_BENCH_STRANDS", 16), env("H2_BENCH_DEPTH", 16), env("H2_BENCH_ROUNDS", 40));
+    let config = base_config(|_| {});
+    let limit = config.params.mergeset_size_limit() as usize;
+    let mut merger_times = Vec::new();
+    for (label, rule_config) in [("rule off", config.clone()), ("V2", v2(&config))] {
+        let node = TestConsensus::new(&rule_config);
+        let workers = node.init();
+        let (mut all, mut mergers) = (std::time::Duration::ZERO, std::time::Duration::ZERO);
+        let (mut blocks, mut max_mergeset, mut max_reds) = (0usize, 0usize, 0usize);
+        let mut base = config.genesis.hash;
+        let mut index = 0u64;
+        for round in 0..rounds {
+            let mut tips = vec![base; strands];
+            for _ in 0..depth {
+                index += 1;
+                for (strand, tip) in tips.iter_mut().enumerate() {
+                    let block = build(&node, vec![*tip], index, (round * strands + strand) as u64 * 1_000_000 + index, b"s".to_vec());
+                    let start = std::time::Instant::now();
+                    assert!(submit(&node, &block).await.has_block_body());
+                    all += start.elapsed();
+                    blocks += 1;
+                    *tip = block.hash();
+                }
+            }
+            index += 1;
+            let merger = build(&node, tips.clone(), index, index, b"m".to_vec());
+            let start = std::time::Instant::now();
+            let status = submit(&node, &merger).await;
+            let elapsed = start.elapsed();
+            assert_eq!(status, StatusUTXOValid, "{label}: merger of round {round}");
+            all += elapsed;
+            mergers += elapsed;
+            blocks += 1;
+            assert_eq!(node.get_sink(), merger.hash());
+            let ghostdag = crate::model::stores::ghostdag::GhostdagStoreReader::get_data(node.ghostdag_store().as_ref(), merger.hash()).unwrap();
+            let mergeset = ghostdag.mergeset_blues.len() + ghostdag.mergeset_reds.len();
+            assert!(mergeset <= limit);
+            max_mergeset = max_mergeset.max(mergeset);
+            max_reds = max_reds.max(ghostdag.mergeset_reds.len());
+            if label == "V2" {
+                let state = node.virtual_processor.simnet_issuance_state_for_test(merger.hash()).unwrap();
+                assert_eq!(state.paid + state.deferred, state.minted);
+                assert_rederivation_reproduces(&node, &[merger.hash()]);
+            }
+            base = merger.hash();
+        }
+        assert_eq!(max_mergeset, (strands - 1) * depth + 1, "merger mergeset shape");
+        println!(
+            "H2-MAXMS {label}: {rounds} mergers (mergeset {max_mergeset}/{limit}, up to {max_reds} reds): {:.3} ms/merger; all {blocks} blocks {:.3} ms/block",
+            mergers.as_secs_f64() * 1e3 / rounds as f64,
+            all.as_secs_f64() * 1e3 / blocks as f64
+        );
+        merger_times.push(mergers);
+        node.shutdown(workers);
+    }
+    println!("H2-MAXMS V2 merger overhead: {:+.1}%", (merger_times[1].as_secs_f64() / merger_times[0].as_secs_f64() - 1.0) * 100.0);
+}
+
 /// V2R-1 recovery with real transaction fees: re-derivation needs no mergeset
 /// fees, yet reproduces the record of a block whose coinbase recycles a signed
 /// spend's fee; a corrupt record of that block is repaired from block data and the
