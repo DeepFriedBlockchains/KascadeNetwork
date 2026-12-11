@@ -76,7 +76,7 @@ Mine with wRPC `getBlockTemplate {payAddress: "kcadesim:…"}` then `submitBlock
   - A fail-closed `NETWORK_IDENTITY` marker guard is added.
 - The live check `scripts/identity/kcade_network_identity_check.mjs` passed 11/11 against two ZKAS builds.
 - Proposal and residual risks: `docs/development/NETWORK_IDENTITY_KCADE_PROPOSAL_2026-12-11.md`. The main residual risk is the shared genesis, and the doc recommends a new genesis before any value-bearing network.
-- CI for `6fff0ee` was started by the push. Read its result before further work.
+- CI for `6fff0ee`: run **48681478056** passed **8/8**, including Test Suite. Run 48681469592 shows as cancelled only because of the concurrency group.
 - Next steps:
   - F-3 and F-4 above.
   - Run the 5-BPS profile under `kcade-simnet`.
