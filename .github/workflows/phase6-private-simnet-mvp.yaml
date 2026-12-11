@@ -48,27 +48,15 @@ jobs:
           cmp "$out/kascade-private-simnet-mvp-linux-x64.tar.gz" "$out/compare.tar.gz"
           rm "$out"/compare.tar.gz*
           cd "$out" && sha256sum -c kascade-private-simnet-mvp-linux-x64.tar.gz.sha256
-      - uses: actions/upload-artifact@v4
-        with:
-          name: kascade-private-simnet-mvp-linux-x64
-          if-no-files-found: error
-          path: ${{ runner.temp }}/dist/
       - name: Three-node acceptance
         run: |
           mkdir -p "$RUNNER_TEMP/run" && cd "$RUNNER_TEMP/run"
           tar -xf "$RUNNER_TEMP/dist/kascade-private-simnet-mvp-linux-x64.tar.gz"
           cd kascade-private-simnet-mvp && sha256sum -c SHA256SUMS
           python3 mvp_acceptance.py . "$RUNNER_TEMP/evidence" --soak-minutes 30
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: mvp-acceptance-evidence-linux
-          path: |
-            ${{ runner.temp }}/evidence/*.jsonl
-            ${{ runner.temp }}/evidence/*.json
-            ${{ runner.temp }}/evidence/*.log
-
   linux-impaired:
+    # Existing impaired-network result is preserved; re-enable only with a private cross-job package channel.
+    if: false
     needs: linux
     runs-on: ubuntu-latest
     timeout-minutes: 180
@@ -86,17 +74,8 @@ jobs:
           tar -xf dist/kascade-private-simnet-mvp-linux-x64.tar.gz
           cd kascade-private-simnet-mvp && sha256sum -c SHA256SUMS
           python3 mvp_acceptance.py . "$RUNNER_TEMP/evidence" --impair "delay 25ms 10ms distribution normal loss 2%"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: mvp-acceptance-evidence-linux-impaired
-          path: |
-            ${{ runner.temp }}/evidence/*.jsonl
-            ${{ runner.temp }}/evidence/*.json
-            ${{ runner.temp }}/evidence/*.log
-            ${{ runner.temp }}/evidence/*.txt
-
   genesis-calibration:
+    if: false
     # Cold start from the kcade-simnet-v1 genesis at different CPU miner hashrates, then sudden
     # hashrate changes. One peerless node per runner; separate runners avoid CPU contention.
     needs: linux
@@ -117,15 +96,6 @@ jobs:
           tar -xf dist/kascade-private-simnet-mvp-linux-x64.tar.gz
           nproc | tee "$RUNNER_TEMP/nproc.txt"
           python3 kascade-private-simnet-mvp/calibrate_difficulty.py kascade-private-simnet-mvp "$RUNNER_TEMP/calibration" --schedule "${{ matrix.schedule }}"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: genesis-calibration-${{ strategy.job-index }}
-          path: |
-            ${{ runner.temp }}/calibration/*.jsonl
-            ${{ runner.temp }}/calibration/*.json
-            ${{ runner.temp }}/nproc.txt
-
   windows:
     if: github.event_name == 'workflow_dispatch' || github.head_ref == 'claude/project-thread-n1wnsu'
     runs-on: windows-latest
@@ -148,11 +118,6 @@ jobs:
         run: |
           python scripts/phase6-simnet/package_mvp.py target/release "$RUNNER_TEMP/dist/kascade-private-simnet-mvp-windows-x64.zip"
           cat "$RUNNER_TEMP/dist/kascade-private-simnet-mvp-windows-x64.zip.sha256"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: kascade-private-simnet-mvp-windows-x64
-          if-no-files-found: error
-          path: ${{ runner.temp }}/dist/
       - name: Three-node acceptance on Windows
         shell: pwsh
         run: |
@@ -165,11 +130,3 @@ jobs:
           }
           python mvp_acceptance.py . "$env:RUNNER_TEMP\evidence"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: mvp-acceptance-evidence-windows
-          path: |
-            ${{ runner.temp }}/evidence/*.jsonl
-            ${{ runner.temp }}/evidence/*.json
-            ${{ runner.temp }}/evidence/*.log
