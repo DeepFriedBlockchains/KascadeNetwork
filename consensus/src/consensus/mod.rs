@@ -385,7 +385,7 @@ impl Consensus {
             if let Some((block, reason)) = &report.unrecoverable {
                 panic!("H-2 V2 issuance state cannot be recovered at {block}: {reason}; resync this node");
             }
-            if !report.repaired.is_empty() || !report.inconsistent_records.is_empty() {
+            if !report.repaired.is_empty() || !report.inconsistent_records.is_empty() || report.pruning_point_import_incomplete {
                 kaspa_core::warn!("H-2 V2 issuance audit: {report:?}");
             }
         }
