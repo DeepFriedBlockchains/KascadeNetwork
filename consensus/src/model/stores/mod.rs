@@ -16,6 +16,7 @@ pub mod reachability;
 pub mod relations;
 pub mod selected_chain;
 pub mod shielded;
+pub mod simnet_issuance_replay;
 pub mod smt_metadata;
 pub mod statuses;
 pub mod tips;

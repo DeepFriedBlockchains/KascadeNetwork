@@ -139,11 +139,20 @@ jobs:
 
       - name: Verify locally attributed issuance replay after a signed spend fork
         if: >-
+          github.head_ref == 'test/phase6-selected-parent-issuance-restart' || github.ref_name == 'test/phase6-selected-parent-issuance-restart' ||
+          github.head_ref == 'test/phase6-selected-parent-issuance' || github.ref_name == 'test/phase6-selected-parent-issuance' ||
           github.head_ref == 'validation/phase6-unified-consensus-network-20261202' || github.ref_name == 'validation/phase6-unified-consensus-network-20261202' || github.head_ref == 'test/phase6-unified-network-links-20261202' || github.ref_name == 'test/phase6-unified-network-links-20261202' || github.head_ref == 'test/phase6-unified-operational-gates-20261203' || github.ref_name == 'test/phase6-unified-operational-gates-20261203' || github.head_ref == 'fix/phase6-routed-hub-readiness-20261203' || github.ref_name == 'fix/phase6-routed-hub-readiness-20261203' || github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204' || github.head_ref == 'validation/phase6-unified-five-bps-hard-exit-20261205' || github.ref_name == 'validation/phase6-unified-five-bps-hard-exit-20261205' || github.head_ref == 'claude/project-thread-vq1tfr' || github.ref_name == 'claude/project-thread-vq1tfr' ||
           github.head_ref == 'test/phase6-live-attributed-issuance-replay-20261127' || github.ref_name == 'test/phase6-live-attributed-issuance-replay-20261127' ||
           github.head_ref == 'validation/phase6-attributed-replay-crash-20261127' || github.ref_name == 'validation/phase6-attributed-replay-crash-20261127' ||
           github.head_ref == 'validation/phase6-unified-core-ops-20261128' || github.ref_name == 'validation/phase6-unified-core-ops-20261128'
         run: cargo nextest run -p kaspa-consensus --lib -E 'test(=consensus::signed_fee_settlement_tests::locally_attributed_issuance_replay_replaces_a_selected_spend_fork)'
+
+      - name: Verify pruning-point issuance carrier against fresh replay and forged exports
+        if: github.head_ref == 'feat/phase6-pruned-issuance-authentication-20261210' || github.ref_name == 'feat/phase6-pruned-issuance-authentication-20261210'
+        run: >-
+          cargo nextest run -p kaspa-consensus --lib
+          -E 'test(=consensus::signed_fee_settlement_tests::fresh_receiver_authenticates_pruning_point_issuance_and_rejects_forged_exports) |
+          test(=consensus::signed_fee_settlement_tests::locally_attributed_issuance_replay_replaces_a_selected_spend_fork)'
 
       - name: Verify selected developer release commitments and coinbase settlement
         if: github.head_ref == 'feat/phase6-issuance-developer-release-20261123' || github.ref_name == 'feat/phase6-issuance-developer-release-20261123'

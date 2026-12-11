@@ -93,6 +93,11 @@ pub struct PruningProcessor {
 
     // Signals
     is_consensus_exiting: Arc<AtomicBool>,
+
+    // Owner decision H-2 V2 (isolated Simnet only)
+    simnet_issuance_v2_pruning: bool,
+    simnet_issuance_states: crate::model::stores::simnet_issuance_replay::DbSimnetIssuanceStateStore,
+    simnet_issuance_records: crate::model::stores::simnet_issuance_replay::DbSimnetIssuanceReplayStore,
 }
 
 impl Deref for PruningProcessor {
@@ -119,13 +124,19 @@ impl PruningProcessor {
                 Arc::clone(&db),
                 kaspa_database::prelude::CachePolicy::Empty,
             ),
-            db,
+            db: db.clone(),
             storage: storage.clone(),
             reachability_service: services.reachability_service.clone(),
             pruning_point_manager: services.pruning_point_manager.clone(),
             pruning_proof_manager: services.pruning_proof_manager.clone(),
             parents_manager: services.parents_manager.clone(),
             pruning_lock,
+            simnet_issuance_v2_pruning: crate::processes::issuance_commitment_rule::rule_active(
+                config.simnet_issuance_v2_mandatory,
+                config.params.net.network_type,
+            ),
+            simnet_issuance_states: crate::model::stores::simnet_issuance_replay::DbSimnetIssuanceStateStore::new(db.clone()),
+            simnet_issuance_records: crate::model::stores::simnet_issuance_replay::DbSimnetIssuanceReplayStore::new(db.clone()),
             config,
             is_consensus_exiting,
         }
@@ -579,6 +590,16 @@ impl PruningProcessor {
                 self.acceptance_data_store.delete_batch(&mut batch, current).unwrap();
                 self.block_transactions_store.delete_batch(&mut batch, current).unwrap();
                 self.smt_metadata_store.delete_batch(&mut batch, current).unwrap();
+
+                // Owner decision H-2 V2 (isolated Simnet only): validating a block needs
+                // only its selected parent's and grandparent's issuance states and the
+                // parent's settlement record, and the pruning point's state is the
+                // anchor (it is kept, being in `keep_blocks`). Everything below can go.
+                // V1 replays from genesis, so its records are kept when only V1 is on.
+                if self.simnet_issuance_v2_pruning {
+                    self.simnet_issuance_states.delete_batch(&mut batch, current).unwrap();
+                    self.simnet_issuance_records.delete_batch(&mut batch, current).unwrap();
+                }
 
                 // Shielded per-block snapshots. Measured on mainnet these are the only
                 // consensus state that grew without bound — the pruner never touched them —

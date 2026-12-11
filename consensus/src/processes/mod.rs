@@ -4,8 +4,10 @@ pub mod difficulty;
 pub mod emission_candidate;
 pub mod finite_emission;
 pub mod ghostdag;
+pub mod incremental_issuance_state;
 #[cfg(test)]
 mod issuance_checkpoint_model;
+pub mod issuance_commitment_rule;
 // Experimental KRN reference model (#177/#182) and its settling-block bridge. Compiled for
 // tests only so CI exercises them; nothing in a shipped build references them.
 #[cfg(test)]

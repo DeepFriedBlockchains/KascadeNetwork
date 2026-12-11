@@ -638,6 +638,27 @@ pub trait ConsensusApi: Send + Sync {
         unimplemented!()
     }
 
+    /// Owner decision H-2 V2 (isolated Simnet experiment): whether this consensus
+    /// requires V2 issuance-state commitments. Always false outside that experiment.
+    fn simnet_issuance_v2_active(&self) -> bool {
+        false
+    }
+
+    /// H-2 V2: this node's locally derived issuance state of `block`, encoded for
+    /// transfer to a fresh pruned peer. `None` if the rule is off or no state is held.
+    fn get_simnet_issuance_v2_state(&self, _block: Hash) -> Option<Vec<u8>> {
+        None
+    }
+
+    /// H-2 V2: install a peer-supplied issuance state for this node's pruning
+    /// point. `child` is the pruning point's selected child, with its body, as
+    /// obtained during IBD; it is authenticated against the local header chain and
+    /// its PoW-bound coinbase field must commit to the state. Nothing from the peer
+    /// is trusted as such.
+    fn import_simnet_issuance_v2_state(&self, _encoded_state: &[u8], _child: &Block) -> Result<(), String> {
+        Err("H-2 V2 issuance state import is not supported by this consensus".into())
+    }
+
     /// Import SMT lane state at the pruning point. Builds the tree from lane
     /// preimages, verifies root matches `lanes_root`, and flushes to DB.
     ///
