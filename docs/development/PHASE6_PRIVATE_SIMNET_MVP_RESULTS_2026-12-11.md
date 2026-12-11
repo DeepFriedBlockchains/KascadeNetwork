@@ -2,6 +2,31 @@
 
 TEST ONLY. Isolated loopback Simnet, inherited economics (not KASCADE-approved), disposable keys.
 
+## Calibrated genesis `kcade-simnet-v1` (local run 3, partial)
+
+Build `28efa4c` with `kaspa-addresses/kascade-address-identity`, `kaspa-consensus-core/kascade-simnet-genesis`,
+`kaspad/kascade-network-identity`. Package sha256 `c32260b9…bb67`. Node reports genesis
+`03d59853a822dfc64309e0a46a569936a972dc366ff38c57d3f5aa97515b9091`; every datadir is `kcade-simnet` only.
+
+* Warm-up **601 s** (inherited genesis: 1,982 s). Per 60 s: 9.97, 8.97, 9.55, 9.20, 10.30 DAA/s at the
+  genesis difficulty 16,384 (difficulty is held for the first 150 samples × 20 = 3,000 DAA), then
+  5.93, 4.62, 5.78, 6.15, 5.87 DAA/s at ~29,500.
+* 06 rate on the three-node network: **5.325 blocks/s** over 120 s (639 blocks), difficulty 29,171.
+* Steps 01–10 passed; the container was suspended during step 10b, so 10b, 09b and 11 did not run
+  in this run. The desktop wallet CLI still pins the inherited genesis and must allow `03d59853…`
+  before 09b can pass on this genesis.
+* Single 4-vCPU cloud host, one miner thread; cross-hashrate cold start and surges are measured by
+  the CI `genesis-calibration` matrix (1→3→1, 3→1→3 and 2 threads).
+
+## Why 5.58 / 5.33 rather than exactly 5.00 blocks/s
+
+The sampled DAA sets the target from the *average target* over a 661-sample window (13,220 DAA at
+5 BPS, about 44 minutes) times the measured/expected timespan. While difficulty is still rising, the
+window contains easier blocks than the current ones, so the rate stays above 5 until the window has
+rolled over completely. Both measurements were taken 2–4 minutes after warm-up, with difficulty still
+rising (23,892 → 24,581 in run 2). A 120 s window also has Poisson noise of about ±4% (√670 / 670).
+The longer run below is what checks steady state.
+
 ## Local run 2 (all steps passed)
 
 * Package: `kascade-private-simnet-mvp-linux-x64.tar.gz`, built from `2bb59fc` (`a3d63e5` changes only crate types, rustfmt and the warm-up timeout), release, `--features kaspa-addresses/kascade-address-identity`, sha256 `a5689c2eb226c4bcca51009218d696a27e6d5f4ea4aafd90f8c9b1bfc9e3a162`.
