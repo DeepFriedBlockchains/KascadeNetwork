@@ -582,3 +582,8 @@ mod adversarial {
         fx.shutdown();
     }
 }
+
+// Independent review of PR #178 (separate author). See
+// docs/development/PHASE6_H2_INDEPENDENT_REVIEW_2026-12-10.md.
+#[path = "simnet_issuance_independent_review_tests.rs"]
+mod independent_review;

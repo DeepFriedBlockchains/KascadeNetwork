@@ -128,3 +128,95 @@ V2's consensus logic is sound for an isolated experiment. Fix V2R-1, V2R-2 and
 V2R-3 in the audit before stacking more integration work. Keep V2 off any
 profile that relies on pruning-point sync until V2R-4 is closed by a real P2P
 state offer. Genesis-replay qualification remains the independent reference.
+
+## Re-review of the fixes at `7ff0671` (2026-12-10, ~19:40 UTC)
+
+Checked on a detached checkout of `7ff0671` (author branch, which carries my
+V2 tests as `7928294`). Local run:
+`cargo test -p kaspa-consensus --lib simnet_issuance -- --include-ignored`,
+23 passed, 1 failed (`v2r1_…`, still ignored on the author branch; see below).
+
+| Finding | Status at 7ff0671 |
+|---|---|
+| V2R-1 | **Safe, not yet recoverable.** The audit no longer overwrites the authentic sink state. A sink disagreement is resolved only when the recomputed state alone matches consensus dev accrual; otherwise the node refuses to start. `v2r1_…` still fails because it asks for recovery without a resync, as intended. |
+| V2R-2 | **Fixed (refuse).** An unusable sink record makes the audit refuse to start; `v2r2_…` passes. |
+| V2R-3 | **Fixed.** The anchor search is clamped at the pruning point, and V2 states and records below it are pruned; `v2r3_…` passes. |
+| V2R-5 | **Fixed.** The exemption applies only when the predecessor state is absent (`Ok(None)`), with a dedicated test. |
+| V2R-6 | **Fixed.** The template is refused, with an error log, on a local fault. |
+| V2R-4, V2R-7 | Open, as the author states. |
+
+Residual notes:
+
+1. **The tie-break rarely helps on stock Simnet.** Simnet ships with the dev fee
+   off, so `deferred` and accrual are always 0 and the dev-accrual tie-break
+   never separates the two candidates. Every sink disagreement becomes a
+   refusal to start. That is safe, but recovery then means a resync.
+2. **"Resync" depends on V2R-4.** On a network older than the pruning depth, a
+   resync is a pruning-point IBD, which still crash-loops under V2. Until V2R-4
+   is closed, a refused start has no working recovery path there. Re-deriving
+   the sink record from local block data (V2R-1's remaining item) would avoid
+   the resync entirely and is the cheaper fix.
+3. **The pruning point's state is authenticated only at startup.** Once its
+   predecessor is pruned, validation of a child of the pruning point uses the
+   exemption, and the state is checked against its child's field only by the
+   startup audit. That is acceptable, because children of the pruning point are
+   validated almost only during import, but it belongs in the V2 doc's trust
+   list.
+
+No new defects found in the 7ff0671 changes (pruning hook, audit floor,
+sink resolution, exemption, template refusal).
+
+## Re-review of the P2P state import, `7ff0671..e07342c` (2026-12-11)
+
+Reviewed `e07342c` (V2R-4 fix: P2P messages 90/91, IBD import before the UTXO
+set is marked stable, `kaspad` experiment feature). Local evidence: the consensus
+`simnet_issuance` suite on a detached checkout of `e07342c`, plus the new test
+below. Daemon test: see the result line at the end of this section.
+
+Verified correct:
+- Every IBD path that imports a pruning point (`flow.rs` lines 284, 318, 329 and
+  the staging path at 629) goes through `import_new_utxo_set`, which imports the
+  V2 state before `async_set_pruning_utxoset_stable`. A refused state leaves the
+  UTXO set unstable, so the next IBD redownloads both.
+- Authentication: the child is the locally stored, PoW-checked header (hash
+  recomputed from both copies), it must select the pruning point and lie on the
+  headers-selected chain, and its body must match the merkle root. Decoding is
+  strict (exact length, no trailing bytes). The state is a fixed-size struct, so
+  bincode cannot be made to allocate. The schedule and conservation bounds are
+  unchanged.
+- The honest-majority assumption is unchanged and documented.
+- `kaspad` gains no flag: the field is `serde(skip)` and exists only with the
+  feature, and `FORGE_MODE` is compiled only with the flows feature (default off).
+
+New finding:
+
+**V2R-8 (high for the Christmas milestone). A restart during fresh-pruned IBD
+refuses to start.** After a pruning-point import the selected chain is re-based
+at the pruning point (`init_with_pruning_point`, index 0). Until the first block
+above it is resolved, the sink is the pruning point, which has no child field.
+The startup audit starts at `floor == tip_index`, finds no anchor, and panics
+with "cannot be recovered … resync this node". Restarting a node that is still
+syncing (or one that stopped after the UTXO import but before the state import)
+therefore needs the database deleted. Reproduced with
+`v2r8_restart_between_pruning_point_import_and_first_body_does_not_refuse_to_start`,
+which re-bases the selected chain and pruning point store exactly as the import
+does and fails on `e07342c` with that panic.
+Fix: when no chain block lies above the pruning point, there is nothing to
+authenticate yet. Accept a present pruning-point state, or, if it is absent,
+clear the pruning-UTXO-set stable flag so the next IBD re-imports both, instead
+of refusing to start.
+
+Lower:
+
+- **Isolation (policy).** `RequestPruningPointIssuanceStateFlow` is registered
+  for every peer on every network and build. It answers with empty bytes when
+  the rule is off, but it puts new P2P message ids 90/91 into mainnet and
+  testnet binaries. Register the flow only when `simnet_issuance_v2_active()`
+  (or behind the experiment feature), so non-Simnet protocol behaviour is
+  byte-for-byte unchanged.
+- **Mixed-version peers.** A V2 receiver syncing from a peer built before
+  `e07342c` sends message 90 to a node that does not know it. IBD with that peer
+  fails and falls back to others. That is acceptable for a private single-build
+  Simnet, but it belongs in the operator notes.
+
+Daemon test, run independently here (not CI): `cargo test -p kaspa-testing-integration --features h2-simnet-issuance-v2-experiment daemon_h2_v2_fresh_pruned_receiver` **passed** (1 test, 31 s; covers a flipped history root, a withheld state and trailing bytes from a dishonest syncer). It does not restart the receiver mid-IBD, so it cannot see V2R-8.
