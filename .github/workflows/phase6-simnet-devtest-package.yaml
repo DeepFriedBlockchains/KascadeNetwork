@@ -1,0 +1,83 @@
+name: Private Simnet developer test package (Windows)
+
+# TEST ONLY, private distribution. Builds the Windows MVP package, wraps it into the owner-operable
+# developer test package (no-Python PowerShell operator + docs) and runs the package's own
+# end-to-end selftest with the built-in Windows PowerShell 5.1: verify, wallets, difficulty warm-up,
+# three nodes + miner, signed send settled on all nodes, clean stop, restart with balances intact.
+# Gated to the developer-package branch and manual dispatch.
+
+on:
+  pull_request:
+    paths:
+      - scripts/phase6-simnet/**
+      - .github/workflows/phase6-simnet-devtest-package.yaml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+env:
+  FEATURES: kaspa-addresses/kascade-address-identity
+  RC: rc1
+
+jobs:
+  windows:
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'claude/project-thread-oovo32'
+    runs-on: windows-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: arduino/setup-protoc@v3
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Build node, miner and test wallet
+        shell: bash
+        run: cargo build --locked --release -p kaspad -p kaspa-miner -p rothschild --bin kaspad --bin zkas-miner --bin kcade-simnet-testwallet --features "$FEATURES"
+      - name: Package
+        shell: bash
+        run: |
+          python scripts/phase6-simnet/package_mvp.py target/release "$RUNNER_TEMP/mvp/kascade-private-simnet-mvp-windows-x64.zip"
+          python scripts/phase6-simnet/package_owner_rc.py "$RUNNER_TEMP/mvp/kascade-private-simnet-mvp-windows-x64.zip" \
+            "$RUNNER_TEMP/dist/kascade-simnet-devtest-$RC-windows-x64.zip" "$RC" "GitHub Actions windows-latest run ${{ github.run_id }}"
+          cat "$RUNNER_TEMP/dist/kascade-simnet-devtest-$RC-windows-x64.zip.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kascade-simnet-devtest-windows-x64
+          if-no-files-found: error
+          retention-days: 5
+          path: ${{ runner.temp }}/dist/
+      - name: Unpack and verify
+        shell: pwsh
+        run: |
+          Expand-Archive "$env:RUNNER_TEMP\dist\kascade-simnet-devtest-$env:RC-windows-x64.zip" -DestinationPath "$env:RUNNER_TEMP\run"
+      - name: Selftest with Windows PowerShell 5.1
+        shell: cmd
+        working-directory: ${{ runner.temp }}\run\kascade-simnet-devtest
+        run: |
+          call kascade.cmd verify || exit /b 1
+          call kascade.cmd selftest || exit /b 1
+          call kascade.cmd status
+      - name: Bad inputs are refused
+        shell: pwsh
+        working-directory: ${{ runner.temp }}\run\kascade-simnet-devtest
+        run: |
+          foreach ($case in @(@('send','-Amount','1','-To','zkassim:qq'), @('send','-Amount','1','-To','kaspa:qq'), @('send','-Amount','abc'), @('balance','-Wallet','nosuchwallet'), @('reset'))) {
+            & cmd /c kascade.cmd @case
+            if ($LASTEXITCODE -eq 0) { throw "accepted bad input: $case" }
+            "refused as expected: $case"
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: devtest-selftest-evidence-windows
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}/run/kascade-simnet-devtest/data/selftest.json
+            ${{ runner.temp }}/run/kascade-simnet-devtest/data/warmup.json
+            ${{ runner.temp }}/run/kascade-simnet-devtest/data/logs/
