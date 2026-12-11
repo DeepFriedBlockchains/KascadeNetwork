@@ -4,6 +4,10 @@ name: Private Simnet MVP acceptance
 # the three-node loopback acceptance (mining near 5 BPS, signed spend, settlement, restart, wallet
 # errors), plus a Linux run under netem packet loss and delay. Long-running (difficulty warm-up),
 # so it is gated to the MVP branch and manual dispatch.
+#
+# This repository is PUBLIC: no package, key file or raw evidence is ever uploaded as an artifact
+# (any signed-in GitHub user can download artifacts). Only a sanitized step summary is printed to
+# the job log. The owner's package is assembled privately in the wallet repository.
 
 on:
   pull_request:
@@ -57,12 +61,6 @@ jobs:
           cmp "$out/kascade-private-simnet-mvp-linux-x64.tar.gz" "$out/compare.tar.gz"
           rm "$out"/compare.tar.gz*
           cd "$out" && sha256sum -c kascade-private-simnet-mvp-linux-x64.tar.gz.sha256
-      - uses: actions/upload-artifact@v4
-        if: github.event_name != 'workflow_dispatch'
-        with:
-          name: kascade-private-simnet-mvp-linux-x64
-          if-no-files-found: error
-          path: ${{ runner.temp }}/dist/
       - name: Owner console smoke (keys, run, send, clean stop, restart)
         run: |
           mkdir -p "$RUNNER_TEMP/smoke" && cd "$RUNNER_TEMP/smoke"
@@ -75,45 +73,42 @@ jobs:
           tar -xf "$RUNNER_TEMP/dist/kascade-private-simnet-mvp-linux-x64.tar.gz"
           cd kascade-private-simnet-mvp && sha256sum -c SHA256SUMS
           python3 mvp_acceptance.py . "$RUNNER_TEMP/evidence"
-      - uses: actions/upload-artifact@v4
-        if: always() && github.event_name != 'workflow_dispatch'
-        with:
-          name: mvp-acceptance-evidence-linux
-          path: |
-            ${{ runner.temp }}/evidence/*.jsonl
-            ${{ runner.temp }}/evidence/*.json
-            ${{ runner.temp }}/evidence/*.log
+      - name: Evidence summary (sanitized, no key files)
+        if: always() && (github.event_name != 'workflow_dispatch' || !inputs.skip_acceptance)
+        run: |
+          cat "$RUNNER_TEMP/evidence/steps.jsonl" || true
+          cat "$RUNNER_TEMP/evidence/summary.json" || true
 
   linux-impaired:
-    needs: linux
-    if: github.event_name != 'workflow_dispatch'
+    if: github.event_name != 'workflow_dispatch' && github.head_ref == 'claude/project-thread-n1wnsu'
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 240
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: arduino/setup-protoc@v3
         with:
-          name: kascade-private-simnet-mvp-linux-x64
-          path: dist
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Build and package
+        run: |
+          cargo build --locked --release -p kaspad -p kaspa-miner -p rothschild --bin kaspad --bin zkas-miner --bin kcade-simnet-testwallet --features "$FEATURES"
+          python3 scripts/phase6-simnet/package_mvp.py target/release dist/kascade-private-simnet-mvp-linux-x64.tar.gz
       - name: Acceptance under loopback packet loss and delay
         run: |
           sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" || true
           sudo modprobe sch_netem || true
           sudo tc qdisc add dev lo root netem delay 25ms 10ms distribution normal loss 2%
-          tc qdisc show dev lo | tee "$RUNNER_TEMP/netem.txt"
+          tc qdisc show dev lo
           (cd dist && sha256sum -c kascade-private-simnet-mvp-linux-x64.tar.gz.sha256)
           tar -xf dist/kascade-private-simnet-mvp-linux-x64.tar.gz
           cd kascade-private-simnet-mvp && sha256sum -c SHA256SUMS
           python3 mvp_acceptance.py . "$RUNNER_TEMP/evidence"
-          cp "$RUNNER_TEMP/netem.txt" "$RUNNER_TEMP/evidence/"
-      - uses: actions/upload-artifact@v4
-        if: always() && github.event_name != 'workflow_dispatch'
-        with:
-          name: mvp-acceptance-evidence-linux-impaired
-          path: |
-            ${{ runner.temp }}/evidence/*.jsonl
-            ${{ runner.temp }}/evidence/*.json
-            ${{ runner.temp }}/evidence/*.log
-            ${{ runner.temp }}/evidence/*.txt
+      - name: Evidence summary (sanitized, no key files)
+        if: always()
+        run: |
+          cat "$RUNNER_TEMP/evidence/steps.jsonl" || true
+          cat "$RUNNER_TEMP/evidence/summary.json" || true
 
   windows:
     if: github.event_name == 'workflow_dispatch' || github.head_ref == 'claude/project-thread-n1wnsu'
@@ -137,12 +132,6 @@ jobs:
         run: |
           python scripts/phase6-simnet/package_mvp.py target/release "$RUNNER_TEMP/dist/kascade-private-simnet-mvp-windows-x64.zip"
           cat "$RUNNER_TEMP/dist/kascade-private-simnet-mvp-windows-x64.zip.sha256"
-      - uses: actions/upload-artifact@v4
-        if: github.event_name != 'workflow_dispatch'
-        with:
-          name: kascade-private-simnet-mvp-windows-x64
-          if-no-files-found: error
-          path: ${{ runner.temp }}/dist/
       - name: Owner console smoke on Windows (keys, run, send, clean stop, restart)
         shell: pwsh
         run: |
@@ -164,14 +153,12 @@ jobs:
           }
           python mvp_acceptance.py . "$env:RUNNER_TEMP\evidence"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - uses: actions/upload-artifact@v4
-        if: always() && github.event_name != 'workflow_dispatch'
-        with:
-          name: mvp-acceptance-evidence-windows
-          path: |
-            ${{ runner.temp }}/evidence/*.jsonl
-            ${{ runner.temp }}/evidence/*.json
-            ${{ runner.temp }}/evidence/*.log
+      - name: Evidence summary (sanitized, no key files)
+        if: always() && (github.event_name != 'workflow_dispatch' || !inputs.skip_acceptance)
+        shell: pwsh
+        run: |
+          Get-Content "$env:RUNNER_TEMP\evidence\steps.jsonl" -ErrorAction SilentlyContinue
+          Get-Content "$env:RUNNER_TEMP\evidence\summary.json" -ErrorAction SilentlyContinue
 
   linux-sustained:
     if: github.event_name == 'workflow_dispatch' && inputs.sustained_minutes > 0
