@@ -54,11 +54,16 @@ Windows (PowerShell): `Get-FileHash .\kascade-private-simnet-mvp-windows-x64.zip
 ## Quick check: run the automated acceptance
 
 This starts three nodes on loopback, mines, spends, restarts nodes and checks every result.
-It takes about 5–10 minutes and writes JSON evidence to the directory you give it.
+Most of the time is the one-time difficulty warm-up (step 2 below); the rest takes about 10 minutes. It writes JSON evidence to the directory you give it.
 
 ```sh
 python3 mvp_acceptance.py . ./evidence-run1
+# optional: also drive the desktop wallet's headless CLI (wallet PR #37) over JSON wRPC
+python3 mvp_acceptance.py . ./evidence-run2 --desktop-wallet-cli /path/to/kcadesim-wallet
 ```
+
+Nodes started by the driver also serve JSON wRPC on `127.0.0.1:<rpc port + 2>` for the desktop wallet
+(`lab.py start --json-rpc-port N`).
 
 On Windows: `py mvp_acceptance.py . .\evidence-run1`. A passing run ends with `ALL STEPS PASSED`
 and writes `evidence-run1/summary.json`. Every step is in `evidence-run1/steps.jsonl`.
@@ -77,25 +82,33 @@ and `bin\kcade-simnet-testwallet.exe` instead of `./bin/kcade-simnet-testwallet`
 
 Each prints a `kcadesim:` address. The tool refuses to overwrite an existing key file.
 
-### 2. Bootstrap the seed node (first run only)
+### 2. Bootstrap the seed node and warm up difficulty (first run only)
 
-The inherited Simnet genesis is old, so a fresh seed needs a short peerless bootstrap:
+The inherited Simnet genesis is old and starts at the minimum difficulty, so a fresh seed needs a
+peerless bootstrap. At first the CPU miner produces hundreds of blocks per second; the difficulty
+adjustment (a 13,220-DAA sampled window at 5 BPS) then raises difficulty until the rate settles near
+5 blocks per second. On a 4-core cloud VM this took well over 20 minutes (see "Measured behaviour").
+The automated acceptance waits until two consecutive 60-second windows are between 4.0 and 6.5 DAA/s.
 
 ```sh
 python3 lab.py start --data ./seed --utxoindex --bootstrap-mining
 python3 lab.py mine --rpc-port 19110 --mining-address <address A>      # second terminal
+./bin/kcade-simnet-testwallet info --rpc 127.0.0.1:19110                # repeat; watch virtual_daa_score
 ```
 
-After about 20 blocks (`./bin/kcade-simnet-testwallet info` shows `virtual_daa_score`), stop the miner and the seed with Ctrl+C.
+When the DAA score grows by about 300 per minute, stop the miner and the seed with Ctrl+C. Keep the
+seed's `--data` directory: later runs start from it and need no warm-up. The block rate always follows
+the total hash rate, so adding miners or faster hosts changes it until difficulty adapts again.
 
 ### 3. Start three nodes
 
 ```sh
 python3 lab.py start --data ./seed --utxoindex
 python3 lab.py start --data ./node-b --utxoindex --rpc-port 19210 --p2p 127.0.0.1:19211 --peer 127.0.0.1:19111
-python3 lab.py start --data ./node-c --utxoindex --rpc-port 19310 --p2p 127.0.0.1:19311 --peer 127.0.0.1:19211
+python3 lab.py start --data ./node-c --utxoindex --rpc-port 19310 --p2p 127.0.0.1:19311 --peer 127.0.0.1:19111
 ```
 
+`--peer` uses `--connect`, which turns off inbound peers on that node, so every follower connects to the seed (a star).
 For three hosts on an approved private segment, use each host's RFC1918 address in `--p2p` and `--peer`.
 The launcher refuses public addresses.
 
@@ -165,12 +178,14 @@ and keep `evidence-desktop\` as the result. Windows Defender may ask to allow `k
 | 1 | Package digests verify | manual (`sha256sum -c`) |
 | 2 | Node reports 200 ms native PoW Simnet profile, DNS seeding off | `01_profile` |
 | 3 | Disposable `kcadesim:` keys generated | `02_disposable_keys` |
-| 4 | Seed bootstraps and reopens with its tip | `03`, `04` |
+| 4 | Seed bootstraps, difficulty warms up to ~5 BPS, seed reopens with its tip | `03`, `04` |
 | 5 | Three node processes connect and agree on sink and DAA score | `05_three_nodes_connected` |
-| 6 | Native mining; observed block rate recorded; coinbase matures | `06_native_mining_and_maturity` |
+| 6 | Native mining on the 3-node network at 3.5–7.0 DAA/s over 120 s | `06_native_mining_near_5_bps` |
 | 7 | Signed A→B spend submitted via a non-mining node | `07_signed_spend_submitted` |
 | 8 | Spend settles on all three nodes with 10 DAA confirmations | `08_settled_on_all_nodes` |
 | 9 | Balances, UTXOs and tips agree on all nodes | `09_balances_and_tips_agree` |
+| 9b | Desktop wallet CLI (JSON wRPC) receives from and pays the package wallet; balances agree | `09b_desktop_wallet_interop` (with `--desktop-wallet-cli`) |
 | 10 | Wallet refuses insufficient, immature, invalid, wrong-prefix, bad amount, no RPC | `10_wallet_error_handling` |
+| 10b | The refused immature coinbase becomes spendable after 500 DAA and settles | `10b_coinbase_spendable_after_maturity` |
 | 11 | Clean stop and hard kill; nodes resync; funds intact | `11_restart_and_resync` |
 | 12 | Same run under packet loss and delay | CI job `acceptance-impaired` (Linux netem) |

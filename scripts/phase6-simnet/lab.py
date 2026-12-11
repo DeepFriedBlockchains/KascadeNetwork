@@ -52,6 +52,8 @@ def daemon_args(args, rpc):
     ]
     if args.utxoindex:
         command.append("--utxoindex")
+    if args.json_rpc_port is not None:
+        command.append(f"--rpclisten-json=127.0.0.1:{args.json_rpc_port}")
     if args.peer is None:
         command.append("--outpeers=0")
     else:
@@ -81,6 +83,10 @@ def main():
         help="allow mining from stale genesis on a peerless loopback lab node",
     )
     parser.add_argument("--mining-address")
+    parser.add_argument(
+        "--json-rpc-port", type=port,
+        help="also serve JSON wRPC on 127.0.0.1:PORT (desktop wallet)",
+    )
     parser.add_argument(
         "--utxoindex", action="store_true",
         help="maintain the UTXO index needed for address balance queries (wallet testing)",

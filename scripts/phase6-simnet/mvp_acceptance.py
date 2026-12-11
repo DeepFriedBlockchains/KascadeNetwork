@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -24,14 +25,15 @@ SPAWN = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if WINDOWS else {
 
 
 class Acceptance:
-    def __init__(self, package, evidence, port_base, mining_seconds):
+    def __init__(self, package, evidence, port_base, desktop_wallet, warmup_timeout):
         self.package = package.resolve()
         self.evidence = evidence.resolve()
         self.evidence.mkdir(parents=True, exist_ok=True)
         self.wallet = self.package / f"bin/kcade-simnet-testwallet{EXE}"
         self.profile = self.package / "native-pow.json"
         self.port_base = port_base
-        self.mining_seconds = mining_seconds
+        self.desktop_wallet = desktop_wallet.resolve() if desktop_wallet else None
+        self.warmup_timeout = warmup_timeout
         self.nodes = {}
         self.processes = {}
         self.steps = []
@@ -42,6 +44,7 @@ class Acceptance:
                 "data": self.evidence / "data" / name,
                 "rpc": base + 10,
                 "p2p": f"127.0.0.1:{base + 11}",
+                "json": base + 12,
             }
 
     # ---------- helpers ----------
@@ -70,14 +73,29 @@ class Acceptance:
     def lab_args(self, name, peer=None, bootstrap=False):
         node = self.nodes[name]
         args = [sys.executable, str(self.package / "lab.py"), "start", "--data", str(node["data"]),
-                "--rpc-port", str(node["rpc"]), "--p2p", node["p2p"], "--utxoindex"]
+                "--rpc-port", str(node["rpc"]), "--p2p", node["p2p"], "--utxoindex",
+                "--json-rpc-port", str(node["json"])]
         if peer:
             args += ["--peer", self.nodes[peer]["p2p"]]
         if bootstrap:
             args.append("--bootstrap-mining")
         return args
 
+    def wait_p2p_listener(self, name, timeout=60):
+        host, port = self.nodes[name]["p2p"].rsplit(":", 1)
+
+        def reachable():
+            try:
+                with socket.create_connection((host, int(port)), timeout=1):
+                    return True
+            except OSError:
+                return None
+        return self.wait_until(reachable, timeout, f"{name} P2P listener")
+
     def start_node(self, name, peer=None, bootstrap=False):
+        if peer:
+            # A --connect peer that is not listening yet is retried only after a long backoff.
+            self.wait_p2p_listener(peer)
         log = (self.evidence / f"{name}.log").open("a")
         process = subprocess.Popen(self.lab_args(name, peer, bootstrap), stdout=log, stderr=subprocess.STDOUT,
                                    cwd=self.package, **SPAWN)
@@ -95,6 +113,8 @@ class Acceptance:
     def stop(self, name, hard=False):
         """Clean stop (Ctrl+C / Ctrl+Break) or hard kill of the whole process tree."""
         process = self.processes.pop(name)
+        # The miner keeps no state; its signal handling is not under test, so always kill it outright.
+        hard = hard or name == "miner"
         if hard and WINDOWS:
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True)
         elif hard:
@@ -126,7 +146,20 @@ class Acceptance:
             time.sleep(0.5)
         raise SystemExit(f"timed out after {timeout}s waiting for {what}")
 
-    def wait_peers(self, name, count, timeout=60):
+    def measure_rate(self, name, seconds):
+        first, t0 = self.info(name), time.time()
+        time.sleep(seconds)
+        last, elapsed = self.info(name), time.time() - t0
+        return {
+            "node": name, "seconds": round(elapsed, 2),
+            "daa_delta": last["virtual_daa_score"] - first["virtual_daa_score"],
+            "block_delta": last["block_count"] - first["block_count"],
+            "daa_per_second": round((last["virtual_daa_score"] - first["virtual_daa_score"]) / elapsed, 3),
+            "blocks_per_second": round((last["block_count"] - first["block_count"]) / elapsed, 3),
+            "difficulty": last["difficulty"],
+        }
+
+    def wait_peers(self, name, count, timeout=120):
         return self.wait_until(lambda: len(self.info(name)["peers"]) >= count or None, timeout, f"{name} to reach {count} peers")
 
     def converged(self, names, timeout=90):
@@ -140,6 +173,33 @@ class Acceptance:
     def balance(self, name, address):
         return self.wallet_call("balance", "--rpc", f"127.0.0.1:{self.nodes[name]['rpc']}", "--address", address,
                                 "--profile", str(self.profile))
+
+    def desktop(self, *args, expect=0):
+        result = subprocess.run([str(self.desktop_wallet), *args], capture_output=True, text=True, timeout=300)
+        lines = [l for l in (result.stdout + "\n" + result.stderr).splitlines() if l.strip().startswith("{")]
+        if result.returncode != expect or not lines:
+            raise SystemExit(f"desktop wallet {args} exited {result.returncode} (expected {expect}): {result.stdout} {result.stderr}")
+        return json.loads(lines[-1])
+
+    def desktop_wallet_interop(self, keys, expected_b):
+        """Desktop wallet CLI (JSON wRPC) and the package test wallet (gRPC) must agree and interoperate."""
+        d_key = str(self.evidence / "key-d-desktop.json")
+        d = self.desktop("keygen", "--out", d_key)
+        d_address = d.get("address")
+        to_d = self.wallet_call("send", "--rpc", f"127.0.0.1:{self.nodes['node-b']['rpc']}", "--key",
+                                str(self.evidence / "key-a.json"), "--to", d_address, "--amount", "50", "--profile", str(self.profile))
+        self.wallet_call("wait", "--rpc", f"127.0.0.1:{self.nodes['seed']['rpc']}", "--txid", to_d["txid"], "--address",
+                         d_address, "--confirmations", "10", "--timeout-secs", "180")
+        d_balance = self.desktop("balance", "--address", d_address, "--port", str(self.nodes["node-c"]["json"]))
+        sent = self.desktop("send", "--key", d_key, "--to", keys["b"], "--amount", "20", "--port",
+                            str(self.nodes["node-b"]["json"]), "--coinbase-maturity", "500", "--wait", "180", "--confirmations", "10")
+        self.expected_b = expected_b + 20 * 10**8
+        cross = {name: {"b_package_wallet": self.balance(name, keys["b"])["total_kazmi"],
+                        "b_desktop_wallet": self.desktop("balance", "--address", keys["b"], "--port", str(node["json"]))}
+                 for name, node in self.nodes.items()}
+        ok = all(c["b_package_wallet"] == self.expected_b for c in cross.values())
+        self.record("09b_desktop_wallet_interop", ok and d_address.startswith("kcadesim:"), desktop_address=d_address,
+                    package_to_desktop=to_d, desktop_balance=d_balance, desktop_send=sent, cross_check=cross)
 
     def cleanup(self):
         for name in list(self.processes):
@@ -164,44 +224,45 @@ class Acceptance:
             keys[label] = self.wallet_call("keygen", "--out", str(self.evidence / f"key-{label}.json"))["address"]
         self.record("02_disposable_keys", all(a.startswith("kcadesim:") for a in keys.values()), addresses=keys)
 
-        # Bootstrap the stale Simnet genesis on a peerless loopback seed, then reopen normally.
+        # Bootstrap the stale Simnet genesis on a peerless loopback seed. Difficulty starts at the
+        # genesis minimum, so keep mining until the difficulty adjustment holds the rate near 5 BPS.
         self.start_node("seed", bootstrap=True)
         self.start_miner(keys["a"])
-        boot = self.wait_until(lambda: (i := self.info("seed"))["virtual_daa_score"] >= 20 and i, 180, "bootstrap blocks")
+        history, in_band = [], 0
+        deadline = time.time() + self.warmup_timeout
+        while in_band < 2:
+            if time.time() > deadline:
+                self.record("03_bootstrap_and_difficulty_warmup", False, history=history)
+            sample = self.measure_rate("seed", 60)
+            history.append(sample)
+            self.log(f"warm-up: {sample['daa_per_second']} DAA/s, difficulty {sample['difficulty']:.0f}")
+            in_band = in_band + 1 if 4.0 <= sample["daa_per_second"] <= 6.5 else 0
+        boot = self.info("seed")
         self.stop("miner")
         self.stop("seed")
-        self.record("03_bootstrap_seed", True, seed=boot)
+        self.record("03_bootstrap_and_difficulty_warmup", True, seed=boot, history=history,
+                    warmup_seconds=round(sum(h["seconds"] for h in history), 1))
 
         seed = self.start_node("seed")
         self.record("04_seed_reopens_with_bootstrap_tip", seed["sink"] == boot["sink"] or seed["virtual_daa_score"] >= boot["virtual_daa_score"],
                     reopened=seed)
         self.start_node("node-b", peer="seed")
-        self.start_node("node-c", peer="node-b")
-        self.wait_peers("seed", 1)
-        self.wait_peers("node-b", 2)
+        # lab.py uses --connect, which disables inbound peers on followers, so the lab is a star around the seed.
+        self.start_node("node-c", peer="seed")
+        self.wait_peers("seed", 2)
+        self.wait_peers("node-b", 1)
         self.wait_peers("node-c", 1)
         joined = self.converged(["seed", "node-b", "node-c"])
         self.record("05_three_nodes_connected", True, peers={n: self.info(n)["peers"] for n in self.nodes}, agreement=joined)
 
-        # Native mining at the 5 BPS profile until A's first coinbase outputs mature.
+        # Native mining on the three-node network: measure the accepted rate over a fixed window.
         self.start_miner(keys["a"])
-        first = self.info("seed")
-        t0 = time.time()
         maturity = json.loads(self.profile.read_text()).get("blockrate", {}).get("coinbase_maturity")
-        mature = self.wait_until(
-            lambda: (b := self.balance("node-c", keys["a"]))["mature_kazmi"] > 0 and b, 900, "a mature coinbase for A")
-        mid = self.info("seed")
-        elapsed = time.time() - t0
-        rate = {
-            "seconds": round(elapsed, 2),
-            "daa_delta": mid["virtual_daa_score"] - first["virtual_daa_score"],
-            "block_delta": mid["block_count"] - first["block_count"],
-            "daa_per_second": round((mid["virtual_daa_score"] - first["virtual_daa_score"]) / elapsed, 3),
-            "blocks_per_second": round((mid["block_count"] - first["block_count"]) / elapsed, 3),
-            "difficulty": mid["difficulty"],
-        }
-        self.record("06_native_mining_and_maturity", maturity is not None and mature["mature_kazmi"] > 0,
-                    coinbase_maturity_daa=maturity, rate=rate, balance_a_node_c=mature)
+        rate = self.measure_rate("node-c", 120)
+        mature = self.balance("node-c", keys["a"])
+        self.record("06_native_mining_near_5_bps", maturity == 500 and mature["mature_kazmi"] > 0
+                    and 3.5 <= rate["daa_per_second"] <= 7.0, coinbase_maturity_daa=maturity, rate=rate,
+                    balance_a_node_c=mature)
 
         # Spend A -> B through node C (not the mining node), then settle on all three nodes.
         before_a = self.balance("seed", keys["a"])
@@ -248,6 +309,25 @@ class Acceptance:
         self.record("10_wallet_error_handling", after_errors["total_kazmi"] == 100 * 10**8
                     and "immature" in errors["immature_coinbase"]["message"], errors=errors)
 
+        # The same coinbase becomes spendable once the chain's coinbase maturity has passed.
+        immature = self.balance("seed", keys["c"])
+        self.start_miner(keys["a"])
+        matured = self.wait_until(lambda: (b := self.balance("node-c", keys["c"]))["mature_kazmi"] > 0 and b, 600,
+                                  "C's coinbase to mature")
+        spend_c = self.wallet_call("send", "--rpc", rpc_c, "--key", str(self.evidence / "key-c.json"), "--to", keys["b"],
+                                   "--amount", "1", "--profile", str(self.profile))
+        settled_c = self.wallet_call("wait", "--rpc", f"127.0.0.1:{self.nodes['seed']['rpc']}", "--txid", spend_c["txid"],
+                                     "--address", keys["b"], "--confirmations", "10", "--timeout-secs", "180")
+        oldest = min(i["block_daa_score"] for i in spend_c["inputs"])
+        self.record("10b_coinbase_spendable_after_maturity",
+                    spend_c["virtual_daa_score"] - oldest >= 500 and settled_c["amount_kazmi"] == 10**8,
+                    immature=immature, matured=matured, send=spend_c, settled=settled_c)
+        expected_b = 101 * 10**8
+
+        if self.desktop_wallet:
+            self.desktop_wallet_interop(keys, expected_b)
+            expected_b = self.expected_b
+
         # Restart: clean stop of node C, hard kill of node B, both while the network keeps mining.
         before = self.info("node-c")
         self.stop("node-c")
@@ -261,7 +341,7 @@ class Acceptance:
         self.stop("miner")
         recovered = self.converged(["seed", "node-b", "node-c"], timeout=180)
         after = {name: self.balance(name, keys["b"]) for name in self.nodes}
-        self.record("11_restart_and_resync", all(b["total_kazmi"] == 100 * 10**8 for b in after.values())
+        self.record("11_restart_and_resync", all(b["total_kazmi"] == expected_b for b in after.values())
                     and recovered["node-c"]["virtual_daa_score"] > before["virtual_daa_score"],
                     node_c_before=before, hard_kill_returncode=killed_rc, recovered=recovered, balances_b=after)
 
@@ -276,9 +356,12 @@ def main():
     parser.add_argument("package", type=Path)
     parser.add_argument("evidence", type=Path)
     parser.add_argument("--port-base", type=int, default=19400)
-    parser.add_argument("--mining-seconds", type=int, default=0)
+    parser.add_argument("--desktop-wallet-cli", type=Path,
+                        help="headless CLI of the desktop wallet (wallet PR #37); adds interoperability step 09b")
+    parser.add_argument("--warmup-timeout", type=int, default=3600,
+                        help="seconds allowed for difficulty to converge near 5 BPS during the peerless bootstrap")
     args = parser.parse_args()
-    run = Acceptance(args.package, args.evidence, args.port_base, args.mining_seconds)
+    run = Acceptance(args.package, args.evidence, args.port_base, args.desktop_wallet_cli, args.warmup_timeout)
     try:
         run.run()
     finally:
