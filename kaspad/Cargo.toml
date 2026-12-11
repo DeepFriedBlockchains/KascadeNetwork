@@ -79,6 +79,10 @@ serde_with = "3.7.0"
 zkas-walletd = { path = "../zkas-walletd", optional = true }
 
 [features]
+# Provisional KASCADE-native network identity `kcade-<net>` (p2p handshake
+# name + datadir), isolated fresh profiles only. Independent of the address
+# prefix feature `kaspa-addresses/kascade-address-identity`.
+kascade-network-identity = ["kaspa-consensus-core/kascade-network-identity"]
 default = ["wallet-api"]
 wallet-api = ["dep:zkas-walletd"]
 heap = ["dhat", "kaspa-alloc/heap"]
