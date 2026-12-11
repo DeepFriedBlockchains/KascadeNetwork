@@ -21,6 +21,7 @@ use crate::{
     model::stores::ghostdag::GhostdagStoreReader,
     processes::{
         emission_candidate::cumulative_kazmi,
+        incremental_issuance_state::{ISSUANCE_STATE_FIELD_SIZE, IncrementalIssuanceState, parse_state_field},
         krn::{self, Clock, KrnEvent, KrnParams, KrnRewardState, Outpoint},
         krn_integration::{self, ChainKrnState, KrnChainStates, placeholder_seed},
         reward_accounting::{BlueRewardSlot, mergeset_blue_slots},
@@ -141,21 +142,25 @@ struct KrnDag {
 impl KrnDag {
     /// `tag` keeps the developer destination unique per test, which keys the provider.
     fn new(tag: u8) -> Self {
+        Self::new_with(tag, |builder| builder)
+    }
+
+    /// As [`Self::new`], with extra node configuration (for example the H-2 V2 rule).
+    fn new_with(tag: u8, configure: impl FnOnce(ConfigBuilder) -> ConfigBuilder) -> Self {
         let developer = script(tag);
         let community = script(tag ^ 0x0f);
         let states = Arc::new(RwLock::new(KrnChainStates::default()));
         krn_integration::register_provider(developer.clone(), krn_integration::provider(states.clone()));
-        let config: Config = ConfigBuilder::new(SIMNET_PARAMS.clone())
-            .edit_consensus_params(|params| {
-                params.blockrate.ghostdag_k = K;
-                params.finite_emission = FiniteEmissionParams {
-                    activation_daa_score: Some(0),
-                    developer_destination: Some(developer.clone()),
-                    community_destination: Some(community.clone()),
-                    slot_rule: RewardSlotRule::MergesetBlueOrdinal { base_blue_score: 0 },
-                };
-            })
-            .build();
+        let config: Config = configure(ConfigBuilder::new(SIMNET_PARAMS.clone()).edit_consensus_params(|params| {
+            params.blockrate.ghostdag_k = K;
+            params.finite_emission = FiniteEmissionParams {
+                activation_daa_score: Some(0),
+                developer_destination: Some(developer.clone()),
+                community_destination: Some(community.clone()),
+                slot_rule: RewardSlotRule::MergesetBlueOrdinal { base_blue_score: 0 },
+            };
+        }))
+        .build();
         let tc = TestConsensus::new(&config);
         let genesis = tc.params().genesis.hash;
         states.write().unwrap().insert(genesis, ChainKrnState::initial(krn_params()));
@@ -427,4 +432,78 @@ async fn krn_integration_real_dag_bootstrap_boundary_lottery_offline_and_reorg()
     assert_eq!(dag.tc.get_sink(), y_tip, "the forged block never becomes the sink");
 
     dag.tc.shutdown(workers);
+}
+
+/// H-2 V2 compatibility (owner decision H-2 V2, 2026-12-10, with the KRN decisions of
+/// 2026-12-11): with the mandatory incremental issuance-state rule on, every chain block of a
+/// gated ordinal chain that pays developer, KRN and community shares carries and passes the
+/// V2 commitment, and the authenticated state mints exactly the 29B schedule prefix, defers
+/// nothing and pays everything it mints, across the Bootstrap boundary, a wide merge, a
+/// KCF branch and a reorg.
+#[tokio::test]
+async fn krn_integration_h2_v2_issuance_state_matches_ordinal_krn_rewards() {
+    let mut dag = KrnDag::new_with(0xd9, |builder| builder.enable_simnet_issuance_v2_rule());
+    let workers = dag.tc.init();
+    assert!(dag.tc.simnet_issuance_v2_active(), "the H-2 V2 rule is active on this Simnet copy");
+    let (a, b) = (TestKrn(1), TestKrn(2));
+    let krns = [&a, &b];
+    let genesis = dag.tc.params().genesis.hash;
+    let both_heartbeats = || vec![TestKrn(1).heartbeat(), TestKrn(2).heartbeat()];
+
+    let b1 = dag.add(vec![genesis], vec![]).await;
+    let b2 = dag.add(vec![b1], vec![a.register(), b.register()]).await;
+    let tip = dag.chain(b2, 1_493, both_heartbeats).await;
+    let mut layer = vec![];
+    for _ in 0..10 {
+        layer.push(dag.add(vec![tip], both_heartbeats()).await);
+    }
+    let merge = dag.add(layer, both_heartbeats()).await;
+    let standard_tip = dag.chain(merge, 30, both_heartbeats).await;
+    check_issuance_states(&dag, &krns, "standard");
+
+    let unbond = dag.add(vec![standard_tip], vec![a.unbond(), b.unbond()]).await;
+    let x_tip = dag.chain(unbond, 10, Vec::new).await;
+    assert_eq!(dag.tc.get_sink(), x_tip);
+    assert!(dag.records[&x_tip].reward == KrnRewardState::AllOffline);
+    let (_, _, kcf_x) = check_issuance_states(&dag, &krns, "branch X (KCF)");
+    assert!(kcf_x > 0);
+
+    let y_tip = dag.chain(standard_tip, 14, both_heartbeats).await;
+    assert_eq!(dag.tc.get_sink(), y_tip, "branch Y is the new selected chain");
+    let (_, krn_y, kcf_y) = check_issuance_states(&dag, &krns, "branch Y after reorg");
+    assert_eq!(kcf_y, 0);
+    assert!(krn_y > 0);
+
+    dag.tc.shutdown(workers);
+}
+
+/// Every chain block: UTXO-valid, its coinbase opens with the selected parent's V2 commitment,
+/// and its own authenticated state equals the schedule prefix it settles, fully paid. Also
+/// checks the KRN rules per block and exact per-destination conservation.
+fn check_issuance_states(dag: &KrnDag, krns: &[&TestKrn], label: &str) -> (u128, u128, u128) {
+    let store = dag.tc.ghostdag_store();
+    for block in dag.selected_chain() {
+        assert_eq!(dag.tc.block_status(block), BlockStatus::StatusUTXOValid, "{label}: chain block valid");
+        dag.check_block(block, krns);
+        let state: IncrementalIssuanceState =
+            bincode::deserialize(&dag.tc.get_simnet_issuance_v2_state(block).expect("V2 state for every chain block")).unwrap();
+        let parent = store.get_selected_parent(block).unwrap();
+        let blue_score = store.get_blue_score(block).unwrap();
+        let settled = dag.records[&block].settled_unit;
+        assert_eq!(settled, blue_score - 1, "{label}: a chain block settles every unit below its blue score");
+        assert_eq!(state.tip, block);
+        assert_eq!(state.minted, cumulative_kazmi(settled), "{label}: authenticated minted = 29B schedule prefix");
+        assert_eq!(state.paid, state.minted, "{label}: every minted unit is paid (dev, KRN, KCF and miners)");
+        assert_eq!(state.deferred, 0, "{label}: the finite path defers nothing");
+        let payload = &dag.records[&block].coinbase.payload;
+        let parent_state: Option<IncrementalIssuanceState> =
+            dag.tc.get_simnet_issuance_v2_state(parent).map(|bytes| bincode::deserialize(&bytes).unwrap());
+        if let Some(parent_state) = parent_state {
+            let field = payload
+                .windows(ISSUANCE_STATE_FIELD_SIZE)
+                .any(|w| parse_state_field(w).is_ok_and(|digest| digest == parent_state.commitment()));
+            assert!(field, "{label}: coinbase carries the selected parent's V2 commitment");
+        }
+    }
+    dag.check_chain_conservation(krns)
 }
