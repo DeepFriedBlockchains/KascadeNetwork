@@ -82,8 +82,9 @@ class Registry:
         self.now, self.pmt, self.seq, self.krns = 0, 0, 0, {}
 
     def clock(self, t, pmt):
-        if t < self.now or pmt < self.pmt:
+        if t < self.now:
             raise ValueError("OutOfOrder")
+        pmt = max(pmt, self.pmt)  # grace clock = running max of consensus PMT
         for k in self.krns.values():
             k.run_until(t, pmt)
         self.now, self.pmt = t, pmt
@@ -170,6 +171,8 @@ def schedule(rng, nkrn, nblocks):
         t += dt
         # PMT runs at a random 0x..4x of the nominal 200 ms/DAA, with exact-grace edges.
         pmt += rng.choice([dt * 200, dt * 100, dt * 400, dt * 800, 0, GRACE_PMT_MS, GRACE_PMT_MS + 1, rng.randrange(GRACE_PMT_MS)])
+        if rng.random() < 0.05:  # consensus PMT can dip; the model clamps to the running max
+            pmt = max(0, pmt - rng.randrange(70_000))
         evs = []
         for _ in range(rng.randrange(5)):
             n = rng.randrange(nkrn)

@@ -191,11 +191,6 @@ impl KrnRecord {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum KrnError {
-    /// The block's past median time is lower than the registry's PMT clock.
-    PmtOutOfOrder {
-        now: u64,
-        event: u64,
-    },
     /// The event's DAA score is lower than the registry clock.
     OutOfOrder {
         now: u64,
@@ -305,13 +300,18 @@ impl KrnRegistry {
     /// against the clock's past median time; it is meant to be advanced once per block, and
     /// when a qualification deadline and a grace lapse both fall inside one step the lapse
     /// wins (the end state equals per-block stepping).
+    ///
+    /// Consensus PMT is **not** monotone along a chain: it is the average of the 11 central
+    /// sampled timestamps, and a high sample leaving the window can lower it
+    /// (`tools/krn-model/pmt_manipulation.py` observes drops of up to ~65 s with timestamp
+    /// manipulation). The KRN grace clock is therefore the running maximum of PMT along the
+    /// chain: a lower block PMT is clamped, never rejected, so a valid chain never stalls the
+    /// registry and a PMT dip cannot extend or shorten grace.
     pub fn advance_at(&mut self, clock: Clock) -> Result<(), KrnError> {
         if clock.daa < self.now {
             return Err(KrnError::OutOfOrder { now: self.now, event: clock.daa });
         }
-        if clock.pmt_ms < self.now_pmt {
-            return Err(KrnError::PmtOutOfOrder { now: self.now_pmt, event: clock.pmt_ms });
-        }
+        let clock = Clock { daa: clock.daa, pmt_ms: clock.pmt_ms.max(self.now_pmt) };
         let p = self.params;
         for r in self.records.values_mut() {
             Self::advance_record(&p, r, clock);
@@ -437,6 +437,7 @@ impl KrnRegistry {
     pub fn heartbeat_at(&mut self, clock: Clock, id: &KrnId, service_key: &[u8; 32]) -> Result<(), KrnError> {
         self.advance_at(clock)?;
         let daa = clock.daa;
+        let pmt = self.now_pmt; // clamped grace clock
         let seq = self.next_queue_seq;
         let r = self.records.get_mut(id).ok_or(KrnError::UnknownKrn)?;
         if &r.service_key != service_key {
@@ -459,7 +460,7 @@ impl KrnRegistry {
             }
         }
         r.last_heartbeat = Some(daa);
-        r.last_heartbeat_pmt = Some(clock.pmt_ms);
+        r.last_heartbeat_pmt = Some(pmt);
         if new_seq {
             self.next_queue_seq += 1;
         }
@@ -1979,18 +1980,72 @@ mod tests {
     }
 
     #[test]
-    fn krn_pmt_out_of_order_is_rejected_without_state_change() {
+    fn krn_pmt_regression_is_clamped_not_rejected() {
+        // Consensus PMT can dip (a high sample leaves the window). The grace clock is the
+        // running maximum: the block is accepted, the heartbeat counts, and the dip neither
+        // extends nor shortens grace.
         let mut r = KrnRegistry::new(P);
         let id = reg(&mut r, 0, 1);
         r.heartbeat_at(Clock { daa: 24 * H, pmt_ms: 5_000_000 }, &id, &key(1)).unwrap();
-        let before = r.clone();
-        assert_eq!(
-            r.heartbeat_at(Clock { daa: 24 * H + 10, pmt_ms: 4_999_999 }, &id, &key(1)),
-            Err(KrnError::PmtOutOfOrder { now: 5_000_000, event: 4_999_999 })
-        );
-        assert_eq!(r, before);
-        // Equal PMT in a later block is fine (PMT may stall).
-        r.heartbeat_at(Clock { daa: 24 * H + 10, pmt_ms: 5_000_000 }, &id, &key(1)).unwrap();
+        r.heartbeat_at(Clock { daa: 24 * H + 10, pmt_ms: 4_935_000 }, &id, &key(1)).unwrap();
+        assert_eq!(r.now_pmt(), 5_000_000);
+        assert_eq!(r.get(&id).unwrap().last_heartbeat_pmt, Some(5_000_000), "dip does not move grace back");
+        // Lapse is measured from the clamped heartbeat PMT, exactly at grace + 1 ms.
+        r.advance_at(Clock { daa: 24 * H + 20, pmt_ms: 5_000_000 + P.grace_pmt_ms }).unwrap();
+        assert_eq!(state(&r, &id), KrnState::Qualifying { streak_start: Some(24 * H) });
+        // Another dip below the clamp changes nothing.
+        r.advance_at(Clock { daa: 24 * H + 30, pmt_ms: 1 }).unwrap();
+        assert_eq!(state(&r, &id), KrnState::Qualifying { streak_start: Some(24 * H) });
+        r.advance_at(Clock { daa: 24 * H + 40, pmt_ms: 5_000_000 + P.grace_pmt_ms + 1 }).unwrap();
+        assert_eq!(state(&r, &id), KrnState::Qualifying { streak_start: None });
+        r.check_invariants().unwrap();
+    }
+
+    #[test]
+    fn krn_pmt_stall_keeps_grace_but_daa_abandonment_still_runs() {
+        // PMT frozen (e.g. majority timestamp manipulation) while DAA advances 30 days:
+        // a qualified KRN that stopped heartbeating stays qualified (grace never elapses in
+        // PMT). This is the documented cost of a PMT grace under a timestamp-controlling
+        // majority. A KRN that never heartbeated is still abandoned on the DAA clock.
+        let mut r = KrnRegistry::new(P);
+        let a = reg(&mut r, 0, 1);
+        let b = reg(&mut r, 0, 2);
+        let mut t = 24 * H;
+        while t <= 24 * H + 72 * H {
+            r.heartbeat_at(Clock::nominal(t), &a, &key(1)).unwrap();
+            t += P.verification_interval;
+        }
+        let frozen = r.now_pmt();
+        r.advance_at(Clock { daa: t + 30 * 24 * H, pmt_ms: frozen }).unwrap();
+        assert!(matches!(state(&r, &a), KrnState::Qualified { .. }));
+        assert_eq!(state(&r, &b), KrnState::Abandoned);
+        // As soon as PMT moves past grace, the stale KRN lapses and (DAA) abandonment follows.
+        r.advance_at(Clock { daa: t + 30 * 24 * H + 1, pmt_ms: frozen + P.grace_pmt_ms + 1 }).unwrap();
+        assert_eq!(state(&r, &a), KrnState::Abandoned);
+    }
+
+    #[test]
+    fn krn_pmt_reorg_and_restart_restore_grace_clock() {
+        // Fork with two branches that disagree only in PMT: the restored fork state plus
+        // branch B equals a fresh replay of B, including the clamped PMT clock.
+        let mut base = KrnRegistry::new(P);
+        let id = reg(&mut base, 0, 1);
+        base.heartbeat_at(Clock { daa: 24 * H, pmt_ms: 90_000_000 }, &id, &key(1)).unwrap();
+        let fork = base.encode();
+        let branch = |pmt_step: u64| {
+            let mut r = KrnRegistry::decode(P, &fork).unwrap();
+            for i in 1..=4u64 {
+                r.advance_at(Clock { daa: 24 * H + i * 5_000, pmt_ms: 90_000_000 + i * pmt_step }).unwrap();
+            }
+            r
+        };
+        let a = branch(1_000_000); // 4,000 s of PMT: lapse
+        let b = branch(800_000); // 3,200 s of PMT: still within grace
+        assert_eq!(state(&a, &id), KrnState::Qualifying { streak_start: None });
+        assert_eq!(state(&b, &id), KrnState::Qualifying { streak_start: Some(24 * H) });
+        let restarted = KrnRegistry::decode(P, &b.encode()).unwrap();
+        assert_eq!(restarted, b);
+        assert_eq!(restarted.now_pmt(), 90_000_000 + 4 * 800_000);
     }
 
     #[test]
