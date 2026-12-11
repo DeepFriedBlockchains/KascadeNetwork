@@ -47,3 +47,31 @@ qualification, so about 96 h), which the model implemented before this decision.
 - Differential test `tools/krn-model/krn_diff.py` (independent Python model updated to the
   same rule): 203 schedules, 121,503 blocks, identical per-block state, including records that
   are activating with a running streak.
+
+## Isolated dual-clock grace amendment (2026-12-11)
+
+The owner subsequently directed isolated private Simnet development to require **both**
+the PMT gap and the DAA-score gap to exceed their respective one-hour thresholds before
+a heartbeat lapse. This supersedes the PMT-only grace sentence above for this isolated
+candidate; it does not activate a consensus rule. The DAA threshold comes from the
+selected profile (18,000 at 5 BPS), not a hard-coded network-wide constant. PMT remains
+a running maximum along the selected chain to handle PMT regressions.
+
+Implementation branch: `codex/krn-dual-clock-private-simnet-20261211`, based on
+`096a512c113d8bd7051c96780e25ccd65c4593c7`. The reference model and independent
+Python differential model were changed together. The model registry encoding was bumped
+from version 2 to 3 so snapshots made under the prior rule cannot silently decode under
+the new semantics. Boundary tests cover slow-chain PMT-only excess and exact DAA grace.
+
+Validation: source inspection only. Rust and Python executables are unavailable in the
+current local environment, and no checks ran on the branch at this handoff. The next
+assignment is to run the focused `krn.rs` Rust test binary and the independent
+`krn_diff.py` comparison in a trusted checkout, then inspect any failures before
+integrating with the native Simnet candidate. Preserve the previously green results for
+the unchanged base commit; they do not qualify this branch.
+
+Unresolved owner contracts remain: registration encoding and reward script version,
+service-key authorization, actual collateral locking and non-slashing unbond behavior,
+lottery seed and manipulation policy, deterministic event order, invalid event effect,
+pruned-state authentication, and reward-accounting residuals. No implementation in this
+branch resolves those decisions.
