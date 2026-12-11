@@ -72,3 +72,23 @@ node scripts/identity/kcade_network_identity_check.mjs <kcade-kaspad> <zkas-kasp
 cargo test -p kaspa-consensus-core --lib [--features kascade-network-identity]
 cargo test -p kaspad --lib --features kascade-network-identity network_identity
 ```
+
+## 7. Integration into the private Simnet MVP (#184), 2026-12-11
+Owner decision, 2026-12-11: adopt `kcade-<net>` for newly initialised networks, isolated only, with no automatic migration. Final public activation is still separately gated.
+
+**Integration branch:** `claude/kcade-netid-into-184`. It is #184 head `35fbd41` with #181 (`6fff0ee`) merged in, and the merge had no conflicts. #184 already contained the address-prefix commits.
+* The MVP workflow `FEATURES` and the package provenance now use `kaspa-addresses/kascade-address-identity,kaspa-consensus-core/kascade-network-identity`.
+* Spell the feature through `kaspa-consensus-core`, not `kaspad/`, because `cargo test -p rothschild` cannot resolve `kaspad/…`.
+
+**Results on the combined build:**
+* `kaspad`, `zkas-miner` and `kcade-simnet-testwallet` build with `--locked --release`.
+* The test wallet's unit tests pass 3/3.
+* `kcade_network_identity_check.mjs` passes 11/11 against the default `9584e1c` ZKAS build. Results: `evidence/kcade-network-identity-2026-12-11-mvp184-integration.json`.
+
+**RPC identity:**
+* gRPC `network_name` reports `kcade-simnet`.
+* wRPC `getServerInfo.networkId` stays `simnet`, so it does not distinguish the two identities. The test wallet only checks the network *type*, which is still correct, but it cannot tell a ZKAS node from a KASCADE node over wRPC. Genesis pinning or a full identity field is needed for that (open item).
+
+**Not run here:** the full 13-step `mvp_acceptance.py`, which takes about 45 minutes because of the difficulty warm-up. The MVP thread should run it on this branch.
+
+**Unique genesis** is a separate owner decision (dedicated Simnet genesis). Until it lands, P2P separation relies on the handshake name only (§4).
