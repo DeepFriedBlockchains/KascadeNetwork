@@ -1,5 +1,7 @@
 name: Release perf smoke
 
+# Raw performance logs remain on the runner; do not upload them to public artifacts.
+
 # Release-build native signed throughput smoke test. Gated: it runs only on a
 # pull request carrying the `perf-smoke` label (or by manual dispatch once this
 # file is on the default branch). It never runs as part of the normal Tests
@@ -78,10 +80,4 @@ jobs:
           cat "$out/window.txt" "$out/process.txt" >> "$GITHUB_STEP_SUMMARY"
           (cd "$out" && sha256sum driver.log summary.txt window.txt process.txt host.txt > SHA256SUMS)
 
-      - name: Preserve perf smoke evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: perf-smoke-1000-release
-          path: ${{ runner.temp }}/perf-smoke-1000
-          if-no-files-found: warn
+
