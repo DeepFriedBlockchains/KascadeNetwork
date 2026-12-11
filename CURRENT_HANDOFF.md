@@ -8,8 +8,8 @@ Branch `claude/project-thread-n1wnsu` (base: #165 branch `10acd5a` = #165 + #170
 - Package: `python3 scripts/phase6-simnet/package_mvp.py target/release OUT.tar.gz|OUT.zip` (reproducible; SHA256SUMS, provenance, EFFECTIVE-PROFILE.json: genesis `f2957153…`, 200 ms, maturity 500).
 - Acceptance: `python3 mvp_acceptance.py PACKAGE_DIR EVIDENCE_DIR [--desktop-wallet-cli PATH]` (3 processes, warm-up to ~5 BPS, A→B spend via non-mining node, settlement on all nodes, errors, maturity transition, clean + hard restart). Guide: `docs/development/PHASE6_PRIVATE_SIMNET_MVP.md`.
 - CI: `.github/workflows/phase6-private-simnet-mvp.yaml` (Linux, Linux netem 25 ms/2% loss, Windows x64), gated to this branch.
-- Local evidence (4-core VM, release): wallet unit tests 3/3; first acceptance 11/11 (before warm-up gate).
-- Finding: fresh chain starts at difficulty 1 (~284 blocks/s with one CPU thread); ~8 blocks/s after 22 min. Warm-up gate added.
+- Local evidence (4-core VM, release): wallet unit tests 3/3; run 2 passed all 13 steps in 2,281 s: 5.583 blocks/s on 3 nodes after a 33-min difficulty warm-up, A→B settlement on all nodes, desktop wallet CLI (wallet PR #37) interop, errors, maturity transition, clean + SIGKILL resync. Details: `docs/development/PHASE6_PRIVATE_SIMNET_MVP_RESULTS_2026-12-11.md`.
+- Fixed `a3d63e5`: Windows MSVC LNK2019 (unused cdylib crate type on kaspad / kaspa-wrpc-server pulled risc0 guest symbol).
 - Next: CI results (Linux/netem/Windows), local warm-up run with desktop wallet interop (wallet PR #37 CLI), `kcade-<net>` network id from the identity thread, physical Windows desktop run.
 
 
