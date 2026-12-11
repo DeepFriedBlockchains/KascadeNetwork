@@ -45,13 +45,24 @@ cargo test -p kaspa-consensus --lib simnet_issuance     # V1 + V2 focused
 cargo test -p kaspa-consensus --lib                     # full: expect 238 passed, 2 ignored
 ```
 
+## Status update 2026-12-11 ~01:00 UTC (restart directive, section 4B)
+#178 head **`e07342c`** (stacked: `93453af` pruning, `7928294` reviewer's V2 review cherry-picked, `7ff0671` V2R fixes, `e07342c` P2P import). CI: `7ff0671` run 48628493050 **8/8 green**; `e07342c` CI pending at push time (read `gh api "repos/DeepFriedBlockchains/KascadeNetwork/actions/runs?head_sha=e07342c..."`). Patch backup: `/mnt/project-files/h2-v2/p2p-import/`.
+
+Done since the closeout:
+- **Pruning of issuance history:** the pruning processor deletes V2 states and records below the pruning point (V2 only; V1 keeps them). The startup audit never searches below the pruning point (V2R-3). Test `v2_prunes_history_below_the_pruning_point_and_survives_reorg_and_restart` (reorg right above the pruning point, a later pruning-point move, restart, conservation). Mutations caught (no deletion; no audit floor -> startup panic).
+- **Reviewer findings** (non-author review on `claude/project-thread-yj96zi`, doc `PHASE6_H2_V2_INDEPENDENT_REVIEW_2026-12-10.md`, re-review addendum `8106cf8` found no new defects): V2R-2/3/5/6 fixed and their tests un-ignored; V2R-1 made safe (an unsettleable sink makes the node refuse to start instead of overwriting the state); **re-deriving the sink record from block data is still open** (reviewer test `v2r1` stays ignored with that reason).
+- **V2R-4 closed: fresh pruned receiver over P2P.** New messages RequestPruningPointIssuanceState / PruningPointIssuanceState (proto fields 90/91). IBD imports the pruning point's state before marking the UTXO set stable; consensus accepts it only if it decodes strictly and equals the PoW-bound field in the pruning point's selected child. Daemon test `daemon_h2_v2_fresh_pruned_receiver_imports_authenticated_issuance_state` (feature `h2-simnet-issuance-v2-experiment`, **not run by CI**, which doesn't enable the feature): a fresh node rejects a flipped history root, a withheld state and trailing bytes, then syncs from the honest peer and follows new blocks. Passes locally in 31 s; with the IBD step disabled the receiver never syncs.
+- **Benchmark** `v2_long_chain_cost_benchmark` (ignored; manual). Debug build, 600 blocks with 2-block mergesets: V2 +15% per-block time; records+states peak 130 entries / 22.5 KB vs ~1,200 entries unpruned. A 10k-block `--release` run was cut off by an environment restart; not yet measured.
+
+Trust list (reviewer note 3, keep in the doc): once its predecessor is pruned, the pruning point's own state is authenticated only by (a) the startup audit against its child's field, or (b) for imported states, the import checks. Stock Simnet has the dev fee off, so the dev-accrual tie-break never discriminates there and any sink disagreement is a refused start (reviewer note 1). Because pruning-point IBD now works, "resync" is a working recovery (reviewer note 2 resolved by V2R-4).
+
 ## Next tasks (priority order)
-1. **Done:** #178 (`claude/project-thread-33p76s`) now at V2 `3bccd04`; CI run 48545837232 **all 8 jobs green** (13:17 UTC). Keep #178 draft.
-2. Merge the reviewer's pinned tests from `claude/project-thread-yj96zi` (`b65c9eb`) onto V2 and confirm the V2 mandatory-carriage test now passes un-ignored; R-1/R-2 tests apply to V1 only (keep them documented as V1 known defects).
-3. Real P2P fresh-pruned IBD: P2P message + IBD step that carries S(pruning point), daemon test with a forging/adversarial syncer; demonstrate the honest-majority limit on a genuinely fresh receiver.
-4. Prune states/records below the pruning point (V2 needs only parent + grandparent); audit side-branch states; bound audit/replay cost (DoS).
-5. Reorg across the pruning boundary, restart mid-import, DB recovery tests.
-6. **Independent review of V2 by an agent that did not author it** (owner requirement).
+1. Read CI for `e07342c`; fix any failure at root cause. Then run the daemon test in CI once (e.g. a workflow_dispatch or a focused CI step with `--features h2-simnet-issuance-v2-experiment`), since normal CI does not compile it.
+2. Re-derive an unusable sink record from local block data (closes V2R-1 fully; makes the refusal path rare).
+3. `--release` long-chain benchmark (10k+ blocks), plus a worst-case mergeset DoS measurement (`mergeset_size_limit` wide merges).
+4. Restart mid-import (kill between UTXO import and issuance import), and a receiver whose syncer serves a state for a *different* pruning point.
+5. Side-branch state audit; V2R-7 doc wording (the sink is not PoW-bound until its child exists).
+6. Independent re-review of `93453af..e07342c` (P2P import is new attack surface).
 
 ## Dependencies
 - Stacked on PR #175 (pruning-point issuance carrier). M-7 (PR #176) unique reward-slot ownership is a prerequisite for issuance under finite emission; H-2 authenticates whatever the coinbase manager attributes and does not itself enforce the 90/10 → 90/8/2 split (review finding R-6).
