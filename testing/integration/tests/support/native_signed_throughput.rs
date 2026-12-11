@@ -32,6 +32,18 @@ const MAX_IN_FLIGHT_OVERRIDE: usize = 1024;
 /// earlier waves are still being admitted. Unset or `0`/`false` keeps the
 /// closed-loop submitter used for all recorded closed-loop evidence.
 const OPEN_LOOP_ENV: &str = "KASCADE_SIMNET_THROUGHPUT_OPEN_LOOP";
+/// Opt-in override of the total spends offered, to lengthen the offer at the same
+/// per-wave rate (duration = spends / spends_per_wave x 400 ms). The block bound
+/// grows with it so the drain still fits. Unset keeps each workload's value.
+const SPENDS_ENV: &str = "KASCADE_SIMNET_THROUGHPUT_SPENDS";
+const MAX_SPENDS_OVERRIDE: usize = 200_000;
+
+fn spends_override() -> Option<usize> {
+    let value = std::env::var(SPENDS_ENV).ok()?;
+    let spends = value.trim().parse::<usize>().unwrap_or_else(|_| panic!("{SPENDS_ENV} must be a positive integer, got `{value}`"));
+    assert!((1..=MAX_SPENDS_OVERRIDE).contains(&spends), "{SPENDS_ENV}={spends} is outside 1..={MAX_SPENDS_OVERRIDE}");
+    Some(spends)
+}
 
 fn open_loop_override() -> bool {
     match std::env::var(OPEN_LOOP_ENV) {
@@ -619,6 +631,11 @@ async fn run_workload(mut workload: Workload) {
         workload.in_flight = in_flight;
     }
     let open_loop = open_loop_override();
+    if let Some(spends) = spends_override() {
+        // Keep the original blocks-per-spend headroom so the drain bound scales.
+        workload.blocks = workload.blocks.max((workload.blocks * spends).div_ceil(workload.spends));
+        workload.spends = spends;
+    }
     kaspa_alloc::init_allocator_with_default_settings();
     let temp = tempfile::tempdir().unwrap();
     let params = temp.path().join("native-signed-throughput.json");
