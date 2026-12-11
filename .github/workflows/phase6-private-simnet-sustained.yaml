@@ -1,0 +1,52 @@
+name: Private Simnet sustained 5 BPS
+
+# TEST ONLY. Manual dispatch. Builds the private Simnet MVP package on Linux, starts the three-node
+# owner network, waits for the difficulty warm-up gate, then measures blocks/s for the requested
+# minutes in 10-minute windows (scripts/phase6-simnet/sustained_rate.py). A hosted runner is one
+# virtual machine with three nodes on loopback: this is single-host evidence, not physical
+# multi-host qualification. Results are printed to the job log; no package artifact is uploaded.
+
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "Measurement minutes after warm-up"
+        type: number
+        default: 120
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  FEATURES: kaspa-addresses/kascade-address-identity
+
+jobs:
+  linux-sustained:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: arduino/setup-protoc@v3
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Build node, miner and test wallet
+        run: cargo build --locked --release -p kaspad -p kaspa-miner -p rothschild --bin kaspad --bin zkas-miner --bin kcade-simnet-testwallet --features "$FEATURES"
+      - name: Package
+        run: python3 scripts/phase6-simnet/package_mvp.py target/release "$RUNNER_TEMP/dist/kascade-private-simnet-mvp-linux-x64.tar.gz"
+      - name: Sustained rate
+        run: |
+          mkdir -p "$RUNNER_TEMP/run" && cd "$RUNNER_TEMP/run"
+          tar -xf "$RUNNER_TEMP/dist/kascade-private-simnet-mvp-linux-x64.tar.gz"
+          cd kascade-private-simnet-mvp && sha256sum -c SHA256SUMS
+          python3 sustained_rate.py . "$RUNNER_TEMP/evidence" --minutes "${{ inputs.minutes }}"
+      - name: Evidence tail
+        if: always()
+        run: |
+          tail -n 5 "$RUNNER_TEMP/evidence/sustained-samples.jsonl" || true
+          tail -n 80 "$RUNNER_TEMP/evidence/owner-run.log" || true

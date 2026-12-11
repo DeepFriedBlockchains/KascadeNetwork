@@ -35,6 +35,7 @@ ASSETS = {
     "lab.py": "scripts/phase6-simnet/lab.py",
     "mvp_acceptance.py": "scripts/phase6-simnet/mvp_acceptance.py",
     "owner.py": "scripts/phase6-simnet/owner.py",
+    "sustained_rate.py": "scripts/phase6-simnet/sustained_rate.py",
     "README.md": "docs/development/PHASE6_PRIVATE_SIMNET_MVP.md",
 }
 

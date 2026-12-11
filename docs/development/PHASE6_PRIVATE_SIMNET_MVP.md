@@ -84,6 +84,7 @@ Double-click these files in the extracted folder (each one runs `owner.py`; on L
 | `send-test-payment.cmd` | Pays 10 test KCADE from A to B through node C (not the mining node) and waits for 10 confirmations. Add `--amount 25` or `--direction b-to-a` from a terminal. |
 | `open-desktop-wallet.cmd` | Opens the desktop wallet from `desktop-wallet\` (when bundled) pointed at the seed's JSON wRPC port 18850 with coinbase maturity 500. |
 | `stop-network-hard.cmd` | Only if the network window was closed with its X button: force-stops what it left running. Nodes check and resync their databases on the next start. |
+| `qualify-5bps-two-hours.cmd` | Stop the network first. Starts the three nodes, waits for the warm-up gate, then measures blocks per second for 120 minutes in 10-minute windows (about three hours in all). Passes only if the overall rate is 4.5 to 5.5 blocks/s, every window is 4.0 to 6.0, DAA score tracks block count within 5 % and the three nodes agree. Writes `qualification-evidence\sustained-summary.json`. This is single-computer evidence, not multi-host qualification. |
 
 Ports: seed gRPC 19110, P2P 19111, JSON wRPC 18850; node B 19210/19211/19212; node C 19310/19311/19312.
 All loopback. Data: `owner-data\seed`, `owner-data\node-b`, `owner-data\node-c`; logs in `owner-data\logs\`.
