@@ -83,7 +83,7 @@ def main():
             f"package={NAME}",
             f"source_commit={run('git', 'rev-parse', 'HEAD').strip()}",
             f"cargo_lock_sha256={sha256(SOURCE / 'Cargo.lock')}",
-            "cargo_features=kaspa-addresses/kascade-address-identity,kaspad/kascade-network-identity",
+            "cargo_features=kaspa-addresses/kascade-address-identity,kaspa-consensus-core/kascade-network-identity",
             f"build_host={platform.system()} {platform.machine()}",
             run("rustc", "--version", "--verbose").strip(),
             run("cargo", "--version").strip(),

@@ -22,7 +22,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  FEATURES: kaspa-addresses/kascade-address-identity,kaspad/kascade-network-identity
+  FEATURES: kaspa-addresses/kascade-address-identity,kaspa-consensus-core/kascade-network-identity
 
 jobs:
   linux:
