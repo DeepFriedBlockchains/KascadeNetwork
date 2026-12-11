@@ -1152,7 +1152,9 @@ async fn run_rpc_admission_capacity(runtime_workers: usize) {
         let second_half_tps = (n - half) as f64 / last_admission.duration_since(mid).as_secs_f64();
         let latency = quantiles_us(samples.iter().map(|(_, s)| s.accepted.duration_since(s.started).as_micros()).collect());
         let cpu_cores = match (cpu_before, cpu_after) {
-            (Some((before, _)), Some((after, rss))) => format!("{:.3} rss_kb_end={rss}", (after - before) as f64 / ticks_per_second / wall.as_secs_f64()),
+            (Some((before, _)), Some((after, rss))) => {
+                format!("{:.3} rss_kb_end={rss}", (after - before) as f64 / ticks_per_second / wall.as_secs_f64())
+            }
             _ => "unavailable".to_string(),
         };
         let submitter_depth = mempool_len(&submitter_rpc).await;
