@@ -1,0 +1,89 @@
+[
+ {
+  "case": "three kcade-simnet nodes connect",
+  "pass": true,
+  "detail": {
+   "k1": 2,
+   "k2": 1,
+   "k3": 1
+  }
+ },
+ {
+  "case": "kcade nodes converge on sink and DAA after 20 mined blocks",
+  "pass": true,
+  "detail": {
+   "sink": [
+    "cd87b2c299f0",
+    "cd87b2c299f0",
+    "cd87b2c299f0"
+   ],
+   "daa": [
+    20,
+    20,
+    20
+   ]
+  }
+ },
+ {
+  "case": "kcade datadir is <appdir>/kcade-simnet with identity marker, no zkas-simnet dir",
+  "pass": true,
+  "detail": [
+   "kcade-simnet"
+  ]
+ },
+ {
+  "case": "zkas-simnet node dialling kcade node: no connection",
+  "pass": true,
+  "detail": {
+   "zPeers": 0
+  }
+ },
+ {
+  "case": "kcade node logs the network mismatch for the zkas peer",
+  "pass": true,
+  "detail": "Network mismatch logged"
+ },
+ {
+  "case": "kcade node dialling zkas node: no connection",
+  "pass": true,
+  "detail": {
+   "k4Peers": 0
+  }
+ },
+ {
+  "case": "zkas-network node mines (address prefix zkassim is independent of network name)",
+  "pass": true,
+  "detail": {
+   "zBlocks": 3
+  }
+ },
+ {
+  "case": "chains stay separate (zkas blocks never reach kcade nodes)",
+  "pass": true,
+  "detail": {
+   "zSink": "bb53d2853604",
+   "kSink": "cd87b2c299f0",
+   "k4Blocks": 0
+  }
+ },
+ {
+  "case": "restarted kcade node keeps its data and resyncs to the tip",
+  "pass": true,
+  "detail": {
+   "before": 20,
+   "after": 25
+  }
+ },
+ {
+  "case": "copied zkas datadir in a kcade profile: node refuses to start, nothing migrated",
+  "pass": true,
+  "detail": "Refusing to start: /tmp/netid-reuse-c38Kl6/kcade-simnet/datadir contains a database that was not initialised under the 'kcade-simnet' network identity (no NETWORK_IDENTITY marker). Inherited chain data is never reused or migrated; start this experimental identity from an empty datadir."
+ },
+ {
+  "case": "inherited zkas-simnet dir beside a kcade profile is left untouched and unused",
+  "pass": true,
+  "detail": {
+   "blocks": 0
+  }
+ }
+]
