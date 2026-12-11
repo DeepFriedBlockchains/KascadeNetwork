@@ -7,7 +7,7 @@ per-file SHA256SUMS and build provenance. Archive ordering, timestamps and owner
 normalized, so identical inputs produce an identical archive.
 
 Usage: python3 package_mvp.py BUILD_DIR OUTPUT_ARCHIVE
-       (BUILD_DIR is a cargo release directory built with the kascade-address-identity feature)
+       (BUILD_DIR is a cargo release directory built with the kascade-address-identity and kascade-network-identity features)
 """
 
 import gzip
@@ -83,7 +83,7 @@ def main():
             f"package={NAME}",
             f"source_commit={run('git', 'rev-parse', 'HEAD').strip()}",
             f"cargo_lock_sha256={sha256(SOURCE / 'Cargo.lock')}",
-            "cargo_features=kaspa-addresses/kascade-address-identity",
+            "cargo_features=kaspa-addresses/kascade-address-identity,kaspad/kascade-network-identity",
             f"build_host={platform.system()} {platform.machine()}",
             run("rustc", "--version", "--verbose").strip(),
             run("cargo", "--version").strip(),
