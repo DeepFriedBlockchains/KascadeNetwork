@@ -59,6 +59,12 @@ Trust list (reviewer note 3, keep in the doc): once its predecessor is pruned, t
 ## Status update 2026-12-11 ~01:30 UTC
 #178 head **`6f47599`** (CI started on push; e07342c's run 48686295524 was superseded). Re-review `a861784` (non-author) of the P2P import: sound; new **V2R-8** (restart mid fresh-pruned IBD refused to start) **fixed** in `6f47599`, with the reviewer's test un-ignored plus an absent-state test. Issuance P2P messages (90/91) are now routed only when V2 is active on Simnet. Operator note: a syncer built before `e07342c` does not know message 90, so a V2 receiver's IBD with it fails and it tries another peer; run one build across the private Simnet.
 
+## Status update 2026-12-11 ~05:45 UTC
+#178 head **`86c02a7`** (CI started on push). `6f47599` CI run 48689637698 **8/8 green**. Non-author re-review of 6f47599 (`0a9eb0c`): no new defects; low residual: at the "sink == imported pruning point" restart, the present state is accepted without comparing it against a child body that may already be present.
+- `ee58994` ([skip ci]) added the release benchmark width parameter and the design-doc update, but **by mistake reverted the V2R-8 fix**; `86c02a7` restores it (code identical to 6f47599 except the benchmark). Read CI on 86c02a7 before building on it.
+- Release benchmark (manual, ignored test): width 2, 10,000 blocks +8.7%/block, records+states flat 130 entries / 22.5 KB; width 8 +2.6%; width 16 +0.4%. Raw: `/mnt/project-files/h2-v2/bench/release-bench-20261211.txt`. Design doc `docs/development/PHASE6_H2_V2_INCREMENTAL_STATE_2026-12-10.md` is current.
+- Still open: re-derive an unusable sink record from block data (V2R-1 full recovery); run the daemon test in CI (feature-gated, not compiled by CI); side-branch state audit; the low residual above.
+
 ## Next tasks (priority order)
 1. Read CI for `e07342c`; fix any failure at root cause. Then run the daemon test in CI once (e.g. a workflow_dispatch or a focused CI step with `--features h2-simnet-issuance-v2-experiment`), since normal CI does not compile it.
 2. Re-derive an unusable sink record from local block data (closes V2R-1 fully; makes the refusal path rare).
