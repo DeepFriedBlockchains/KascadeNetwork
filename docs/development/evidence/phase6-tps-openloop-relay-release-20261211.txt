@@ -291,3 +291,47 @@ phase6_native_signed_throughput_process available=true host_cpus=4 clock_ticks=1
 phase6_native_signed_throughput_summary blocks=51 submitted=10000 accepted=10000 settled=10000 rejected=0 fees=1651350000 measured_bps=4.963293 measured_submitted_tps=1029.187980 measured_accepted_tps=1028.659990 measured_inclusion_tps=992.118401 measured_fee_settlement_tps=973.704408 workload_start_to_last_inclusion_us=10079442 workload_start_to_last_fee_settlement_us=10270057 fee_settlement_us_p50_p95_max=Some([400283, 639424, 673968]) all_tip_observation_us=54826 tip=4796407f63ff93c0f20443fe0f73fdb4d49ab4610768c5b210c65985fed6f698
 phase6_native_signed_throughput_window window_blocks=51 empty_blocks=1 full_blocks_ge_99pct=25 window_us=10077030 window_bps=5.061015 nominal_offered_tps=1000.000 offered_tps=1029.443499 admission_tps=1028.915247 inclusion_tps=992.355842 fee_settlement_tps=973.933116 admission_us_p50_p95_p99_max=Some([5918, 16395, 21754, 24211]) inclusion_us_p50_p95_p99_max=Some([215009, 424011, 439987, 450358]) fee_settlement_us_p50_p95_p99_max=Some([400283, 639424, 656405, 673968]) compute_utilization_mean_p50_p95_max=Some([0.6376470588235292, 0.305688, 0.998364, 0.998364]) rejected=0 fee_conserved=true tx_relay_interval_ms=100 in_flight=32 offer_mode=closed_loop
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 279.78s
+
+## run=cl-1500-r100-30s
+commit=e70c7b16837c38a259e419a735ca4cc88c51bfe7
+env=KASCADE_SIMNET_THROUGHPUT_SPENDS=45000
+sha256=a59a86f4f0d8bd230a495740948ffc55e244c4f1837216b2172cd0cbe5176511
+exit=0
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 1213.24s
+phase6_native_signed_throughput_config tx_relay_interval_ms=100
+phase6_native_signed_throughput_offer offer_mode=closed_loop spends=45000 spends_per_wave=600 wave_interval_us=400000 nominal_offered_tps=1500.000 in_flight=32 fan_out=8 funding_coinbases=5625 block_bound=900 stop_when_drained=true
+phase6_native_signed_throughput_metrics stage=before node=miner p2p_tx=9650369 p2p_rx=1149554 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=976171008 shared_process_cpu=0.2815261
+phase6_native_signed_throughput_metrics stage=before node=submitter p2p_tx=574779 p2p_rx=4825179 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=981217280 shared_process_cpu=0.2859906
+phase6_native_signed_throughput_metrics stage=before node=follower p2p_tx=574775 p2p_rx=4825190 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=987774976 shared_process_cpu=0.29760653
+phase6_native_signed_throughput_disk stage=before node=miner logical_bytes=38035252
+phase6_native_signed_throughput_disk stage=before node=submitter logical_bytes=38007948
+phase6_native_signed_throughput_disk stage=before node=follower logical_bytes=38007865
+phase6_native_signed_throughput_process available=true host_cpus=4 clock_ticks=100 samples=121 sampled_us=30166408 cpu_cores_mean=1.860 cpu_cores_p50_p95_max=[1.830, 2.509, 2.669] rss_kb_start=1105908 rss_kb_end=1546560 rss_kb_peak=1548500 first_sample_offset_us=2877
+phase6_native_signed_throughput_backlog_summary node=miner samples=474 peak=605 final=292
+phase6_native_signed_throughput_mempool node=miner samples=474 sampled_peak=605 observed_spends=43361 propagation_us_p50_p95_max=Some([129175, 185858, 246767])
+phase6_native_signed_throughput_backlog_summary node=submitter samples=474 peak=756 final=292
+phase6_native_signed_throughput_mempool node=submitter samples=474 sampled_peak=756 observed_spends=44996 propagation_us_p50_p95_max=Some([48451, 85225, 114049])
+phase6_native_signed_throughput_backlog_summary node=follower samples=474 peak=599 final=292
+phase6_native_signed_throughput_mempool node=follower samples=474 sampled_peak=599 observed_spends=41701 propagation_us_p50_p95_max=Some([172061, 232362, 259143])
+phase6_native_signed_throughput_accounting offered=45000 included=45000 unsettled=0 blocks=151 block_bound=900
+phase6_native_signed_throughput_metrics stage=converged node=miner p2p_tx=33117660 p2p_rx=15400230 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=1477918720 shared_process_cpu=1.9419061
+phase6_native_signed_throughput_metrics stage=converged node=submitter p2p_tx=11787317 p2p_rx=12530321 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=1490141184 shared_process_cpu=1.965877
+phase6_native_signed_throughput_metrics stage=converged node=follower p2p_tx=3612913 p2p_rx=20587339 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=1512804352 shared_process_cpu=1.9679793
+phase6_native_signed_throughput_summary blocks=151 submitted=45000 accepted=45000 settled=45000 rejected=0 fees=7431075000 measured_bps=4.966762 measured_submitted_tps=1508.054336 measured_accepted_tps=1507.506939 measured_inclusion_tps=1489.664807 measured_fee_settlement_tps=1480.724956 workload_start_to_last_inclusion_us=30208137 workload_start_to_last_fee_settlement_us=30390519 fee_settlement_us_p50_p95_max=Some([489021, 681598, 1073318]) all_tip_observation_us=5662 tip=070be725801d6be3ad02c4c4c9dc636798aef51569eb3aac07230acf552e3967
+phase6_native_signed_throughput_window window_blocks=151 empty_blocks=1 full_blocks_ge_99pct=74 window_us=30205214 window_bps=4.999137 nominal_offered_tps=1500.000 offered_tps=1508.202074 admission_tps=1507.654569 inclusion_tps=1489.808964 fee_settlement_tps=1480.867388 admission_us_p50_p95_p99_max=Some([7540, 23591, 34947, 46773]) inclusion_us_p50_p95_p99_max=Some([286350, 477699, 504557, 869661]) fee_settlement_us_p50_p95_p99_max=Some([489021, 681598, 704656, 1073318]) compute_utilization_mean_p50_p95_max=Some([0.9691390728476812, 0.985356, 0.998364, 0.998364]) rejected=0 fee_conserved=true tx_relay_interval_ms=100 in_flight=32 offer_mode=closed_loop
+phase6_native_signed_throughput_disk stage=converged node=miner logical_bytes=77285816
+phase6_native_signed_throughput_disk stage=converged node=submitter logical_bytes=77237930
+phase6_native_signed_throughput_disk stage=converged node=follower logical_bytes=77238010
+phase6_native_signed_throughput_disk stage=stopped node=miner logical_bytes=77286350
+phase6_native_signed_throughput_disk stage=stopped node=submitter logical_bytes=77241884
+phase6_native_signed_throughput_disk stage=stopped node=follower logical_bytes=77238544
+time-v: User time (seconds): 96.71
+time-v: System time (seconds): 37.81
+time-v: Elapsed (wall clock) time (h:mm:ss or m:ss): 20:13.31
+time-v: Maximum resident set size (kbytes): 1797552
+# ol-2000-r100 per-block included (block order): [0, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 45]
+# ol-2000-r100 max compute=499182 max transient=326648
+# ol-1750-r100 per-block included (block order): [0, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 1]
+# ol-1750-r100 max compute=499182 max transient=326648
+# cl-1500-r100-30s per-block included (block order): [0, 307, 293, 307, 294, 307, 293, 307, 293, 307, 293, 307, 293, 307, 293, 298, 302, 307, 293, 307, 293, 307, 293, 307, 293, 295, 305, 307, 293, 307, 293, 287, 307, 307, 299, 307, 293, 307, 293, 307, 293, 307, 304, 286, 303, 307, 293, 307, 297, 307, 289, 307, 297, 307, 292, 307, 300, 307, 283, 307, 307, 307, 279, 307, 293, 307, 293, 307, 293, 307, 293, 307, 295, 307, 291, 307, 293, 307, 298, 307, 302, 307, 287, 307, 285, 307, 293, 307, 293, 307, 293, 307, 295, 307, 291, 307, 298, 307, 288, 307, 293, 307, 299, 307, 303, 307, 277, 307, 299, 307, 293, 307, 298, 307, 300, 307, 275, 307, 293, 307, 293, 307, 296, 307, 290, 307, 293, 307, 299, 307, 287, 307, 293, 307, 294, 307, 292, 307, 293, 307, 293, 307, 293, 307, 293, 307, 293, 307, 293, 307, 292]
+# cl-1500-r100-30s max compute=499182 max transient=326648

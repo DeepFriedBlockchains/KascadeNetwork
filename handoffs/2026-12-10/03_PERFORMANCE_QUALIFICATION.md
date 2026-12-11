@@ -103,3 +103,14 @@ Changing consensus mass limits, block rate, validation, emission/tokenomics; cha
   - The relay sweep at 1,500 included 1,486.9 TPS at 50 ms, 1,470.7 TPS at 100 ms (mean of 4, range 1,456–1,487), 1,457.8 TPS at 250 ms and 1,403.6 TPS at 500 ms.
   - Every run settled every spend and converged.
 - Still open: separate-host runs (blocked here: they need an external submitter client and the operator package on three machines), per-interval relay bandwidth, and offers of 30 s or longer.
+
+## Update 2026-12-11 ~06:00 UTC (owner campaign section 8)
+
+- `e70c7b1` adds `KASCADE_SIMNET_THROUGHPUT_SPENDS` (1..=200,000). It lengthens an offer and scales the block bound.
+- 30 s sustained run at 1,500 nominal: 45,000 spends, closed loop, release build, 4 vCPU container, 20:13 wall clock. All spends settled and the nodes converged. Offered 1,508.2, included 1,489.8 and fee-settled 1,480.9 TPS. Peak backlog 756.
+- Ceiling analysis: `docs/development/PHASE6_TPS_CEILING_ANALYSIS_2026-12-11.md`.
+  - Under overload, every interior block holds exactly 307 spends, at compute mass 499,182 of 500,000 (1,626 per spend).
+  - Steady-state capacity is 307 × ~5.0 BPS ≈ 1,535–1,538 TPS. The ~1,495 figure comes from the empty first block and the partial last block in a 10–13 s window.
+  - CPU, RAM, release RPC admission and loopback P2P bytes all had headroom.
+- Relay bytes do not depend on the interval: 12.3–12.6 MB were sent per 15,000 spends at 50–500 ms.
+- Next: separate-host run (external submitter client + three machines); real-network propagation; offers longer than 30 s. No consensus limit change is proposed.
