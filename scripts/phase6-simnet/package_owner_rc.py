@@ -94,7 +94,7 @@ def main():
             f"release_candidate={label}",
             "distribution=PRIVATE developer test only; not a public release",
             f"owner_scripts_commit={git('rev-parse', 'HEAD')}",
-            f"owner_scripts_tree={git('rev-parse', 'HEAD:' + str(OWNER.relative_to(SOURCE)))}",
+            f"owner_scripts_tree={git('rev-parse', 'HEAD:' + OWNER.relative_to(SOURCE).as_posix())}",
         ]
         if note:
             provenance.append(f"build_note={note}")
