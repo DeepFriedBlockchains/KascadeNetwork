@@ -271,8 +271,9 @@ impl CoinbaseManager {
         self
     }
 
-    /// Test-only: attach a settling-block KRN state provider (KRN registry integration tests).
-    #[cfg(test)]
+    /// Test-only: attach a settling-block KRN state provider (KRN registry integration tests and
+    /// the `krn-demo` binary; never a shipped build).
+    #[cfg(any(test, feature = "krn-demo"))]
     pub(crate) fn with_krn_settling_provider(mut self, provider: KrnStateProvider) -> Self {
         self.krn_settling_provider = Some(provider);
         self

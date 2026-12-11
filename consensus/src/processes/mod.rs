@@ -10,10 +10,12 @@ mod issuance_checkpoint_model;
 pub mod issuance_commitment_rule;
 // Experimental KRN reference model (#177/#182) and its settling-block bridge. Compiled for
 // tests only so CI exercises them; nothing in a shipped build references them.
-#[cfg(test)]
+// Also compiled for the `krn-demo` operator demonstration binary (never a shipped build).
+#[cfg(any(test, feature = "krn-demo"))]
 #[allow(dead_code)] // reference model: parts of its API (e.g. error variants) are only used by tools/krn-model
 pub(crate) mod krn;
-#[cfg(test)]
+#[cfg(any(test, feature = "krn-demo"))]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod krn_integration;
 pub mod parents_builder;
 pub mod past_median_time;

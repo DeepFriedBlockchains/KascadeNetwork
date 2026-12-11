@@ -139,9 +139,10 @@ impl ConsensusServices {
         // invalid configuration and must not start (fail closed).
         .with_finite_emission(params.finite_emission.clone())
         .expect("invalid finite-emission configuration");
-        // Test-only: a KRN integration test may register a settling-block provider for its own
-        // (test-only) finite-emission configuration. Shipped builds never compile this.
-        #[cfg(test)]
+        // Test-only: a KRN integration test (or the `krn-demo` binary) may register a
+        // settling-block provider for its own finite-emission configuration. Shipped builds never
+        // compile this.
+        #[cfg(any(test, feature = "krn-demo"))]
         let coinbase_manager = match crate::processes::krn_integration::registered_provider(&params.finite_emission) {
             Some(provider) => coinbase_manager.with_krn_settling_provider(provider),
             None => coinbase_manager,

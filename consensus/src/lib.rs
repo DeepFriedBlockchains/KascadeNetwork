@@ -53,6 +53,9 @@ pub mod config;
 pub mod consensus;
 pub mod constants;
 pub mod errors;
+/// KRN operator demonstration (feature `krn-demo`, never in shipped builds).
+#[cfg(any(test, feature = "krn-demo"))]
+pub mod krn_demo;
 pub mod model;
 pub mod params;
 pub mod pipeline;

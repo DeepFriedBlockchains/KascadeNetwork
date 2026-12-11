@@ -83,6 +83,14 @@ test-smt-pruning-diagnostics = ["kaspa-smt-store/test-smt-pruning-diagnostics"]
 # default so a validating node always verifies proofs; a build with the feature
 # off cannot verify bundles and therefore rejects every shielded transaction.
 shielded-circuit = ["kaspa-shielded-core/circuit"]
+# KRN operator demonstration on a private in-process Simnet (test only). Never enable it for
+# kaspad or any shipped binary: it compiles the test-only KRN bridge.
+krn-demo = []
+
+[[bin]]
+name = "kcade-krn-demo"
+path = "src/bin/kcade-krn-demo.rs"
+required-features = ["krn-demo"]
 
 [lints]
 workspace = true
