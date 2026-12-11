@@ -54,7 +54,8 @@ blocks already carry their own states.
 8. **KRN id hash.** Replace the FNV placeholder with a domain-separated cryptographic hash.
 9. **Intra-block order (DECISION).** The model sorts events canonically
    (register, heartbeat, unbond; then id). Consensus must fix one order.
-10. **Winner frequency (DECISION).** See `KRN_WINNER_FREQUENCY_DECISION_2026-12-11.md`.
+10. **Winner frequency (decided 2026-12-11).** One winner per settling block, as built.
+    KRN timing is also decided: see `KRN_TIMING_CLARIFICATION_2026-12-11.md`.
 11. **Activation.** Behind `FiniteEmissionParams` and a separate KRN activation, on an
     isolated network identity only. Shipped networks stay `DISABLED`.
 

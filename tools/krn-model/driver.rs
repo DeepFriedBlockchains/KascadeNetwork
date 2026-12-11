@@ -77,7 +77,9 @@ fn main() {
                 let mut recs: Vec<String> = Vec::new();
                 for r in reg.records() {
                     let st = match r.state {
-                        KrnState::Activating { until } => format!("act:{until}"),
+                        KrnState::Activating { until, streak_start } => {
+                            format!("act:{until}:{}", streak_start.map_or("-".to_string(), |s| s.to_string()))
+                        }
                         KrnState::Qualifying { streak_start: Some(s) } => format!("qs:{s}"),
                         KrnState::Qualifying { streak_start: None } => "qn".into(),
                         KrnState::Qualified { since } => format!("ok:{since}"),

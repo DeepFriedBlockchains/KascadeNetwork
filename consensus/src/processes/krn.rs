@@ -52,9 +52,12 @@ pub const DAA_PER_SECOND_5BPS: u64 = 5;
 /// All KRN durations, in DAA-score units.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KrnParams {
-    /// Registration-maturity window before qualification may start (24 h).
+    /// Registration-maturity window (24 h). Owner clarification 2026-12-11: it runs
+    /// concurrently with the uptime requirement, so heartbeats are accepted from registration
+    /// and a KRN qualifies once both have elapsed (earliest reward eligibility after 72 h).
     pub activation: u64,
-    /// Continuous verified service required to qualify (72 h).
+    /// Continuous verified service (uptime) required to qualify (72 h), counted from the first
+    /// heartbeat of the current streak, which may fall inside the activation window.
     pub qualification: u64,
     /// Expected heartbeat cadence (~30 min). Informational: the model does not enforce spacing.
     pub verification_interval: u64,
@@ -147,11 +150,14 @@ pub fn krn_id(outpoint: &Outpoint) -> KrnId {
 /// Lifecycle state of one KRN position. There is no slashing state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KrnState {
-    /// Registered; qualification may begin at `until`.
-    Activating { until: u64 },
+    /// Registered; activation completes at `until`. Heartbeats are accepted while activating
+    /// (owner clarification 2026-12-11: activation and uptime run concurrently) and
+    /// `streak_start` is the first heartbeat of the current continuous streak, if any.
+    Activating { until: u64, streak_start: Option<u64> },
     /// Activated; `streak_start` is the first heartbeat of the current continuous streak.
     Qualifying { streak_start: Option<u64> },
-    /// Completed 72 h continuous qualification at `since` and has not lapsed since.
+    /// Met both requirements at `since` (72 h uptime and 24 h activation) and has not lapsed
+    /// since.
     /// Eligible or waiting, depending on the 300 cap.
     Qualified { since: u64 },
     /// Offline for 24 continuous hours. A heartbeat restarts a 72 h qualification.
@@ -206,6 +212,8 @@ pub enum KrnError {
     ServiceKeyMismatch,
     /// A heartbeat at the same score as the previous accepted heartbeat.
     ReplayedHeartbeat,
+    /// Unused since 2026-12-11: heartbeats are accepted while activating (activation and
+    /// uptime run concurrently). Kept so error names stay stable for the differential driver.
     NotActivated,
     NotBonded,
     /// Selection input is not strictly ascending by id (duplicate ticket or non-canonical order).
@@ -331,9 +339,17 @@ impl KrnRegistry {
         let daa = clock.daa;
         loop {
             match r.state {
-                KrnState::Activating { until } if until <= daa => {
-                    r.state = KrnState::Qualifying { streak_start: None };
+                KrnState::Activating { until, streak_start } if until <= daa => {
+                    // The streak (if any) carries over; the Qualifying arm below judges lapse
+                    // and completion against the same clock.
+                    r.state = KrnState::Qualifying { streak_start };
                     r.activated_at = Some(until);
+                }
+                KrnState::Activating { until, streak_start: Some(_) } => {
+                    if Self::grace_exceeded(p, r, clock.pmt_ms) {
+                        r.state = KrnState::Activating { until, streak_start: None };
+                    }
+                    return;
                 }
                 KrnState::Qualifying { streak_start: Some(start) } => {
                     // Lapse: PMT gap since the last heartbeat exceeds grace. Ties go to the lapse.
@@ -341,7 +357,9 @@ impl KrnRegistry {
                     if Self::grace_exceeded(p, r, clock.pmt_ms) {
                         r.state = KrnState::Qualifying { streak_start: None };
                     } else if let Some(q) = qualified.filter(|&q| q <= daa) {
-                        r.state = KrnState::Qualified { since: q };
+                        // Both requirements: uptime complete and activation complete.
+                        let since = q.max(r.activated_at.expect("activated"));
+                        r.state = KrnState::Qualified { since };
                     } else {
                         return;
                     }
@@ -411,7 +429,7 @@ impl KrnRegistry {
                 collateral,
                 service_key,
                 reward_script,
-                state: KrnState::Activating { until },
+                state: KrnState::Activating { until, streak_start: None },
                 last_heartbeat: None,
                 last_heartbeat_pmt: None,
                 activated_at: None,
@@ -448,7 +466,8 @@ impl KrnRegistry {
         }
         let mut new_seq = false;
         match r.state {
-            KrnState::Activating { .. } => return Err(KrnError::NotActivated),
+            KrnState::Activating { until, streak_start: None } => r.state = KrnState::Activating { until, streak_start: Some(daa) },
+            KrnState::Activating { streak_start: Some(_), .. } => {}
             KrnState::Unbonding { .. } | KrnState::Released => return Err(KrnError::NotBonded),
             KrnState::Qualifying { streak_start: None } => r.state = KrnState::Qualifying { streak_start: Some(daa) },
             KrnState::Qualifying { streak_start: Some(_) } | KrnState::Qualified { .. } => {}
@@ -575,8 +594,9 @@ impl KrnRegistry {
                 return Err(bad("heartbeat score and heartbeat PMT disagree"));
             }
             match r.state {
-                KrnState::Activating { until } => {
-                    if until <= self.now || r.last_heartbeat.is_some() || r.activated_at.is_some() {
+                KrnState::Activating { until, streak_start } => {
+                    let streak_bad = streak_start.is_some_and(|s| s > self.now || r.last_heartbeat.is_none_or(|h| h < s));
+                    if until <= self.now || r.activated_at.is_some() || streak_bad {
                         return Err(bad("activating record is inconsistent"));
                     }
                 }
@@ -628,17 +648,19 @@ impl KrnRegistry {
             out.extend_from_slice(&r.service_key);
             out.extend_from_slice(&(r.reward_script.len() as u32).to_le_bytes());
             out.extend_from_slice(&r.reward_script);
-            let (tag, a): (u8, Option<u64>) = match r.state {
-                KrnState::Activating { until } => (0, Some(until)),
-                KrnState::Qualifying { streak_start } => (if streak_start.is_some() { 1 } else { 2 }, streak_start),
-                KrnState::Qualified { since } => (3, Some(since)),
-                KrnState::Abandoned => (4, None),
-                KrnState::Unbonding { release_at } => (5, Some(release_at)),
-                KrnState::Released => (6, None),
+            let (tag, fields): (u8, &[u64]) = match r.state {
+                KrnState::Activating { until, streak_start: None } => (0, &[until]),
+                KrnState::Activating { until, streak_start: Some(start) } => (7, &[until, start]),
+                KrnState::Qualifying { streak_start: Some(start) } => (1, &[start]),
+                KrnState::Qualifying { streak_start: None } => (2, &[]),
+                KrnState::Qualified { since } => (3, &[since]),
+                KrnState::Abandoned => (4, &[]),
+                KrnState::Unbonding { release_at } => (5, &[release_at]),
+                KrnState::Released => (6, &[]),
             };
             out.push(tag);
-            if let Some(a) = a {
-                out.extend_from_slice(&a.to_le_bytes());
+            for v in fields {
+                out.extend_from_slice(&v.to_le_bytes());
             }
             for opt in [r.last_heartbeat, r.last_heartbeat_pmt, r.activated_at] {
                 match opt {
@@ -678,7 +700,8 @@ impl KrnRegistry {
             let len = c.u32()? as usize;
             let reward_script = c.take(len)?.to_vec();
             let state = match c.u8()? {
-                0 => KrnState::Activating { until: c.u64()? },
+                0 => KrnState::Activating { until: c.u64()?, streak_start: None },
+                7 => KrnState::Activating { until: c.u64()?, streak_start: Some(c.u64()?) },
                 1 => KrnState::Qualifying { streak_start: Some(c.u64()?) },
                 2 => KrnState::Qualifying { streak_start: None },
                 3 => KrnState::Qualified { since: c.u64()? },
@@ -722,8 +745,9 @@ impl KrnRegistry {
     }
 }
 
-/// Version byte of the model registry encoding (1: adds PMT clock and heartbeat PMT).
-pub const REGISTRY_ENCODING_VERSION: u8 = 1;
+/// Version byte of the model registry encoding (1: adds PMT clock and heartbeat PMT;
+/// 2: tag 7, an activating record with a running uptime streak).
+pub const REGISTRY_ENCODING_VERSION: u8 = 2;
 
 struct Cursor<'a> {
     b: &'a [u8],
@@ -805,8 +829,8 @@ pub fn krn_reward_state(
     Ok((KrnRewardState::Eligible(eligible[winner].1.clone()), true))
 }
 
-/// KRN reward state for one settling chain block under the per-block alternative (pending
-/// owner approval): one lottery per chain block (K-1 "one eligible KRN selected per block"),
+/// KRN reward state for one settling chain block (owner decision 2026-12-11: one KRN lottery
+/// winner per settling block, isolated implementation only): one lottery per chain block (K-1 "one eligible KRN selected per block"),
 /// evaluated at the highest reward unit the block settles. Required because coinbase outputs
 /// are bounded by `ghostdag_k + 2`, so per-unit winners would not fit in one coinbase. Units
 /// at or below 1,500 inside the same block are still Bootstrap; that split is applied by the
@@ -897,17 +921,130 @@ mod tests {
     fn krn_lifecycle_happy_path() {
         let mut r = KrnRegistry::new(P);
         let id = reg(&mut r, 100, 1);
-        assert_eq!(state(&r, &id), KrnState::Activating { until: 100 + 24 * H });
-        // Heartbeats before activation completes are rejected (24 h precedes qualification).
-        assert_eq!(r.heartbeat(100 + 24 * H - 1, &id, &key(1)), Err(KrnError::NotActivated));
-        let start = 100 + 24 * H;
-        r.advance(start).unwrap();
-        assert_eq!(state(&r, &id), KrnState::Qualifying { streak_start: None });
-        beat(&mut r, &id, 1, start, start + 72 * H - 1);
-        assert_eq!(state(&r, &id), KrnState::Qualifying { streak_start: Some(start) });
-        r.advance(start + 72 * H).unwrap();
-        assert_eq!(state(&r, &id), KrnState::Qualified { since: start + 72 * H });
+        assert_eq!(state(&r, &id), KrnState::Activating { until: 100 + 24 * H, streak_start: None });
+        // Owner clarification 2026-12-11: activation (24 h) and uptime (72 h) run concurrently,
+        // so heartbeats are accepted from registration.
+        beat(&mut r, &id, 1, 100, 100 + 24 * H - 1);
+        assert_eq!(state(&r, &id), KrnState::Activating { until: 100 + 24 * H, streak_start: Some(100) });
+        r.advance(100 + 24 * H).unwrap();
+        assert_eq!(state(&r, &id), KrnState::Qualifying { streak_start: Some(100) });
+        let next = r.get(&id).unwrap().last_heartbeat.unwrap() + P.verification_interval;
+        beat(&mut r, &id, 1, next, 100 + 72 * H - 1);
+        assert_eq!(state(&r, &id), KrnState::Qualifying { streak_start: Some(100) });
+        assert!(r.eligible_set().is_empty());
+        r.advance(100 + 72 * H).unwrap();
+        assert_eq!(state(&r, &id), KrnState::Qualified { since: 100 + 72 * H });
         assert_eq!(r.eligible_set(), vec![(id, vec![1])]);
+    }
+
+    /// Earliest eligibility is 72 h after registration when every requirement holds, never 96 h.
+    #[test]
+    fn krn_timing_earliest_eligibility_is_72h_after_registration() {
+        let reg_at = 1_000;
+        let mut r = KrnRegistry::new(P);
+        let id = reg(&mut r, reg_at, 1);
+        // A heartbeat in the registration block itself starts the streak.
+        beat(&mut r, &id, 1, reg_at, reg_at + 72 * H - 1);
+        // One DAA before 72 h: not qualified, not eligible.
+        r.advance(reg_at + 72 * H - 1).unwrap();
+        assert!(matches!(state(&r, &id), KrnState::Qualifying { streak_start: Some(s) } if s == reg_at));
+        assert!(r.eligible_set().is_empty());
+        // Exactly 72 h: qualified and eligible.
+        r.advance(reg_at + 72 * H).unwrap();
+        assert_eq!(state(&r, &id), KrnState::Qualified { since: reg_at + 72 * H });
+        assert_eq!(r.eligible_set().len(), 1);
+        // The old sequential reading (24 h + 72 h = 96 h) is not what the model does.
+        assert!(reg_at + 72 * H < reg_at + 96 * H);
+    }
+
+    /// Activation still binds: with an uptime requirement shorter than activation, a KRN
+    /// qualifies only once activation completes.
+    #[test]
+    fn krn_timing_activation_binds_when_longer_than_uptime() {
+        let p = KrnParams { activation: 10, qualification: 4, ..KrnParams::five_bps() };
+        let mut r = KrnRegistry::new(p);
+        let id = r.register(0, &op(1), KRN_COLLATERAL_KAZMI, key(1), vec![1]).unwrap();
+        for t in 0..10 {
+            r.heartbeat(t, &id, &key(1)).unwrap();
+        }
+        assert!(matches!(state(&r, &id), KrnState::Activating { streak_start: Some(0), .. }), "uptime done, activation not");
+        assert!(r.eligible_set().is_empty());
+        r.heartbeat(10, &id, &key(1)).unwrap();
+        assert_eq!(state(&r, &id), KrnState::Qualified { since: 10 });
+        r.check_invariants().unwrap();
+    }
+
+    /// The 72 h uptime counts from the first heartbeat of the current streak, wherever it falls.
+    #[test]
+    fn krn_timing_uptime_counts_from_first_heartbeat() {
+        for first in [10 * H, 24 * H - 1, 24 * H, 30 * H] {
+            let mut r = KrnRegistry::new(P);
+            let id = reg(&mut r, 0, 1);
+            r.advance(first).unwrap();
+            beat(&mut r, &id, 1, first, first + 72 * H - 1);
+            r.advance(first + 72 * H - 1).unwrap();
+            assert!(r.eligible_set().is_empty(), "first heartbeat at {first}");
+            r.advance(first + 72 * H).unwrap();
+            assert_eq!(state(&r, &id), KrnState::Qualified { since: first + 72 * H }, "first heartbeat at {first}");
+        }
+    }
+
+    /// The 1 h grace (past median time) applies inside the activation window too: a gap
+    /// longer than grace restarts the uptime streak; exactly grace does not.
+    #[test]
+    fn krn_timing_grace_applies_during_activation() {
+        let mut r = KrnRegistry::new(P);
+        let id = reg(&mut r, 0, 1);
+        r.heartbeat(0, &id, &key(1)).unwrap();
+        r.heartbeat(P.grace, &id, &key(1)).unwrap(); // gap exactly grace: streak kept
+        assert_eq!(state(&r, &id), KrnState::Activating { until: 24 * H, streak_start: Some(0) });
+        let late = 2 * P.grace + 1; // gap grace + 1: streak lapses before this heartbeat
+        r.heartbeat(late, &id, &key(1)).unwrap();
+        assert_eq!(state(&r, &id), KrnState::Activating { until: 24 * H, streak_start: Some(late) });
+        beat(&mut r, &id, 1, late + P.verification_interval, late + 72 * H);
+        r.advance(late + 72 * H).unwrap();
+        assert_eq!(state(&r, &id), KrnState::Qualified { since: late + 72 * H });
+        r.check_invariants().unwrap();
+    }
+
+    /// 24 h abandonment and 7-day unbonding are unchanged by the clarification.
+    #[test]
+    fn krn_timing_abandonment_and_unbonding_unchanged() {
+        // One heartbeat at registration, then silence: abandoned exactly 24 h later.
+        let mut r = KrnRegistry::new(P);
+        let id = reg(&mut r, 0, 1);
+        r.heartbeat(0, &id, &key(1)).unwrap();
+        r.advance(24 * H - 1).unwrap();
+        assert_eq!(state(&r, &id), KrnState::Activating { until: 24 * H, streak_start: None });
+        r.advance(24 * H).unwrap();
+        assert_eq!(state(&r, &id), KrnState::Abandoned);
+        // Never heartbeating: offline is counted from activation, abandoned at 48 h.
+        let id2 = reg(&mut r, 24 * H, 2);
+        r.advance(72 * H - 1).unwrap();
+        assert_eq!(state(&r, &id2), KrnState::Qualifying { streak_start: None });
+        r.advance(72 * H).unwrap();
+        assert_eq!(state(&r, &id2), KrnState::Abandoned);
+        // Unbonding while activating releases after exactly 7 days.
+        let id3 = reg(&mut r, 72 * H, 3);
+        r.heartbeat(72 * H, &id3, &key(3)).unwrap();
+        r.request_unbond(72 * H + 1, &id3).unwrap();
+        r.advance(72 * H + 1 + 7 * 24 * H - 1).unwrap();
+        assert!(matches!(state(&r, &id3), KrnState::Unbonding { .. }));
+        r.advance(72 * H + 1 + 7 * 24 * H).unwrap();
+        assert_eq!(state(&r, &id3), KrnState::Released);
+    }
+
+    #[test]
+    fn krn_encoding_round_trips_an_activating_streak() {
+        let mut r = KrnRegistry::new(P);
+        let a = reg(&mut r, 0, 1);
+        let _b = reg(&mut r, 0, 2);
+        r.heartbeat(5, &a, &key(1)).unwrap();
+        let bytes = r.encode();
+        assert_eq!(bytes[0], 2, "encoding version 2");
+        let back = KrnRegistry::decode(P, &bytes).unwrap();
+        assert_eq!(back, r);
+        assert_eq!(back.encode(), bytes);
     }
 
     #[test]
@@ -1582,7 +1719,7 @@ mod tests {
         bad.records.get_mut(&other).unwrap().service_key = k0;
         rejects(&bad);
         let mut bad = good.clone();
-        bad.records.get_mut(&first).unwrap().state = KrnState::Activating { until: bad.now };
+        bad.records.get_mut(&first).unwrap().state = KrnState::Activating { until: bad.now, streak_start: None };
         rejects(&bad);
         let mut bad = good.clone();
         bad.records.get_mut(&first).unwrap().last_heartbeat = Some(bad.now + 1);
@@ -1895,7 +2032,7 @@ mod tests {
             let mut un = reg0.clone();
             let un_res = un.request_unbond(t, &id);
             let (want_hb, want_un) = match name {
-                "activating" => (Err(KrnError::NotActivated), Ok(())),
+                "activating" => (Ok(()), Ok(())), // concurrent activation and uptime (2026-12-11)
                 "unbonding" | "released" => (Err(KrnError::NotBonded), Err(KrnError::NotBonded)),
                 _ => (Ok(()), Ok(())),
             };

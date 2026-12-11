@@ -122,6 +122,7 @@ impl TestKrn {
 
 /// Everything the test recorded about one inserted block.
 struct BlockRecord {
+    daa_score: u64,
     coinbase: Transaction,
     slots: Vec<BlueRewardSlot>,
     settled_unit: u64,
@@ -191,7 +192,7 @@ impl KrnDag {
             .expect("model accepts block");
         self.states.write().unwrap().insert(hash, state);
         self.carried.insert(hash, events);
-        self.records.insert(hash, BlockRecord { coinbase, slots, settled_unit, reward, parent_eligible });
+        self.records.insert(hash, BlockRecord { daa_score, coinbase, slots, settled_unit, reward, parent_eligible });
         hash
     }
 
@@ -328,6 +329,21 @@ async fn krn_integration_real_dag_bootstrap_boundary_lottery_offline_and_reorg()
     let tip = dag.chain(b2, 1_493, both_heartbeats).await; // blue score 1,495
     assert_eq!(dag.tc.ghostdag_store().get_blue_score(tip).unwrap(), 1_495);
     assert_eq!(dag.state(tip).registry.eligible_set().len(), 2, "both KRNs qualified long before unit 1,500");
+
+    // Timing on the real chain (owner clarification 2026-12-11: activation and uptime run
+    // concurrently). The registrations are accepted by block 3, the first heartbeats by block 4,
+    // so with activation 5 and uptime 10 both KRNs qualify exactly 10 DAA after the first
+    // accepted heartbeat, not after activation + uptime.
+    let chain = dag.selected_chain();
+    let daa_of = |i: usize| dag.records[&chain[i]].daa_score;
+    let first_heartbeat = chain.iter().position(|h| dag.state(*h).registry.records().any(|r| r.last_heartbeat.is_some())).unwrap();
+    assert_eq!(first_heartbeat, 3, "block 4 accepts the first heartbeats");
+    let qualified_at = daa_of(first_heartbeat) + krn_params().qualification;
+    for h in &chain[..40] {
+        let eligible = dag.state(*h).registry.eligible_set().len();
+        let daa = dag.records[h].daa_score;
+        assert_eq!(eligible, if daa >= qualified_at { 2 } else { 0 }, "eligibility at DAA {daa}");
+    }
 
     // Bootstrap: units 1..=1,494 settled so far pay 90/10 only and never latch Standard Mode.
     for block in dag.selected_chain() {

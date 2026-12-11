@@ -556,7 +556,8 @@ impl CoinbaseManager {
     /// * Each DAA blue is paid the subsidy of its own ordinal slot. Units `1..=1500` are always
     ///   Bootstrap (90/10). Past that, the mode comes from ONE KRN reward state evaluated for this
     ///   settling block at the highest unit it settles, so a coinbase has at most one KRN or KCF
-    ///   output ("one eligible KRN selected per block", K-1). PENDING OWNER APPROVAL.
+    ///   output ("one eligible KRN selected per block", K-1). Owner decision 2026-12-11: one
+    ///   KRN lottery winner per settling block (approved for isolated implementation only).
     /// * Each blue's miner share plus its fees go to its own script (legacy layout).
     /// * Reds mint nothing; all red fees go to this block's miner as one red-reward output.
     /// * Then one developer output and one KRN or community output, each only when non-zero.

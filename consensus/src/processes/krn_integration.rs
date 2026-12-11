@@ -14,8 +14,8 @@
 //! 1. The reward state of `C` is drawn from the KRN state **after `P`**: `P`'s registry
 //!    snapshot, `P`'s Standard Mode flag and entropy taken from `P`. One draw per settling
 //!    block, at the highest reward unit `C` settles (owner direction 2026-12-11: one eligible
-//!    KRN winner per qualifying reward block; the per-block vs per-unit reading is still an
-//!    owner decision).
+//!    KRN winner per qualifying reward block, clarified the same day as one winner per settling
+//!    block).
 //! 2. The KRN state after `C` is then: the flag returned by that draw, and `P`'s registry
 //!    advanced to `C`'s clock (DAA score, past median time) with the KRN events `C` accepts
 //!    (those carried by the blocks of `C`'s mergeset, as with transaction acceptance) applied

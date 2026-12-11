@@ -1,8 +1,9 @@
 # KRN winner frequency: one draw per settling block or one per rewarded blue
 
-Status: **OWNER DECISION REQUESTED.** Nothing here changes code or the approved reward
-frequency. The current implementation (#183, `duet/krn-reward-integration-20261211`) draws
-one winner per settling chain block. Experimental, disabled on every network.
+Status: **DECIDED 2026-12-11.** The owner selected one KRN lottery winner per settling block
+(reading A below), preserving the 8 % KRN allocation, deterministic winner selection,
+issuance conservation and the existing monetary policy. This is what #183 and
+`duet/krn-reward-integration-20261211` implement. Experimental, disabled on every network.
 
 ## The question
 
@@ -92,6 +93,4 @@ and the seed rule must change together, and that change needs its own approval.
 - Seed derivation (K-7 / E1). The placeholder uses the raw selected-parent hash. The
   integration test found that structured hashes (leading bits zero) always pick index 0, so
   the production seed should be a domain-separated hash rather than raw header bytes.
-- KRN timing: activation 24 h then 72 h qualification (rewards about 96 h after
-  registration, register K-4), or rewards at 72 h (account note "activation at 24 hours,
-  rewards at 72 hours"). The code follows K-4.
+- KRN timing: decided 2026-12-11, see `KRN_TIMING_CLARIFICATION_2026-12-11.md`.

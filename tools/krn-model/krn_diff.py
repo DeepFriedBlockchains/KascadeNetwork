@@ -45,12 +45,20 @@ class Krn:
         self.last = None  # DAA of last accepted heartbeat
         self.last_pmt = None  # PMT of last accepted heartbeat
         self.activated = None
+        # Owner clarification 2026-12-11: the 24 h activation and the 72 h uptime run
+        # concurrently, so heartbeats count from registration; `streak` is the first heartbeat
+        # of the current streak while still activating.
+        self.streak = None
 
     def next_transition(self, pmt):
         """(score, new_phase, new_at) of the next timed transition, or None. A grace lapse is
         judged on the step's PMT and, being unscheduled in DAA, takes effect immediately."""
-        lapsed = self.phase in ("qs", "ok") and pmt - self.last_pmt > GRACE_PMT_MS
+        lapsed = (self.phase in ("qs", "ok") or (self.phase == "act" and self.streak is not None)) and pmt - self.last_pmt > GRACE_PMT_MS
         if self.phase == "act":
+            if lapsed:
+                return (-1, "act-lapse", None)
+            if self.streak is not None:
+                return (self.at, "qs", self.streak)  # uptime already running when activation ends
             return (self.at, "qn", None)
         if lapsed:
             return (-1, "qn", None)
@@ -72,8 +80,12 @@ class Krn:
             if nxt is None or nxt[0] > t:
                 return
             score, phase, at = nxt
+            if phase == "act-lapse":
+                self.streak = None
+                continue
             if self.phase == "act":
                 self.activated = score
+                self.streak = None
             self.phase, self.at = phase, at
 
 
@@ -110,7 +122,8 @@ class Registry:
         if k.last == t:
             return "ReplayedHeartbeat"
         if k.phase == "act":
-            return "NotActivated"
+            if k.streak is None:
+                k.streak = t
         if k.phase in ("ub", "rel"):
             return "NotBonded"
         if k.phase == "ab":
@@ -155,7 +168,7 @@ class Registry:
         recs = []
         for kid in sorted(self.krns):
             k = self.krns[kid]
-            st = {"act": f"act:{k.at}", "qs": f"qs:{k.at}", "qn": "qn", "ok": f"ok:{k.at}", "ab": "ab", "ub": f"ub:{k.at}", "rel": "rel"}[k.phase]
+            st = {"act": f"act:{k.at}:{'-' if k.streak is None else k.streak}", "qs": f"qs:{k.at}", "qn": "qn", "ok": f"ok:{k.at}", "ab": "ab", "ub": f"ub:{k.at}", "rel": "rel"}[k.phase]
             last = "None" if k.last is None else f"Some({k.last})"
             recs.append(f"{k.n}:{st}:{k.seq}:{last}")
         qualified = sorted((k for k in self.krns.values() if k.phase == "ok"), key=lambda k: (k.at, k.seq, placeholder_id(k.n)))

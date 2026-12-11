@@ -18,29 +18,35 @@ Branch: `duet/krn-reward-integration-20261211` (no PR, nothing merged, nothing a
 - Decision note: `KRN_WINNER_FREQUENCY_DECISION_2026-12-11.md`.
 - Design: `KRN_NODE_INTEGRATION_2026-12-11.md`.
 
-Local results (rustc 1.97): `cargo test -p kaspa-consensus --lib` 293 passed, 0 failed,
-3 ignored; fmt clean; no clippy warnings in `consensus/`. Clippy on this toolchain reports
+Local results (rustc 1.97): `cargo test -p kaspa-consensus --lib` 299 passed, 0 failed,
+3 ignored after the timing change; KRN differential test 121,503 blocks identical; fmt clean; no clippy warnings in `consensus/`. Clippy on this toolchain reports
 pre-existing warnings in `crypto/txscript`, untouched here. A mutation that detaches the
 provider makes the DAG test fail.
 
 ## Owner decisions honored
 
-Dec 11: zero rewards for reds, one KRN winner per qualifying reward block (reading A,
-pending confirmation), unique ordinal slot mapping, KRN grace in past median time. Register
+Dec 11: zero rewards for reds, one KRN winner per settling block, unique ordinal slot
+mapping, KRN grace in past median time, concurrent 24 h activation and 72 h uptime. Register
 M-, R-, K-, H-, N- items unchanged. 29B cap and 90/10 then 90/8/2 split unchanged.
+
+## Decided 2026-12-11 (after this branch started)
+
+- One KRN lottery winner per settling block (implemented).
+- KRN timing: 24 h activation and 72 h uptime run concurrently, earliest reward eligibility
+  72 h after registration; grace, unbonding and abandonment unchanged. Implemented in the
+  model with boundary tests; see `KRN_TIMING_CLARIFICATION_2026-12-11.md`. This changes
+  `krn.rs` and the Python differential model, so the #182 thread's duration audit must merge
+  this branch (or take the same change) before it edits the state machine.
 
 ## Open for the owner
 
-1. Winner frequency: per settling block (built) or per rewarded blue.
-2. KRN timing: rewards about 96 h after registration (K-4: 24 h activation then 72 h
-   qualification) or 72 h.
-3. Registration format R1, including the reward script version.
-4. Seed derivation K-7 / E1 (raw hash is fragile; hash it).
-5. Production KRN id hash.
-6. Intra-block KRN event order.
-7. Whether an invalid KRN event invalidates its block.
-8. Collateral spending while bonded.
-9. KRN state commitment for pruning and IBD.
+1. Registration format R1, including the reward script version.
+2. Seed derivation K-7 / E1.
+3. Production KRN id hash.
+4. Intra-block KRN event order.
+5. Whether an invalid KRN event invalidates its block.
+6. Collateral spending while bonded.
+7. KRN state commitment for pruning and IBD.
 
 ## Next
 
