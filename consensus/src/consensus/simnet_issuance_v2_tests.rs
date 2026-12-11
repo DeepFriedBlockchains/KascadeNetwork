@@ -836,6 +836,7 @@ fn prefix_usage(db: &kaspa_database::prelude::DB, prefix: u8) -> (usize, usize) 
 #[ignore = "benchmark; run manually with --release"]
 async fn v2_long_chain_cost_benchmark() {
     let levels: usize = std::env::var("H2_BENCH_LEVELS").ok().and_then(|v| v.parse().ok()).unwrap_or(1_500);
+    let width: usize = std::env::var("H2_BENCH_WIDTH").ok().and_then(|v| v.parse().ok()).unwrap_or(2);
     let config = base_config(|params| {
         params.blockrate.finality_depth = 20;
         params.blockrate.pruning_depth = 60;
@@ -854,12 +855,16 @@ async fn v2_long_chain_cost_benchmark() {
         let mut tips = vec![config.genesis.hash];
         for level in 0..levels {
             let index = level as u64 + 1;
-            // Two siblings over both previous tips: each merges the other's parent sibling.
-            let a = build(&node, tips.clone(), index, index, b"a".to_vec());
-            let b = build(&node, tips.clone(), index, 1_000_000 + index, b"b".to_vec());
-            assert!(submit(&node, &a).await.has_block_body());
-            assert!(submit(&node, &b).await.has_block_body());
-            tips = vec![a.hash(), b.hash()];
+            // `width` siblings over all previous tips: each chain block merges the
+            // other `width - 1` siblings of the level below (wide-mergeset worst case
+            // when `width` approaches the GHOSTDAG k / mergeset limit).
+            let mut next = Vec::with_capacity(width);
+            for sibling in 0..width {
+                let block = build(&node, tips.clone(), index, sibling as u64 * 1_000_000 + index, b"w".to_vec());
+                assert!(submit(&node, &block).await.has_block_body());
+                next.push(block.hash());
+            }
+            tips = next;
             if level % 250 == 249 {
                 node.wait_for_pruning_to_settle(std::time::Duration::from_secs(300));
                 let (r, s) = (prefix_usage(&db, records), prefix_usage(&db, states));
@@ -867,7 +872,7 @@ async fn v2_long_chain_cost_benchmark() {
             }
         }
         let elapsed = start.elapsed();
-        let blocks = 2 * levels;
+        let blocks = width * levels;
         if label == "V2" {
             let sink = node.get_sink();
             let state = node.virtual_processor.simnet_issuance_state_for_test(sink).unwrap();
@@ -879,10 +884,10 @@ async fn v2_long_chain_cost_benchmark() {
             );
             // Bounded by the pruning window (pruning depth + finality slack), with
             // both parallel blocks of each level possibly holding a state.
-            let bound = 2 * 2 * (60 + 2 * 20 + 250);
+            let bound = 2 * width * (60 + 2 * 20 + 250);
             assert!(peak.0 <= bound, "V2 footprint grew with chain length: {} entries > {bound}", peak.0);
             println!(
-                "H2-BENCH V2: peak {} entries / {} bytes for records+states over {blocks} blocks (unpruned would be ~{} entries)",
+                "H2-BENCH V2 (width {width}): peak {} entries / {} bytes for records+states over {blocks} blocks (unpruned would be ~{} entries)",
                 peak.0,
                 peak.1,
                 2 * blocks

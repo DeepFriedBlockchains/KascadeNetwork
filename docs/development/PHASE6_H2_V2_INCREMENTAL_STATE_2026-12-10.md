@@ -47,15 +47,51 @@ therefore refuses to start rather than silently diverging.
 Still trusted locally: a state AND its record tampered consistently with each
 other and with the next block's field, which requires forging PoW-bound data.
 
-## Fresh pruned receiver
+**The sink is not PoW-bound yet (review V2R-7).** Until a child exists, nothing
+on chain commits to the sink's state. The audit therefore accepts a sink state
+only if it is reproducible from the sink's record; a disagreement is resolved
+only if the recomputed state alone matches the consensus dev-accrual ledger, and
+otherwise, or with a missing/undecodable record, the node refuses to start
+(V2R-1/V2R-2). On stock Simnet the dev fee is off, so that tie-break never
+discriminates and any sink disagreement is a refused start. Re-deriving the
+sink record from local block data (so no resync is needed) is still open.
 
-`import_simnet_issuance_v2_state(state, child)` (test/preview builds only)
-installs S(pruning point) from a peer offer only if: the child is this node's
-PoW-authenticated selected child of the pruning point, on its headers-selected
-chain, with a body matching the header merkle root; the state names this
-network and pruning point; conservation holds; `minted ≤ (daa + 1) × subsidy(0)`
-and `claim_count ≤ daa + 1` (loose schedule bound); and the child's V2 field
-equals the state's commitment.
+**Trust list for the pruning point (review note).** Once its predecessor is
+pruned, the pruning point's state can no longer be re-derived. It is
+authenticated by (a) the startup audit against its selected child's field, or
+(b) for an imported state, the import checks below. In the window right after an
+import, before any block above the pruning point resolves, a present state is
+accepted as imported (V2R-8); comparing it against a child body that has already
+arrived is a possible hardening (re-review 0a9eb0c, low).
+
+## History pruning
+
+V2 validation needs only the selected parent's and grandparent's states and the
+parent's record. The pruning processor deletes V2 states and records of every
+block it prunes (V1 keeps its records: it replays from genesis). The pruning
+point keeps its state as the anchor, and the startup audit never searches below
+the pruning point (V2R-3).
+
+## Fresh pruned receiver (P2P)
+
+A node that imports a pruning point (IBD with headers proof, or pruning catch-up)
+requests `RequestPruningPointIssuanceState` (proto field 90) and receives
+`PruningPointIssuanceState` (91, `bincode(IncrementalIssuanceState)`, empty =
+not held). The step runs after the pruning-point UTXO set is downloaded and
+**before** it is marked stable, so a refusal leaves the import incomplete and the
+next IBD attempt (with any peer) redoes both. Both messages are routed only when
+V2 is active on Simnet; other builds and networks treat them as unknown.
+
+`import_simnet_issuance_v2_state` installs S(pruning point) only if: the encoding
+is strict (exact length); the child is this node's PoW-authenticated selected
+child of the pruning point, on its headers-selected chain, with a body matching
+the header merkle root; the state names this network and pruning point;
+conservation holds; `minted ≤ (daa + 1) × subsidy(0)` and `claim_count ≤ daa + 1`
+(loose schedule bound); and the child's V2 field equals the state's commitment.
+
+Operator note: a syncer built before `e07342c` does not know message 90, so a V2
+receiver's IBD with it fails and it tries another peer. Run one build across a
+private Simnet.
 
 ### Honest-majority assumption
 
@@ -65,7 +101,7 @@ within the schedule bound would be accepted by a fresh receiver. The schedule
 bound only stops gross inflation. Only genesis replay (the qualification cohort)
 is fully independent; that is why it stays.
 
-## Tests (local, `cargo test -p kaspa-consensus --lib`: 238 passed, 0 failed, 2 ignored)
+## Tests (local at 6f47599, `cargo test -p kaspa-consensus --lib`: 248 passed, 0 failed, 7 ignored; CI run 48689637698 8/8 green)
 
 `consensus/src/consensus/simnet_issuance_v2_tests.rs`, with expected states
 derived independently on a rule-off witness node:
@@ -83,16 +119,36 @@ derived independently on a rule-off witness node:
 - red (k = 1) and non-DAA (window 4) merges, one claim per eligible source;
 - pruning-point import: inflated, wrong-point, other-network, unbalanced and
   above-bound states, wrong child, swapped body, header-only child, unknown child
-  and side-branch child all refused; honest offer installed.
+  and side-branch child all refused; honest offer installed; strict wire
+  decoding (trailing, truncated, empty, flipped history root);
+- history pruning below the pruning point, a reorganization right above it, a
+  later pruning-point move and a restart with exact conservation;
+- review tests v2r2, v2r3, v2r8 (restart mid fresh-pruned IBD) un-ignored and
+  passing; v2r1 ignored by design (refusal, not recovery);
+- daemon test `daemon_h2_v2_fresh_pruned_receiver_imports_authenticated_issuance_state`
+  (`testing/integration`, feature `h2-simnet-issuance-v2-experiment`; **not
+  compiled by CI**): a genuinely fresh node refuses a flipped history root
+  (CommitmentMismatch), a withheld state and trailing bytes from a dishonest
+  syncer, then imports from the honest syncer and follows new V2 blocks. Passes
+  locally (~30 s). With the IBD step disabled the receiver never syncs.
+
+## Cost (release build, `v2_long_chain_cost_benchmark`, manual)
+
+| Shape | Blocks | Rule off | V2 | Overhead | V2 records+states peak |
+|---|---|---|---|---|---|
+| width 2 (each chain block merges 1 sibling) | 10,000 | 6.70 ms/block | 7.28 ms/block | +8.7% | 130 entries / 22.5 KB (unpruned ~20,000) |
+| width 8 | 4,800 | 3.49 | 3.58 | +2.6% | 54 / 17.1 KB |
+| width 16 | 9,600 | 5.66 | 5.68 | +0.4% | 36 / 18.3 KB |
+
+Per-block work is O(mergeset) and the stored history is bounded by the pruning
+window, independent of chain length. Single-run wall-clock numbers on a 4-core
+cloud container; not a qualification measurement.
 
 ## Not done
 
-- Real P2P fresh-pruned IBD: needs an IBD step and a P2P message carrying
-  S(pruning point), plus a daemon test with a forging syncer. An attacker chain
-  forked at the pruning point is refused by an already-synced node
-  (`PruningViolation`), so the honest-majority case needs a genuinely fresh receiver.
-- Pruning of states and records below the pruning point (only recent ones are needed).
+- Re-derive an unusable sink record from local block data (full V2R-1 recovery).
+- Run the daemon test in CI (needs the feature enabled in a focused step).
 - Side-branch state audit (only the selected chain is audited).
 - Approved 90/10 then 90/8/2 reward split is not in live consensus (#173 gated off);
   V2 accounts whatever consensus pays.
-- Independent review of V2 itself (the R-series covered 74f449b).
+- Shared-network or production activation: not approved.

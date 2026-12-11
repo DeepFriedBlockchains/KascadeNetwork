@@ -42,9 +42,6 @@ pub struct IssuanceAuditReport {
     pub sink_unverified: bool,
     /// First block whose state cannot be recovered locally.
     pub unrecoverable: Option<(Hash, String)>,
-    /// Nothing lies above an imported pruning point and its issuance state is
-    /// missing: the pruning-point UTXO set was marked unstable so IBD redoes it.
-    pub pruning_point_import_incomplete: bool,
 }
 
 impl VirtualStateProcessor {
@@ -80,27 +77,6 @@ impl VirtualStateProcessor {
             selected.get_by_hash(pruning_point).unwrap_or(0).min(tip_index)
         };
         let mut start = tip_index.saturating_sub(window).max(floor);
-        // Right after a pruning-point import (fresh pruned IBD) the selected chain is
-        // re-based at the pruning point and nothing above it is resolved yet, so its
-        // state has no child field to be checked against. An imported state was
-        // authenticated by the import itself, so a present, well-formed one is
-        // accepted. If it is absent (a restart between the UTXO import and the state
-        // import), the pruning-point import is marked incomplete so the next IBD
-        // fetches both again, instead of refusing to start (review finding V2R-8).
-        let pruning_point = chain(floor)?;
-        if floor == tip_index && pruning_point != self.genesis.hash {
-            report.start_index = floor;
-            match self.simnet_issuance_state_store.get(pruning_point).ok().flatten() {
-                Some(state) if state.tip == pruning_point && state.network_id == self.genesis.hash => {}
-                _ => {
-                    let mut batch = WriteBatch::default();
-                    self.pruning_meta_stores.write().set_pruning_utxoset_stable_flag(&mut batch, false)?;
-                    self.db.write(batch)?;
-                    report.pruning_point_import_incomplete = true;
-                }
-            }
-            return Ok(report);
-        }
         let mut anchor = None;
         while anchor.is_none() {
             let block = chain(start)?;
