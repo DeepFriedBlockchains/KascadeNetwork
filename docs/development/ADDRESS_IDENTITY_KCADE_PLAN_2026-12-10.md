@@ -134,7 +134,7 @@ The live check in §5 shows the node accepting a `kcadesim` payout and refusing 
 
 ## 6. Open questions for the owner
 
-* **Q1 network-id string.** Should `zkas-<net>` (P2P handshake, datadir names)
+* **Q1 network-id string.** Provisionally approved for isolated testing on 2026-12-10. It is implemented and tested in `NETWORK_IDENTITY_KCADE_PROPOSAL_2026-12-11.md`, with the final decision still open.
   become `kcade-<net>`? This breaks peering with existing inherited nodes, so it
   belongs to the final network-identity approval, not this change.
 * **Q2 legacy acceptance window.** The current design refuses `zkas*` strings outright. The other option
