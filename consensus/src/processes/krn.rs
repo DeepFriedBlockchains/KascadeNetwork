@@ -2086,6 +2086,21 @@ mod tests {
         }
     }
 
+    #[test]
+    fn krn_pmt_chain_halt_longer_than_grace_lapses_every_krn() {
+        // Documented behaviour (owner decision pending on a mitigation): if no block is produced
+        // for more than the grace, the first block after the halt carries a PMT beyond grace
+        // and every qualified KRN lapses at once, although only a few DAA passed. DAA-measured
+        // grace would not lapse here. See the review doc, finding K6-2.
+        let (mut r, ids, last) = qualified_registry(5);
+        let pmt = r.now_pmt();
+        r.advance_at(Clock { daa: last + 1, pmt_ms: pmt + P.grace_pmt_ms }).unwrap();
+        assert_eq!(r.eligible_set().len(), 5, "halt of exactly grace: no lapse");
+        r.advance_at(Clock { daa: last + 2, pmt_ms: pmt + 2 * P.grace_pmt_ms }).unwrap();
+        assert!(r.eligible_set().is_empty());
+        assert!(ids.iter().all(|id| state(&r, id) == KrnState::Qualifying { streak_start: None }));
+    }
+
     trait MinMax {
         fn minmax(self) -> (u32, u32);
     }

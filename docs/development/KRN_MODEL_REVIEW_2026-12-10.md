@@ -26,8 +26,8 @@ the author of `6de0bb4`, but this is **not** an independent human security revie
 
 ## Evidence (local, this session; container x86_64, rustc 1.97.0)
 
-- `rustc --edition 2024 --test consensus/src/processes/krn.rs`: **50 passed, 0 failed**
-  (24 original + 26 new), in both debug (overflow-checked) and `-O`.
+- `rustc --edition 2024 --test consensus/src/processes/krn.rs`: **53 passed, 0 failed**
+  (24 original + 29 new), in both debug (overflow-checked) and `-O`.
 - `rustfmt --edition 2024 --check` with the repo `.rustfmt.toml`: clean.
 - Differential test, `tools/krn-model/`: an independent Python implementation of the K-1..K-4
   lifecycle (written from the decision text, with its own transition scheduler) against the
@@ -119,12 +119,111 @@ Options that were offered (for the record):
 Gaps not measured: real DAG with parallel blues, timestamp manipulation, and difficulty-floor
 interactions.
 
+## Grace on past median time: qualification (2026-12-11)
+
+### Consensus PMT rules used
+- PMT is the rounded average of the 11 central values of 27 sampled timestamps, one sample
+  every 10 s (50 blocks at 5 BPS). See `past_median_time.rs` and `constants.rs`.
+- A block's timestamp must be greater than its PMT (`post_pow_validation.rs`), and no more
+  than 132 s ahead of the validating node's clock (`pre_ghostdag_validation.rs`).
+
+### Finding K6-2a (fixed in model): PMT is not monotone
+When a high sample leaves the window, PMT can fall. The first PMT implementation rejected a
+lower PMT, which would have stalled the KRN registry on a valid chain. The grace clock is now
+the **running maximum of PMT along the chain**: a dip is clamped and never rejected, and it
+can neither extend nor shorten grace. The tests below cover this.
+
+### Timestamp manipulation at 5 BPS
+`tools/krn-model/pmt_manipulation.py` uses the exact PMT formula and timestamp rules. A
+fraction f of miners stamp blocks with the oldest allowed timestamp ("stall"), the newest
+allowed one ("rush"), or alternate between the two every 30 minutes ("swing"). The table
+shows how much wall-clock time one 3,600 s PMT grace spans, the largest PMT drop between
+blocks, and how many honest KRNs heartbeating every 30 minutes lapse over 12 h.
+
+```
+PMT manipulation at 5 BPS (linear chain, exact block rate, 12 h per case)
+strategy     f | grace wall min s grace wall max s | max PMT drop ms | lapses@30m
+stall     0.00 |             3600             3600 |               0 | 0
+stall     0.10 |             3540             3660 |               0 | 0
+stall     0.25 |             3510             3670 |               0 | 0
+stall     0.33 |             3460             3680 |            3991 | 0
+stall     0.40 |             3460             3730 |            9422 | 0
+stall     0.49 |             3350             3850 |           21602 | 0
+stall     0.51 |             3350             3860 |           30890 | 0
+stall     0.60 |             2910             4280 |           65529 | 0
+rush      0.10 |             3570             3620 |               0 | 0
+rush      0.25 |             3550             3650 |               0 | 0
+rush      0.33 |             3540             3650 |               0 | 0
+rush      0.40 |             3540             3650 |               0 | 0
+rush      0.49 |             3520             3630 |               0 | 0
+rush      0.51 |             3510             3640 |               0 | 0
+rush      0.60 |             3500             3640 |               0 | 0
+swing     0.10 |             3540             3650 |               0 | 0
+swing     0.25 |             3520             3660 |            3729 | 0
+swing     0.33 |             3460             3680 |            5581 | 0
+swing     0.40 |             3460             3730 |            9422 | 0
+swing     0.49 |             3390             3760 |           16255 | 0
+swing     0.51 |             3390             3740 |           25634 | 0
+swing     0.60 |             2910             4000 |           52277 | 0
+```
+
+Below 50% of blocks, manipulation moves the effective grace by at most about 7%
+(3,350–3,850 s). At 60% it moves it to 2,910–4,280 s. No honest 30-minute KRN lapses in any
+case. Model limits: a linear chain with an exact block rate, sampling by block index, and
+honest node clocks.
+
+### Finding K6-2 (owner decision needed): chain halts
+If no block is produced for longer than the grace, the first block after the halt carries a
+PMT beyond grace. **Every KRN then lapses at once** and restarts its 72 h qualification, even
+though almost no DAA has passed. DAA grace did not have this failure mode. The behaviour is
+pinned by `krn_pmt_chain_halt_longer_than_grace_lapses_every_krn`.
+
+A possible mitigation, **not implemented**: lapse only when both clocks have passed grace,
+that is a PMT gap above 3,600 s **and** a DAA gap above 18,000. This survives both surges and
+halts. The cost is that on a chain running much slower than 5 BPS, an offline KRN stays
+eligible for up to 18,000 blocks.
+
+### Audit of the other KRN durations (all unchanged, DAA)
+
+The table uses the K-6 drift simulation (wall-clock hours per DAA window starting at a
+hashrate change) and the owner's question of whether these durations share the grace
+problem. No clock was changed.
+
+| Duration | Clock | Worst drift (model) | Exposure | Assessment |
+|---|---|---|---|---|
+| Activation 24 h | DAA | −11% (×10 surge), +19% (×0.1 drop) | Applies to every KRN equally; an attacker gains about 2.7 h by renting 10× hashrate | Low. Keep DAA. |
+| Qualification 72 h | DAA | −3.7% / +6.3%; +8.4% under a ×10 rental | Continuity inside it is now enforced by PMT grace | Low. Keep DAA. |
+| Abandonment 24 h | DAA, counted from the last heartbeat's DAA | Same as activation | An offline KRN loses queue priority up to about 11% sooner after a surge | Low. Keep DAA. |
+| Unbonding 7 days | DAA | Bounded by retargeting (below the 24 h figures over 7 days) | No slashing, so the delay has no security role beyond stability | Low. Keep DAA. |
+| Verification 30 min | — | — | Informational only, not enforced | n/a |
+| Grace 1 h | **PMT** (owner decision) | 0 honest lapses in all surge scenarios | Manipulation bounded as above; chain halts are K6-2 | See K6-2. |
+
+**Mixed-clock interaction.** Qualification completes on DAA while continuity is checked on
+PMT. If PMT were frozen while DAA advanced, which needs timestamp control by a majority, a
+KRN with a single heartbeat would complete qualification, and a stale qualified KRN would stay
+eligible. That case is pinned by `krn_pmt_stall_keeps_grace_but_daa_abandonment_still_runs`.
+Even at 60%, the manipulation simulation shows PMT advancing at least 3,600 s for every 4,280 s
+of wall-clock time, so a full freeze was not reached.
+
+### New tests (7)
+- PMT surge.
+- Slow-chain lapse at exactly grace + 1 ms.
+- Granularity and nominal equivalence.
+- Dip clamping, including the exact boundary after a dip.
+- Stall with DAA abandonment.
+- Reorg across branches that differ only in PMT, plus restart.
+- Chain halt.
+
+The total is now **53 passed** (debug and `-O`). The Python differential model now carries
+PMT, including dips: 303 schedules and 181,503 blocks match.
+
 ## Next executable work
 
-1. K-6 follow-up: confirm PMT grace on a real Simnet node with a forced hashrate step
-   (#162 retarget harness), and bound PMT manipulation at 5 BPS.
-2. Owner rulings needed: intra-block event order (F2), unbond authorization via the bond
+1. K-6 follow-up: confirm PMT grace on a real Simnet node with a forced hashrate step and a
+   mining halt longer than 1 h (#162 retarget harness).
+2. Owner ruling on K6-2 (chain-halt mass lapse): keep PMT-only, or require both clocks.
+3. Owner rulings needed: intra-block event order (F2), unbond authorization via the bond
    format (F3), heartbeat rate policy (F4), per-unit seed derivation (F7), and the open
    #174 options (C1, V1, R1, S1, E1, M1) and the M-7 rule.
-3. Replace the placeholder id hash once a domain tag is approved.
-4. Only after approval: wire behind the disabled finite-emission gate, then node-level tests.
+4. Replace the placeholder id hash once a domain tag is approved.
+5. Only after approval: wire behind the disabled finite-emission gate, then node-level tests.
