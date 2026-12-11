@@ -1023,7 +1023,8 @@ async fn v2_max_mergeset_cost_benchmark() {
             mergers += elapsed;
             blocks += 1;
             assert_eq!(node.get_sink(), merger.hash());
-            let ghostdag = crate::model::stores::ghostdag::GhostdagStoreReader::get_data(node.ghostdag_store().as_ref(), merger.hash()).unwrap();
+            let ghostdag =
+                crate::model::stores::ghostdag::GhostdagStoreReader::get_data(node.ghostdag_store().as_ref(), merger.hash()).unwrap();
             let mergeset = ghostdag.mergeset_blues.len() + ghostdag.mergeset_reds.len();
             assert!(mergeset <= limit);
             max_mergeset = max_mergeset.max(mergeset);
@@ -1126,4 +1127,52 @@ async fn v2_rederivation_reproduces_settlements_that_recycle_real_fees() {
     mine(&node, &mut witness, &[], 1).await;
     node.shutdown(node_workers);
     witness.shutdown();
+}
+
+/// Reviewer residual after V2R-8: on a restart with the sink at the imported
+/// pruning point, a stored pruning-point state that is well-formed but differs from
+/// the commitment carried by a stored child body is not trusted: the pruning-point
+/// import is marked incomplete so the next IBD fetches and authenticates it again.
+/// The authentic state, with the same child bodies present, is accepted as is.
+#[tokio::test]
+async fn v2_restart_at_imported_pruning_point_checks_the_state_against_stored_child_bodies() {
+    use crate::model::stores::{
+        pruning::DbPruningStore,
+        selected_chain::{DbSelectedChainStore, SelectedChainStore},
+        simnet_issuance_replay::DbSimnetIssuanceStateStore,
+    };
+    use kaspa_database::prelude::CachePolicy;
+    let config = base_config(|_| {});
+    for tamper in [false, true] {
+        let directory = kaspa_database::utils::get_kaspa_tempdir();
+        let open_db = || ConnBuilder::default().with_files_limit(10).with_db_path(directory.path().to_owned()).build().unwrap();
+        let (sender, _notifications) = async_channel::unbounded();
+        let node = TestConsensus::with_db(open_db(), &v2(&config), sender);
+        let node_workers = node.init();
+        let mut witness = Witness::new(&config);
+        let blocks = mine(&node, &mut witness, &[], 10).await;
+        let pp = blocks[5].hash();
+        let authentic = witness.states[&pp];
+        node.shutdown(node_workers);
+        drop(node);
+        {
+            let db = open_db();
+            let mut batch = rocksdb::WriteBatch::default();
+            DbSelectedChainStore::new(db.clone(), CachePolicy::Empty).init_with_pruning_point(&mut batch, pp).unwrap();
+            DbPruningStore::new(db.clone()).set_batch(&mut batch, pp, 1).unwrap();
+            if tamper {
+                // Same tip and network, conserving, but not the committed state.
+                let forged = IncrementalIssuanceState { minted: authentic.minted + 1, paid: authentic.paid + 1, ..authentic };
+                DbSimnetIssuanceStateStore::new(db.clone()).insert_batch(&mut batch, pp, forged).unwrap();
+            }
+            db.write(batch).unwrap();
+        }
+        let (sender, _notifications) = async_channel::unbounded();
+        let reopened = TestConsensus::with_db(open_db(), &v2(&config).to_builder().skip_adding_genesis().build(), sender);
+        let report = reopened.virtual_processor.audit_and_repair_simnet_issuance_states(1_000).unwrap();
+        assert!(report.unrecoverable.is_none(), "tamper={tamper}: {report:?}");
+        assert_eq!(report.pruning_point_import_incomplete, tamper, "tamper={tamper}: {report:?}");
+        assert_eq!(reopened.is_pruning_utxoset_stable(), !tamper, "tamper={tamper}: re-import only for the forged state");
+        witness.shutdown();
+    }
 }

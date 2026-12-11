@@ -132,6 +132,18 @@ impl VirtualStateProcessor {
         Some((record, state))
     }
 
+    /// Whether every stored child body of `pruning_point` that selects it carries
+    /// `state`'s commitment. Vacuously true when no such body is stored yet.
+    fn pruning_point_children_carry(&self, pruning_point: Hash, state: &IncrementalIssuanceState) -> bool {
+        use crate::model::stores::relations::RelationsStoreReader;
+        let Ok(children) = self.relations_service.get_children(pruning_point) else { return true };
+        let commitment = state.commitment();
+        children.read().iter().all(|child| {
+            self.ghostdag_store.get_selected_parent(*child).ok() != Some(pruning_point)
+                || self.simnet_issuance_v2_carried_field(*child).is_none_or(|field| field == commitment)
+        })
+    }
+
     /// Audit and repair the V2 states of the last `window` selected-chain blocks
     /// (extended backwards until an authenticated anchor is found). No-op when the
     /// V2 rule is off.
@@ -164,11 +176,18 @@ impl VirtualStateProcessor {
         // accepted. If it is absent (a restart between the UTXO import and the state
         // import), the pruning-point import is marked incomplete so the next IBD
         // fetches both again, instead of refusing to start (review finding V2R-8).
+        // A present state is also checked against every child body already stored
+        // whose selected parent is the pruning point: any disagreement means the
+        // stored state is not the one the import authenticated, so it is fetched
+        // and authenticated again (non-destructive) rather than trusted.
         let pruning_point = chain(floor)?;
         if floor == tip_index && pruning_point != self.genesis.hash {
             report.start_index = floor;
             match self.simnet_issuance_state_store.get(pruning_point).ok().flatten() {
-                Some(state) if state.tip == pruning_point && state.network_id == self.genesis.hash => {}
+                Some(state)
+                    if state.tip == pruning_point
+                        && state.network_id == self.genesis.hash
+                        && self.pruning_point_children_carry(pruning_point, &state) => {}
                 _ => {
                     let mut batch = WriteBatch::default();
                     self.pruning_meta_stores.write().set_pruning_utxoset_stable_flag(&mut batch, false)?;
