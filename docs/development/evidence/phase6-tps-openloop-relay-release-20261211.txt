@@ -1,0 +1,337 @@
+# Release-build runs 2026-12-10 19:3x UTC to 2026-12-11 ~01:10 UTC (ol-1750 before a session restart, the rest after). Source commit per run in commit=.
+# Build: cargo test --locked --release -p kaspa-testing-integration --test phase6_native_pow_relay --features phase6-staging-preview (lto thin, overflow-checks on)
+## host
+# Thu Dec 10 10:50:22 UTC 2026
+# Linux vm 6.18.44-fc-v1478 #1 SMP PREEMPT_DYNAMIC @0 x86_64 x86_64 x86_64 GNU/Linux
+# 4
+# CPU(s):                                  4
+# Model name:                              Intel(R) Xeon(R) Processor @ 2.10GHz
+# Thread(s) per core:                      1
+# Core(s) per socket:                      4
+# Socket(s):                               1
+# L3 cache:                                260 MiB (1 instance)
+#                total        used        free      shared  buff/cache   available
+# Mem:     16868720640   398508032 14899605504    16400384  1819996160 16470212608
+# rustc 1.97.0 (2d8144b78 2026-07-07)
+# cde0f7119ab41d6140b404576f8f009fb8f0d944
+#  M testing/integration/tests/support/native_signed_throughput.rs
+
+## run=ol-1750-r100
+commit=9f8765b161d40d032fbbf637ce6a8960398b9e69
+env=KASCADE_SIMNET_THROUGHPUT_OPEN_LOOP=1
+sha256=d8a3d0c98411ab5c9bfd3d2ba480ad8f32048b6f9b7908eac90dcef656b854f0
+exit=0
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 477.06s
+phase6_native_signed_throughput_config tx_relay_interval_ms=100
+phase6_native_signed_throughput_offer offer_mode=open_loop spends=17500 spends_per_wave=700 wave_interval_us=400000 nominal_offered_tps=1750.000 in_flight=32 fan_out=8 funding_coinbases=2188 block_bound=350 stop_when_drained=true
+phase6_native_signed_throughput_metrics stage=before node=miner p2p_tx=3651210 p2p_rx=447939 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=632315904 shared_process_cpu=0.25490367
+phase6_native_signed_throughput_metrics stage=before node=submitter p2p_tx=223971 p2p_rx=1825666 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=629796864 shared_process_cpu=0.23351635
+phase6_native_signed_throughput_metrics stage=before node=follower p2p_tx=223968 p2p_rx=1825544 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=677195776 shared_process_cpu=0.2461197
+phase6_native_signed_throughput_disk stage=before node=miner logical_bytes=15616528
+phase6_native_signed_throughput_disk stage=before node=submitter logical_bytes=15616558
+phase6_native_signed_throughput_disk stage=before node=follower logical_bytes=15616560
+phase6_native_signed_throughput_process available=true host_cpus=4 clock_ticks=100 samples=47 sampled_us=11611353 cpu_cores_mean=2.352 cpu_cores_p50_p95_max=[2.510, 2.939, 2.980] rss_kb_start=663376 rss_kb_end=941808 rss_kb_peak=941808 first_sample_offset_us=2493
+phase6_native_signed_throughput_backlog_summary node=miner samples=131 peak=2410 final=1
+phase6_native_signed_throughput_mempool node=miner samples=131 sampled_peak=2410 observed_spends=17392 propagation_us_p50_p95_max=Some([180201, 267412, 360058])
+phase6_native_signed_throughput_backlog_summary node=submitter samples=131 peak=2528 final=1
+phase6_native_signed_throughput_mempool node=submitter samples=131 sampled_peak=2528 observed_spends=17471 propagation_us_p50_p95_max=Some([81604, 173340, 236657])
+phase6_native_signed_throughput_backlog_summary node=follower samples=131 peak=2221 final=1
+phase6_native_signed_throughput_mempool node=follower samples=131 sampled_peak=2221 observed_spends=16513 propagation_us_p50_p95_max=Some([250087, 368774, 499869])
+phase6_native_signed_throughput_accounting offered=17500 included=17500 unsettled=0 blocks=59 block_bound=350
+phase6_native_signed_throughput_metrics stage=converged node=miner p2p_tx=12716663 p2p_rx=5983731 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=869793792 shared_process_cpu=1.9451923
+phase6_native_signed_throughput_metrics stage=converged node=submitter p2p_tx=4581604 p2p_rx=4805405 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=914190336 shared_process_cpu=2.220983
+phase6_native_signed_throughput_metrics stage=converged node=follower p2p_tx=1402127 p2p_rx=7911258 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=939044864 shared_process_cpu=2.472152
+phase6_native_signed_throughput_summary blocks=59 submitted=17500 accepted=17500 settled=17500 rejected=0 fees=2889862500 measured_bps=4.949749 measured_submitted_tps=1745.038642 measured_accepted_tps=1743.717905 measured_inclusion_tps=1492.513631 measured_fee_settlement_tps=1467.560712 workload_start_to_last_inclusion_us=11725186 workload_start_to_last_fee_settlement_us=11924549 fee_settlement_us_p50_p95_max=Some([847983, 2933669, 7583558]) all_tip_observation_us=4051 tip=c2c70b9f0fc40c398377d64a0533c1110a37a80438199479d3f128aa8da6377e
+phase6_native_signed_throughput_window window_blocks=59 empty_blocks=1 full_blocks_ge_99pct=57 window_us=11722642 window_bps=5.032995 nominal_offered_tps=1750.000 offered_tps=1745.481440 admission_tps=1744.160032 inclusion_tps=1492.837535 fee_settlement_tps=1467.873874 admission_us_p50_p95_p99_max=Some([7904, 58292, 78231, 103743]) inclusion_us_p50_p95_p99_max=Some([647944, 2728357, 4110169, 7399606]) fee_settlement_us_p50_p95_p99_max=Some([847983, 2933669, 4304538, 7583558]) compute_utilization_mean_p50_p95_max=Some([0.9645762711864415, 0.998364, 0.998364, 0.998364]) rejected=0 fee_conserved=true tx_relay_interval_ms=100 in_flight=32 offer_mode=open_loop
+phase6_native_signed_throughput_disk stage=converged node=miner logical_bytes=34817437
+phase6_native_signed_throughput_disk stage=converged node=submitter logical_bytes=34817467
+phase6_native_signed_throughput_disk stage=converged node=follower logical_bytes=34817327
+phase6_native_signed_throughput_disk stage=stopped node=miner logical_bytes=34817971
+phase6_native_signed_throughput_disk stage=stopped node=submitter logical_bytes=34818001
+phase6_native_signed_throughput_disk stage=stopped node=follower logical_bytes=34818003
+time-v: User time (seconds): 41.42
+time-v: System time (seconds): 14.36
+time-v: Elapsed (wall clock) time (h:mm:ss or m:ss): 7:57.10
+time-v: Maximum resident set size (kbytes): 1006292
+
+## run=ol-2000-r100
+commit=e7c1997ecbbac85858ca760096fe689457f20868
+env=KASCADE_SIMNET_THROUGHPUT_OPEN_LOOP=1
+sha256=f8cabb5a6fe93a7ed6e2f7f67e0fb8c300b2a428fb932e1edf19ae61eece2714
+exit=0
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 544.52s
+phase6_native_signed_throughput_config tx_relay_interval_ms=100
+phase6_native_signed_throughput_offer offer_mode=open_loop spends=20000 spends_per_wave=800 wave_interval_us=400000 nominal_offered_tps=2000.000 in_flight=32 fan_out=8 funding_coinbases=2500 block_bound=400 stop_when_drained=true
+phase6_native_signed_throughput_metrics stage=before node=miner p2p_tx=4220506 p2p_rx=512539 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=640565248 shared_process_cpu=0.28280428
+phase6_native_signed_throughput_metrics stage=before node=submitter p2p_tx=256268 p2p_rx=2110304 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=642437120 shared_process_cpu=0.28356677
+phase6_native_signed_throughput_metrics stage=before node=follower p2p_tx=256271 p2p_rx=2110202 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=645345280 shared_process_cpu=0.27094534
+phase6_native_signed_throughput_disk stage=before node=miner logical_bytes=19432917
+phase6_native_signed_throughput_disk stage=before node=submitter logical_bytes=19432949
+phase6_native_signed_throughput_disk stage=before node=follower logical_bytes=19432949
+phase6_native_signed_throughput_process available=true host_cpus=4 clock_ticks=100 samples=53 sampled_us=13159728 cpu_cores_mean=2.442 cpu_cores_p50_p95_max=[2.709, 2.916, 3.112] rss_kb_start=683648 rss_kb_end=1113760 rss_kb_peak=1113760 first_sample_offset_us=2197
+phase6_native_signed_throughput_backlog_summary node=miner samples=127 peak=4166 final=45
+phase6_native_signed_throughput_mempool node=miner samples=127 sampled_peak=4166 observed_spends=19770 propagation_us_p50_p95_max=Some([213227, 306004, 414133])
+phase6_native_signed_throughput_backlog_summary node=submitter samples=127 peak=4302 final=45
+phase6_native_signed_throughput_mempool node=submitter samples=127 sampled_peak=4302 observed_spends=19964 propagation_us_p50_p95_max=Some([106817, 253973, 305804])
+phase6_native_signed_throughput_backlog_summary node=follower samples=127 peak=4037 final=45
+phase6_native_signed_throughput_mempool node=follower samples=127 sampled_peak=4037 observed_spends=18649 propagation_us_p50_p95_max=Some([282782, 426588, 471409])
+phase6_native_signed_throughput_accounting offered=20000 included=20000 unsettled=0 blocks=67 block_bound=400
+phase6_native_signed_throughput_metrics stage=converged node=miner p2p_tx=14595879 p2p_rx=6855699 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=1135104000 shared_process_cpu=2.5267193
+phase6_native_signed_throughput_metrics stage=converged node=submitter p2p_tx=5248146 p2p_rx=5512510 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=850812928 shared_process_cpu=1.0668693
+phase6_native_signed_throughput_metrics stage=converged node=follower p2p_tx=1607553 p2p_rx=9083369 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=878538752 shared_process_cpu=1.3255094
+phase6_native_signed_throughput_summary blocks=67 submitted=20000 accepted=20000 settled=20000 rejected=0 fees=3302700000 measured_bps=4.937143 measured_submitted_tps=1878.290968 measured_accepted_tps=1877.491105 measured_inclusion_tps=1495.068279 measured_fee_settlement_tps=1473.200040 workload_start_to_last_inclusion_us=13377315 workload_start_to_last_fee_settlement_us=13575888 fee_settlement_us_p50_p95_max=Some([1282017, 5144424, 11209372]) all_tip_observation_us=2691 tip=bc0f675b00e941fe9135d682f61bd015986ea124bb5764f58fc12fc2acc08d66
+phase6_native_signed_throughput_window window_blocks=67 empty_blocks=1 full_blocks_ge_99pct=65 window_us=13373417 window_bps=5.009939 nominal_offered_tps=2000.000 offered_tps=1878.978819 admission_tps=1878.178371 inclusion_tps=1495.504050 fee_settlement_tps=1473.623155 admission_us_p50_p95_p99_max=Some([10773, 101785, 128428, 149855]) inclusion_us_p50_p95_p99_max=Some([1081476, 4939675, 6984710, 10994137]) fee_settlement_us_p50_p95_p99_max=Some([1282017, 5144424, 7186752, 11209372]) compute_utilization_mean_p50_p95_max=Some([0.9707462686567171, 0.998364, 0.998364, 0.998364]) rejected=0 fee_conserved=true tx_relay_interval_ms=100 in_flight=32 offer_mode=open_loop
+phase6_native_signed_throughput_disk stage=converged node=miner logical_bytes=41362480
+phase6_native_signed_throughput_disk stage=converged node=submitter logical_bytes=41362512
+phase6_native_signed_throughput_disk stage=converged node=follower logical_bytes=41362512
+phase6_native_signed_throughput_disk stage=stopped node=miner logical_bytes=41363008
+phase6_native_signed_throughput_disk stage=stopped node=submitter logical_bytes=41363040
+phase6_native_signed_throughput_disk stage=stopped node=follower logical_bytes=41363040
+time-v: User time (seconds): 49.43
+time-v: System time (seconds): 16.61
+time-v: Elapsed (wall clock) time (h:mm:ss or m:ss): 9:06.09
+time-v: Maximum resident set size (kbytes): 1146824
+
+## run=cl-1500-r50
+commit=e7c1997ecbbac85858ca760096fe689457f20868
+env=KASCADE_SIMNET_TX_RELAY_INTERVAL_MS=50
+sha256=b3f2db41411bc369f00d09ddbaca76455949696009014e1b435599e254f11a75
+exit=0
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 410.09s
+phase6_native_signed_throughput_config tx_relay_interval_ms=50
+phase6_native_signed_throughput_offer offer_mode=closed_loop spends=15000 spends_per_wave=600 wave_interval_us=400000 nominal_offered_tps=1500.000 in_flight=32 fan_out=8 funding_coinbases=1875 block_bound=300 stop_when_drained=true
+phase6_native_signed_throughput_metrics stage=before node=miner p2p_tx=3074002 p2p_rx=385003 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=564703232 shared_process_cpu=0.2543367
+phase6_native_signed_throughput_metrics stage=before node=submitter p2p_tx=192504 p2p_rx=1536988 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=571719680 shared_process_cpu=0.27972883
+phase6_native_signed_throughput_metrics stage=before node=follower p2p_tx=192499 p2p_rx=1537014 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=573607936 shared_process_cpu=0.27639154
+phase6_native_signed_throughput_disk stage=before node=miner logical_bytes=26802484
+phase6_native_signed_throughput_disk stage=before node=submitter logical_bytes=26802516
+phase6_native_signed_throughput_disk stage=before node=follower logical_bytes=26802518
+phase6_native_signed_throughput_process available=true host_cpus=4 clock_ticks=100 samples=41 sampled_us=10047615 cpu_cores_mean=1.691 cpu_cores_p50_p95_max=[1.747, 2.426, 2.468] rss_kb_start=599652 rss_kb_end=798992 rss_kb_peak=798992 first_sample_offset_us=1672
+phase6_native_signed_throughput_backlog_summary node=miner samples=164 peak=600 final=292
+phase6_native_signed_throughput_mempool node=miner samples=164 sampled_peak=600 observed_spends=14505 propagation_us_p50_p95_max=Some([92451, 131283, 155910])
+phase6_native_signed_throughput_backlog_summary node=submitter samples=164 peak=600 final=292
+phase6_native_signed_throughput_mempool node=submitter samples=164 sampled_peak=600 observed_spends=14991 propagation_us_p50_p95_max=Some([44772, 79724, 98678])
+phase6_native_signed_throughput_backlog_summary node=follower samples=164 peak=599 final=292
+phase6_native_signed_throughput_mempool node=follower samples=164 sampled_peak=599 observed_spends=14092 propagation_us_p50_p95_max=Some([105542, 148328, 173540])
+phase6_native_signed_throughput_accounting offered=15000 included=15000 unsettled=0 blocks=51 block_bound=300
+phase6_native_signed_throughput_metrics stage=converged node=miner p2p_tx=10876162 p2p_rx=5144591 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=732188672 shared_process_cpu=0.68318707
+phase6_native_signed_throughput_metrics stage=converged node=submitter p2p_tx=3929640 p2p_rx=4091866 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=742871040 shared_process_cpu=0.8161785
+phase6_native_signed_throughput_metrics stage=converged node=follower p2p_tx=1214951 p2p_rx=6784296 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=751038464 shared_process_cpu=0.9702227
+phase6_native_signed_throughput_summary blocks=51 submitted=15000 accepted=15000 settled=15000 rejected=0 fees=2477025000 measured_bps=4.958875 measured_submitted_tps=1527.720714 measured_accepted_tps=1526.369081 measured_inclusion_tps=1486.621260 measured_fee_settlement_tps=1459.859003 workload_start_to_last_inclusion_us=10089994 workload_start_to_last_fee_settlement_us=10274964 fee_settlement_us_p50_p95_max=Some([451454, 637958, 667651]) all_tip_observation_us=55111 tip=9d4c780b4d77811140eb32e482dbbcddd48645c4da571f483eb013c07284cfcc
+phase6_native_signed_throughput_window window_blocks=51 empty_blocks=1 full_blocks_ge_99pct=25 window_us=10088262 window_bps=5.055380 nominal_offered_tps=1500.000 offered_tps=1527.990226 admission_tps=1526.638116 inclusion_tps=1486.876465 fee_settlement_tps=1460.105101 admission_us_p50_p95_p99_max=Some([7808, 19604, 27317, 35748]) inclusion_us_p50_p95_p99_max=Some([250586, 437013, 452305, 463597]) fee_settlement_us_p50_p95_p99_max=Some([451454, 637958, 653812, 667651]) compute_utilization_mean_p50_p95_max=Some([0.9564705882352942, 0.956088, 0.998364, 0.998364]) rejected=0 fee_conserved=true tx_relay_interval_ms=50 in_flight=32 offer_mode=closed_loop
+phase6_native_signed_throughput_disk stage=converged node=miner logical_bytes=28270499
+phase6_native_signed_throughput_disk stage=converged node=submitter logical_bytes=28270531
+phase6_native_signed_throughput_disk stage=converged node=follower logical_bytes=28270533
+phase6_native_signed_throughput_disk stage=stopped node=miner logical_bytes=28271027
+phase6_native_signed_throughput_disk stage=stopped node=submitter logical_bytes=28271059
+phase6_native_signed_throughput_disk stage=stopped node=follower logical_bytes=28271063
+time-v: User time (seconds): 26.77
+time-v: System time (seconds): 12.66
+time-v: Elapsed (wall clock) time (h:mm:ss or m:ss): 6:50.13
+time-v: Maximum resident set size (kbytes): 887012
+
+## run=cl-1500-r250
+commit=e7c1997ecbbac85858ca760096fe689457f20868
+env=KASCADE_SIMNET_TX_RELAY_INTERVAL_MS=250
+sha256=75fb4d0b63a49ce951e6f3479676d71861df417ee7bddd83915816727ba1e7ee
+exit=0
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 410.36s
+phase6_native_signed_throughput_config tx_relay_interval_ms=250
+phase6_native_signed_throughput_offer offer_mode=closed_loop spends=15000 spends_per_wave=600 wave_interval_us=400000 nominal_offered_tps=1500.000 in_flight=32 fan_out=8 funding_coinbases=1875 block_bound=300 stop_when_drained=true
+phase6_native_signed_throughput_metrics stage=before node=miner p2p_tx=2889760 p2p_rx=333507 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=574193664 shared_process_cpu=0.27397275
+phase6_native_signed_throughput_metrics stage=before node=submitter p2p_tx=166756 p2p_rx=1444887 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=577785856 shared_process_cpu=0.29024804
+phase6_native_signed_throughput_metrics stage=before node=follower p2p_tx=166751 p2p_rx=1444873 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=584306688 shared_process_cpu=0.28841987
+phase6_native_signed_throughput_disk stage=before node=miner logical_bytes=26801481
+phase6_native_signed_throughput_disk stage=before node=submitter logical_bytes=26801513
+phase6_native_signed_throughput_disk stage=before node=follower logical_bytes=26801511
+phase6_native_signed_throughput_process available=true host_cpus=4 clock_ticks=100 samples=41 sampled_us=10051831 cpu_cores_mean=1.878 cpu_cores_p50_p95_max=[1.951, 2.198, 2.508] rss_kb_start=609336 rss_kb_end=781764 rss_kb_peak=781764 first_sample_offset_us=1429
+phase6_native_signed_throughput_backlog_summary node=miner samples=155 peak=720 final=265
+phase6_native_signed_throughput_mempool node=miner samples=155 sampled_peak=720 observed_spends=14034 propagation_us_p50_p95_max=Some([233285, 325615, 379667])
+phase6_native_signed_throughput_backlog_summary node=submitter samples=155 peak=893 final=265
+phase6_native_signed_throughput_mempool node=submitter samples=155 sampled_peak=893 observed_spends=15000 propagation_us_p50_p95_max=Some([52550, 90028, 123713])
+phase6_native_signed_throughput_backlog_summary node=follower samples=155 peak=617 final=265
+phase6_native_signed_throughput_mempool node=follower samples=155 sampled_peak=617 observed_spends=12016 propagation_us_p50_p95_max=Some([275544, 391852, 443116])
+phase6_native_signed_throughput_accounting offered=15000 included=15000 unsettled=0 blocks=52 block_bound=300
+phase6_native_signed_throughput_metrics stage=converged node=miner p2p_tx=10486950 p2p_rx=5022144 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=728842240 shared_process_cpu=0.70490646
+phase6_native_signed_throughput_metrics stage=converged node=submitter p2p_tx=3899647 p2p_rx=3992181 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=764469248 shared_process_cpu=0.88138425
+phase6_native_signed_throughput_metrics stage=converged node=follower p2p_tx=1122497 p2p_rx=6494769 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=758775808 shared_process_cpu=1.044078
+phase6_native_signed_throughput_summary blocks=52 submitted=15000 accepted=15000 settled=15000 rejected=0 fees=2477025000 measured_bps=4.959969 measured_submitted_tps=1522.644067 measured_accepted_tps=1521.255931 measured_inclusion_tps=1457.545681 measured_fee_settlement_tps=1432.790087 workload_start_to_last_inclusion_us=10291272 workload_start_to_last_fee_settlement_us=10469084 fee_settlement_us_p50_p95_max=Some([590875, 1098288, 1649476]) all_tip_observation_us=3162 tip=36dd5ffcdc22fe6ba7cc686f45911abe70b98d5bab1e3e2f688ab89377920443
+phase6_native_signed_throughput_window window_blocks=52 empty_blocks=1 full_blocks_ge_99pct=40 window_us=10289799 window_bps=5.053548 nominal_offered_tps=1500.000 offered_tps=1522.871787 admission_tps=1521.483235 inclusion_tps=1457.754344 fee_settlement_tps=1432.991721 admission_us_p50_p95_p99_max=Some([6590, 24766, 38067, 47126]) inclusion_us_p50_p95_p99_max=Some([390486, 897625, 1033456, 1455660]) fee_settlement_us_p50_p95_p99_max=Some([590875, 1098288, 1235947, 1649476]) compute_utilization_mean_p50_p95_max=Some([0.9380769230769235, 0.998364, 0.998364, 0.998364]) rejected=0 fee_conserved=true tx_relay_interval_ms=250 in_flight=32 offer_mode=closed_loop
+phase6_native_signed_throughput_disk stage=converged node=miner logical_bytes=28280924
+phase6_native_signed_throughput_disk stage=converged node=submitter logical_bytes=28280956
+phase6_native_signed_throughput_disk stage=converged node=follower logical_bytes=28280954
+phase6_native_signed_throughput_disk stage=stopped node=miner logical_bytes=28281458
+phase6_native_signed_throughput_disk stage=stopped node=submitter logical_bytes=28281490
+phase6_native_signed_throughput_disk stage=stopped node=follower logical_bytes=28281488
+time-v: User time (seconds): 30.36
+time-v: System time (seconds): 12.95
+time-v: Elapsed (wall clock) time (h:mm:ss or m:ss): 6:50.39
+time-v: Maximum resident set size (kbytes): 870084
+
+## run=cl-1500-r500
+commit=e7c1997ecbbac85858ca760096fe689457f20868
+env=KASCADE_SIMNET_TX_RELAY_INTERVAL_MS=500
+sha256=4359e922417490260fb7810b4f20ee0ed7142c60ac4991b40981b12a86eeccb0
+exit=0
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 410.83s
+phase6_native_signed_throughput_config tx_relay_interval_ms=500
+phase6_native_signed_throughput_offer offer_mode=closed_loop spends=15000 spends_per_wave=600 wave_interval_us=400000 nominal_offered_tps=1500.000 in_flight=32 fan_out=8 funding_coinbases=1875 block_bound=300 stop_when_drained=true
+phase6_native_signed_throughput_metrics stage=before node=miner p2p_tx=2872830 p2p_rx=326987 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=562810880 shared_process_cpu=0.266458
+phase6_native_signed_throughput_metrics stage=before node=submitter p2p_tx=163495 p2p_rx=1436457 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=572735488 shared_process_cpu=0.28469878
+phase6_native_signed_throughput_metrics stage=before node=follower p2p_tx=163492 p2p_rx=1436373 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=575795200 shared_process_cpu=0.2878015
+phase6_native_signed_throughput_disk stage=before node=miner logical_bytes=26796397
+phase6_native_signed_throughput_disk stage=before node=submitter logical_bytes=26796429
+phase6_native_signed_throughput_disk stage=before node=follower logical_bytes=26796425
+phase6_native_signed_throughput_process available=true host_cpus=4 clock_ticks=100 samples=43 sampled_us=10552581 cpu_cores_mean=1.843 cpu_cores_p50_p95_max=[1.976, 2.509, 2.661] rss_kb_start=604404 rss_kb_end=802296 rss_kb_peak=802296 first_sample_offset_us=1630
+phase6_native_signed_throughput_backlog_summary node=miner samples=149 peak=989 final=54
+phase6_native_signed_throughput_mempool node=miner samples=149 sampled_peak=989 observed_spends=14693 propagation_us_p50_p95_max=Some([344117, 612013, 677418])
+phase6_native_signed_throughput_backlog_summary node=submitter samples=149 peak=1296 final=54
+phase6_native_signed_throughput_mempool node=submitter samples=149 sampled_peak=1296 observed_spends=15000 propagation_us_p50_p95_max=Some([59145, 101150, 125753])
+phase6_native_signed_throughput_backlog_summary node=follower samples=149 peak=975 final=54
+phase6_native_signed_throughput_mempool node=follower samples=149 sampled_peak=975 observed_spends=12420 propagation_us_p50_p95_max=Some([450695, 705920, 800840])
+phase6_native_signed_throughput_accounting offered=15000 included=15000 unsettled=0 blocks=54 block_bound=300
+phase6_native_signed_throughput_metrics stage=converged node=miner p2p_tx=10537202 p2p_rx=5003681 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=722915328 shared_process_cpu=0.696964
+phase6_native_signed_throughput_metrics stage=converged node=submitter p2p_tx=3895594 p2p_rx=3982698 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=731566080 shared_process_cpu=0.86743754
+phase6_native_signed_throughput_metrics stage=converged node=follower p2p_tx=1108087 p2p_rx=6554504 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=752238592 shared_process_cpu=1.0209228
+phase6_native_signed_throughput_summary blocks=54 submitted=15000 accepted=15000 settled=15000 rejected=0 fees=2477025000 measured_bps=4.961887 measured_submitted_tps=1521.561301 measured_accepted_tps=1520.696956 measured_inclusion_tps=1403.173200 measured_fee_settlement_tps=1378.244570 workload_start_to_last_inclusion_us=10690055 workload_start_to_last_fee_settlement_us=10883409 fee_settlement_us_p50_p95_max=Some([831619, 1312394, 2280712]) all_tip_observation_us=3870 tip=36fa744b95ee0e1fc6fb93850c75b866878a09ed9c0beab6da22525ef3c1e4c7
+phase6_native_signed_throughput_window window_blocks=54 empty_blocks=2 full_blocks_ge_99pct=41 window_us=10687181 window_bps=5.052782 nominal_offered_tps=1500.000 offered_tps=1522.005075 admission_tps=1521.140226 inclusion_tps=1403.550595 fee_settlement_tps=1378.608673 admission_us_p50_p95_p99_max=Some([6393, 27639, 40095, 54755]) inclusion_us_p50_p95_p99_max=Some([626327, 1119773, 1503979, 2087358]) fee_settlement_us_p50_p95_p99_max=Some([831619, 1312394, 1692524, 2280712]) compute_utilization_mean_p50_p95_max=Some([0.9033333333333334, 0.998364, 0.998364, 0.998364]) rejected=0 fee_conserved=true tx_relay_interval_ms=500 in_flight=32 offer_mode=closed_loop
+phase6_native_signed_throughput_disk stage=converged node=miner logical_bytes=28276878
+phase6_native_signed_throughput_disk stage=converged node=submitter logical_bytes=28276910
+phase6_native_signed_throughput_disk stage=converged node=follower logical_bytes=28276908
+phase6_native_signed_throughput_disk stage=stopped node=miner logical_bytes=28277412
+phase6_native_signed_throughput_disk stage=stopped node=submitter logical_bytes=28277444
+phase6_native_signed_throughput_disk stage=stopped node=follower logical_bytes=28277442
+time-v: User time (seconds): 31.64
+time-v: System time (seconds): 12.90
+time-v: Elapsed (wall clock) time (h:mm:ss or m:ss): 6:50.86
+time-v: Maximum resident set size (kbytes): 855404
+
+## run=cl-1500-r100-rep2
+commit=e7c1997ecbbac85858ca760096fe689457f20868
+env=X=1
+sha256=7bc3a1555c8a93ed05640659a382585fe1275c7861c8cf6d33d74d6d74938477
+exit=0
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 410.50s
+phase6_native_signed_throughput_config tx_relay_interval_ms=100
+phase6_native_signed_throughput_offer offer_mode=closed_loop spends=15000 spends_per_wave=600 wave_interval_us=400000 nominal_offered_tps=1500.000 in_flight=32 fan_out=8 funding_coinbases=1875 block_bound=300 stop_when_drained=true
+phase6_native_signed_throughput_metrics stage=before node=miner p2p_tx=3132258 p2p_rx=385001 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=574992384 shared_process_cpu=0.22781494
+phase6_native_signed_throughput_metrics stage=before node=submitter p2p_tx=192500 p2p_rx=1566149 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=583073792 shared_process_cpu=0.24824311
+phase6_native_signed_throughput_metrics stage=before node=follower p2p_tx=192501 p2p_rx=1566109 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=591482880 shared_process_cpu=0.24640726
+phase6_native_signed_throughput_disk stage=before node=miner logical_bytes=26837935
+phase6_native_signed_throughput_disk stage=before node=submitter logical_bytes=26837966
+phase6_native_signed_throughput_disk stage=before node=follower logical_bytes=26837967
+phase6_native_signed_throughput_process available=true host_cpus=4 clock_ticks=100 samples=41 sampled_us=10068247 cpu_cores_mean=2.420 cpu_cores_p50_p95_max=[2.389, 2.859, 2.908] rss_kb_start=619516 rss_kb_end=808240 rss_kb_peak=808240 first_sample_offset_us=1774
+phase6_native_signed_throughput_backlog_summary node=miner samples=152 peak=677 final=74
+phase6_native_signed_throughput_mempool node=miner samples=152 sampled_peak=677 observed_spends=14970 propagation_us_p50_p95_max=Some([137442, 209262, 265306])
+phase6_native_signed_throughput_backlog_summary node=submitter samples=152 peak=717 final=74
+phase6_native_signed_throughput_mempool node=submitter samples=152 sampled_peak=717 observed_spends=15000 propagation_us_p50_p95_max=Some([59512, 103096, 148158])
+phase6_native_signed_throughput_backlog_summary node=follower samples=152 peak=471 final=74
+phase6_native_signed_throughput_mempool node=follower samples=152 sampled_peak=471 observed_spends=11619 propagation_us_p50_p95_max=Some([214346, 290202, 361932])
+phase6_native_signed_throughput_accounting offered=15000 included=15000 unsettled=0 blocks=52 block_bound=300
+phase6_native_signed_throughput_metrics stage=converged node=miner p2p_tx=10898839 p2p_rx=5132727 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=734679040 shared_process_cpu=0.87401026
+phase6_native_signed_throughput_metrics stage=converged node=submitter p2p_tx=3928897 p2p_rx=4120591 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=748847104 shared_process_cpu=1.112331
+phase6_native_signed_throughput_metrics stage=converged node=follower p2p_tx=1203830 p2p_rx=6778248 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=752664576 shared_process_cpu=1.3103848
+phase6_native_signed_throughput_summary blocks=52 submitted=15000 accepted=15000 settled=15000 rejected=0 fees=2477025000 measured_bps=4.956176 measured_submitted_tps=1514.667074 measured_accepted_tps=1508.745459 measured_inclusion_tps=1456.097703 measured_fee_settlement_tps=1429.876670 workload_start_to_last_inclusion_us=10301506 workload_start_to_last_fee_settlement_us=10490415 fee_settlement_us_p50_p95_max=Some([485136, 730654, 1660745]) all_tip_observation_us=6412 tip=ee2c01e6b8d198cdcd049bd4aa9a0c7dff2a1153b0bfac748333cd76f21ecdc3
+phase6_native_signed_throughput_window window_blocks=52 empty_blocks=1 full_blocks_ge_99pct=37 window_us=10298571 window_bps=5.049244 nominal_offered_tps=1500.000 offered_tps=1515.116061 admission_tps=1509.190942 inclusion_tps=1456.512634 fee_settlement_tps=1430.276789 admission_us_p50_p95_p99_max=Some([11443, 37004, 50762, 66372]) inclusion_us_p50_p95_p99_max=Some([281859, 540105, 680078, 1473905]) fee_settlement_us_p50_p95_p99_max=Some([485136, 730654, 878253, 1660745]) compute_utilization_mean_p50_p95_max=Some([0.9380769230769234, 0.998364, 0.998364, 0.998364]) rejected=0 fee_conserved=true tx_relay_interval_ms=100 in_flight=32 offer_mode=closed_loop
+phase6_native_signed_throughput_disk stage=converged node=miner logical_bytes=28359042
+phase6_native_signed_throughput_disk stage=converged node=submitter logical_bytes=28359073
+phase6_native_signed_throughput_disk stage=converged node=follower logical_bytes=28359073
+phase6_native_signed_throughput_disk stage=stopped node=miner logical_bytes=28359576
+phase6_native_signed_throughput_disk stage=stopped node=submitter logical_bytes=28359607
+phase6_native_signed_throughput_disk stage=stopped node=follower logical_bytes=28359607
+time-v: User time (seconds): 35.48
+time-v: System time (seconds): 15.41
+time-v: Elapsed (wall clock) time (h:mm:ss or m:ss): 6:50.54
+time-v: Maximum resident set size (kbytes): 876856
+
+## run=cl-1500-r100-rep3
+commit=e7c1997ecbbac85858ca760096fe689457f20868
+env=X=1
+sha256=88f86a584fa054ba648592a1282dbe5dcc5d9730ba2b5c520716cedafc666887
+exit=0
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 410.26s
+phase6_native_signed_throughput_config tx_relay_interval_ms=100
+phase6_native_signed_throughput_offer offer_mode=closed_loop spends=15000 spends_per_wave=600 wave_interval_us=400000 nominal_offered_tps=1500.000 in_flight=32 fan_out=8 funding_coinbases=1875 block_bound=300 stop_when_drained=true
+phase6_native_signed_throughput_metrics stage=before node=miner p2p_tx=2967912 p2p_rx=384796 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=577552384 shared_process_cpu=0.2574424
+phase6_native_signed_throughput_metrics stage=before node=submitter p2p_tx=192396 p2p_rx=1483966 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=585232384 shared_process_cpu=0.27330038
+phase6_native_signed_throughput_metrics stage=before node=follower p2p_tx=192400 p2p_rx=1483946 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=584572928 shared_process_cpu=0.2754856
+phase6_native_signed_throughput_disk stage=before node=miner logical_bytes=26749868
+phase6_native_signed_throughput_disk stage=before node=submitter logical_bytes=26749901
+phase6_native_signed_throughput_disk stage=before node=follower logical_bytes=26749903
+phase6_native_signed_throughput_process available=true host_cpus=4 clock_ticks=100 samples=41 sampled_us=10049059 cpu_cores_mean=1.863 cpu_cores_p50_p95_max=[1.835, 2.507, 2.594] rss_kb_start=616960 rss_kb_end=802376 rss_kb_peak=802376 first_sample_offset_us=1410
+phase6_native_signed_throughput_backlog_summary node=miner samples=162 peak=635 final=292
+phase6_native_signed_throughput_mempool node=miner samples=162 sampled_peak=635 observed_spends=14715 propagation_us_p50_p95_max=Some([125673, 184431, 214554])
+phase6_native_signed_throughput_backlog_summary node=submitter samples=162 peak=635 final=292
+phase6_native_signed_throughput_mempool node=submitter samples=162 sampled_peak=635 observed_spends=14995 propagation_us_p50_p95_max=Some([46466, 83405, 102916])
+phase6_native_signed_throughput_backlog_summary node=follower samples=162 peak=418 final=292
+phase6_native_signed_throughput_mempool node=follower samples=162 sampled_peak=418 observed_spends=13799 propagation_us_p50_p95_max=Some([169422, 234748, 264615])
+phase6_native_signed_throughput_accounting offered=15000 included=15000 unsettled=0 blocks=51 block_bound=300
+phase6_native_signed_throughput_metrics stage=converged node=miner p2p_tx=10672656 p2p_rx=5112412 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=722489344 shared_process_cpu=0.70617217
+phase6_native_signed_throughput_metrics stage=converged node=submitter p2p_tx=3926282 p2p_rx=4027198 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=737320960 shared_process_cpu=0.8999148
+phase6_native_signed_throughput_metrics stage=converged node=follower p2p_tx=1186130 p2p_rx=6645458 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=756277248 shared_process_cpu=1.0496995
+phase6_native_signed_throughput_summary blocks=51 submitted=15000 accepted=15000 settled=15000 rejected=0 fees=2477025000 measured_bps=4.958234 measured_submitted_tps=1530.145318 measured_accepted_tps=1529.377171 measured_inclusion_tps=1486.507720 measured_fee_settlement_tps=1461.133726 workload_start_to_last_inclusion_us=10090764 workload_start_to_last_fee_settlement_us=10266000 fee_settlement_us_p50_p95_max=Some([458258, 622616, 1248982]) all_tip_observation_us=55977 tip=806f115293b5d871107ccb6eb35340a2a468253d33ab93476befe87bf6d5e1f0
+phase6_native_signed_throughput_window window_blocks=51 empty_blocks=1 full_blocks_ge_99pct=25 window_us=10089314 window_bps=5.054853 nominal_offered_tps=1500.000 offered_tps=1530.371809 admission_tps=1529.603434 inclusion_tps=1486.721475 fee_settlement_tps=1461.340246 admission_us_p50_p95_p99_max=Some([7645, 22936, 31116, 44163]) inclusion_us_p50_p95_p99_max=Some([256950, 422150, 462773, 1057437]) fee_settlement_us_p50_p95_p99_max=Some([458258, 622616, 661311, 1248982]) compute_utilization_mean_p50_p95_max=Some([0.956470588235294, 0.985356, 0.998364, 0.998364]) rejected=0 fee_conserved=true tx_relay_interval_ms=100 in_flight=32 offer_mode=closed_loop
+phase6_native_signed_throughput_disk stage=converged node=miner logical_bytes=28212443
+phase6_native_signed_throughput_disk stage=converged node=submitter logical_bytes=28212473
+phase6_native_signed_throughput_disk stage=converged node=follower logical_bytes=28212475
+phase6_native_signed_throughput_disk stage=stopped node=miner logical_bytes=28212977
+phase6_native_signed_throughput_disk stage=stopped node=submitter logical_bytes=28213007
+phase6_native_signed_throughput_disk stage=stopped node=follower logical_bytes=28213009
+time-v: User time (seconds): 31.99
+time-v: System time (seconds): 13.56
+time-v: Elapsed (wall clock) time (h:mm:ss or m:ss): 6:50.30
+time-v: Maximum resident set size (kbytes): 884432
+
+## run=github-perf-smoke (Actions run 48629238270, job 149448307655, ubuntu-latest 4 vCPU, rustc 1.100.1, commit e7c1997)
+[36;1mgrep -E '^test result: ok\. 1 passed' "$out/driver.log"[0m
+[36;1msed -n 's/^ *\(phase6_native_signed_throughput_process .*\)$/\1/p' "$out/driver.log" > "$out/process.txt"[0m
+[36;1msed -n 's/^ *\(phase6_native_signed_throughput_summary .*\)$/\1/p' "$out/driver.log" > "$out/summary.txt"[0m
+[36;1msed -n 's/^ *\(phase6_native_signed_throughput_window .*\)$/\1/p' "$out/driver.log" > "$out/window.txt"[0m
+phase6_native_signed_throughput_process available=true host_cpus=4 clock_ticks=100 samples=41 sampled_us=10046917 cpu_cores_mean=1.544 cpu_cores_p50_p95_max=[1.629, 2.226, 2.308] rss_kb_start=535768 rss_kb_end=672204 rss_kb_peak=672204 first_sample_offset_us=2361
+phase6_native_signed_throughput_summary blocks=51 submitted=10000 accepted=10000 settled=10000 rejected=0 fees=1651350000 measured_bps=4.963293 measured_submitted_tps=1029.187980 measured_accepted_tps=1028.659990 measured_inclusion_tps=992.118401 measured_fee_settlement_tps=973.704408 workload_start_to_last_inclusion_us=10079442 workload_start_to_last_fee_settlement_us=10270057 fee_settlement_us_p50_p95_max=Some([400283, 639424, 673968]) all_tip_observation_us=54826 tip=4796407f63ff93c0f20443fe0f73fdb4d49ab4610768c5b210c65985fed6f698
+phase6_native_signed_throughput_window window_blocks=51 empty_blocks=1 full_blocks_ge_99pct=25 window_us=10077030 window_bps=5.061015 nominal_offered_tps=1000.000 offered_tps=1029.443499 admission_tps=1028.915247 inclusion_tps=992.355842 fee_settlement_tps=973.933116 admission_us_p50_p95_p99_max=Some([5918, 16395, 21754, 24211]) inclusion_us_p50_p95_p99_max=Some([215009, 424011, 439987, 450358]) fee_settlement_us_p50_p95_p99_max=Some([400283, 639424, 656405, 673968]) compute_utilization_mean_p50_p95_max=Some([0.6376470588235292, 0.305688, 0.998364, 0.998364]) rejected=0 fee_conserved=true tx_relay_interval_ms=100 in_flight=32 offer_mode=closed_loop
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 279.78s
+
+## run=cl-1500-r100-30s
+commit=e70c7b16837c38a259e419a735ca4cc88c51bfe7
+env=KASCADE_SIMNET_THROUGHPUT_SPENDS=45000
+sha256=a59a86f4f0d8bd230a495740948ffc55e244c4f1837216b2172cd0cbe5176511
+exit=0
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 1213.24s
+phase6_native_signed_throughput_config tx_relay_interval_ms=100
+phase6_native_signed_throughput_offer offer_mode=closed_loop spends=45000 spends_per_wave=600 wave_interval_us=400000 nominal_offered_tps=1500.000 in_flight=32 fan_out=8 funding_coinbases=5625 block_bound=900 stop_when_drained=true
+phase6_native_signed_throughput_metrics stage=before node=miner p2p_tx=9650369 p2p_rx=1149554 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=976171008 shared_process_cpu=0.2815261
+phase6_native_signed_throughput_metrics stage=before node=submitter p2p_tx=574779 p2p_rx=4825179 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=981217280 shared_process_cpu=0.2859906
+phase6_native_signed_throughput_metrics stage=before node=follower p2p_tx=574775 p2p_rx=4825190 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=987774976 shared_process_cpu=0.29760653
+phase6_native_signed_throughput_disk stage=before node=miner logical_bytes=38035252
+phase6_native_signed_throughput_disk stage=before node=submitter logical_bytes=38007948
+phase6_native_signed_throughput_disk stage=before node=follower logical_bytes=38007865
+phase6_native_signed_throughput_process available=true host_cpus=4 clock_ticks=100 samples=121 sampled_us=30166408 cpu_cores_mean=1.860 cpu_cores_p50_p95_max=[1.830, 2.509, 2.669] rss_kb_start=1105908 rss_kb_end=1546560 rss_kb_peak=1548500 first_sample_offset_us=2877
+phase6_native_signed_throughput_backlog_summary node=miner samples=474 peak=605 final=292
+phase6_native_signed_throughput_mempool node=miner samples=474 sampled_peak=605 observed_spends=43361 propagation_us_p50_p95_max=Some([129175, 185858, 246767])
+phase6_native_signed_throughput_backlog_summary node=submitter samples=474 peak=756 final=292
+phase6_native_signed_throughput_mempool node=submitter samples=474 sampled_peak=756 observed_spends=44996 propagation_us_p50_p95_max=Some([48451, 85225, 114049])
+phase6_native_signed_throughput_backlog_summary node=follower samples=474 peak=599 final=292
+phase6_native_signed_throughput_mempool node=follower samples=474 sampled_peak=599 observed_spends=41701 propagation_us_p50_p95_max=Some([172061, 232362, 259143])
+phase6_native_signed_throughput_accounting offered=45000 included=45000 unsettled=0 blocks=151 block_bound=900
+phase6_native_signed_throughput_metrics stage=converged node=miner p2p_tx=33117660 p2p_rx=15400230 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=1477918720 shared_process_cpu=1.9419061
+phase6_native_signed_throughput_metrics stage=converged node=submitter p2p_tx=11787317 p2p_rx=12530321 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=1490141184 shared_process_cpu=1.965877
+phase6_native_signed_throughput_metrics stage=converged node=follower p2p_tx=3612913 p2p_rx=20587339 storage_bytes=0 mempool_entries=0 shared_process_rss_bytes=1512804352 shared_process_cpu=1.9679793
+phase6_native_signed_throughput_summary blocks=151 submitted=45000 accepted=45000 settled=45000 rejected=0 fees=7431075000 measured_bps=4.966762 measured_submitted_tps=1508.054336 measured_accepted_tps=1507.506939 measured_inclusion_tps=1489.664807 measured_fee_settlement_tps=1480.724956 workload_start_to_last_inclusion_us=30208137 workload_start_to_last_fee_settlement_us=30390519 fee_settlement_us_p50_p95_max=Some([489021, 681598, 1073318]) all_tip_observation_us=5662 tip=070be725801d6be3ad02c4c4c9dc636798aef51569eb3aac07230acf552e3967
+phase6_native_signed_throughput_window window_blocks=151 empty_blocks=1 full_blocks_ge_99pct=74 window_us=30205214 window_bps=4.999137 nominal_offered_tps=1500.000 offered_tps=1508.202074 admission_tps=1507.654569 inclusion_tps=1489.808964 fee_settlement_tps=1480.867388 admission_us_p50_p95_p99_max=Some([7540, 23591, 34947, 46773]) inclusion_us_p50_p95_p99_max=Some([286350, 477699, 504557, 869661]) fee_settlement_us_p50_p95_p99_max=Some([489021, 681598, 704656, 1073318]) compute_utilization_mean_p50_p95_max=Some([0.9691390728476812, 0.985356, 0.998364, 0.998364]) rejected=0 fee_conserved=true tx_relay_interval_ms=100 in_flight=32 offer_mode=closed_loop
+phase6_native_signed_throughput_disk stage=converged node=miner logical_bytes=77285816
+phase6_native_signed_throughput_disk stage=converged node=submitter logical_bytes=77237930
+phase6_native_signed_throughput_disk stage=converged node=follower logical_bytes=77238010
+phase6_native_signed_throughput_disk stage=stopped node=miner logical_bytes=77286350
+phase6_native_signed_throughput_disk stage=stopped node=submitter logical_bytes=77241884
+phase6_native_signed_throughput_disk stage=stopped node=follower logical_bytes=77238544
+time-v: User time (seconds): 96.71
+time-v: System time (seconds): 37.81
+time-v: Elapsed (wall clock) time (h:mm:ss or m:ss): 20:13.31
+time-v: Maximum resident set size (kbytes): 1797552
+# ol-2000-r100 per-block included (block order): [0, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 45]
+# ol-2000-r100 max compute=499182 max transient=326648
+# ol-1750-r100 per-block included (block order): [0, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 307, 1]
+# ol-1750-r100 max compute=499182 max transient=326648
+# cl-1500-r100-30s per-block included (block order): [0, 307, 293, 307, 294, 307, 293, 307, 293, 307, 293, 307, 293, 307, 293, 298, 302, 307, 293, 307, 293, 307, 293, 307, 293, 295, 305, 307, 293, 307, 293, 287, 307, 307, 299, 307, 293, 307, 293, 307, 293, 307, 304, 286, 303, 307, 293, 307, 297, 307, 289, 307, 297, 307, 292, 307, 300, 307, 283, 307, 307, 307, 279, 307, 293, 307, 293, 307, 293, 307, 293, 307, 295, 307, 291, 307, 293, 307, 298, 307, 302, 307, 287, 307, 285, 307, 293, 307, 293, 307, 293, 307, 295, 307, 291, 307, 298, 307, 288, 307, 293, 307, 299, 307, 303, 307, 277, 307, 299, 307, 293, 307, 298, 307, 300, 307, 275, 307, 293, 307, 293, 307, 296, 307, 290, 307, 293, 307, 299, 307, 287, 307, 293, 307, 294, 307, 292, 307, 293, 307, 293, 307, 293, 307, 293, 307, 293, 307, 293, 307, 292]
+# cl-1500-r100-30s max compute=499182 max transient=326648
