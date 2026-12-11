@@ -58,7 +58,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/run" && cd "$RUNNER_TEMP/run"
           tar -xf "$RUNNER_TEMP/dist/kascade-private-simnet-mvp-linux-x64.tar.gz"
           cd kascade-private-simnet-mvp && sha256sum -c SHA256SUMS
-          python3 mvp_acceptance.py . "$RUNNER_TEMP/evidence"
+          python3 mvp_acceptance.py . "$RUNNER_TEMP/evidence" --soak-minutes 30
       - uses: actions/upload-artifact@v4
         if: always()
         with:

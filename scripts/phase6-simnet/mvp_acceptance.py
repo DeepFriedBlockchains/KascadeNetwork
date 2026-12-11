@@ -35,6 +35,7 @@ class Acceptance:
         self.desktop_wallet = desktop_wallet.resolve() if desktop_wallet else None
         self.warmup_timeout = warmup_timeout
         self.impair_spec = impair
+        self.soak_minutes = 0
         self.impaired = False
         self.nodes = {}
         self.processes = {}
@@ -202,6 +203,42 @@ class Acceptance:
         ok = all(c["b_package_wallet"] == self.expected_b for c in cross.values())
         self.record("09b_desktop_wallet_interop", ok and d_address.startswith("kcadesim:"), desktop_address=d_address,
                     package_to_desktop=to_d, desktop_balance=d_balance, desktop_send=sent, cross_check=cross)
+
+    def soak(self, keys, expected_b):
+        """Sustained mining with a spend every 30 s rotated across nodes; checks steady rate and conservation."""
+        self.start_miner(keys["a"])
+        names = list(self.nodes)
+        sends, rates, started = [], [], time.time()
+        minute_mark = self.info("seed")
+        minute_t = time.time()
+        while time.time() - started < self.soak_minutes * 60:
+            via = names[len(sends) % 3]
+            sent = self.wallet_call("send", "--rpc", f"127.0.0.1:{self.nodes[via]['rpc']}", "--key",
+                                    str(self.evidence / "key-a.json"), "--to", keys["b"], "--amount", "1",
+                                    "--profile", str(self.profile))
+            self.wallet_call("wait", "--rpc", f"127.0.0.1:{self.nodes[names[(len(sends) + 1) % 3]]['rpc']}", "--txid",
+                             sent["txid"], "--address", keys["b"], "--confirmations", "1", "--timeout-secs", "120")
+            sends.append({"via": via, "txid": sent["txid"], "fee": sent["fee_kazmi"], "t": round(time.time() - started, 1)})
+            time.sleep(max(0.0, 30 - (time.time() - started) % 30))
+            if time.time() - minute_t >= 300:
+                now = self.info("seed")
+                rates.append(round((now["virtual_daa_score"] - minute_mark["virtual_daa_score"]) / (time.time() - minute_t), 3))
+                self.log(f"soak: {len(sends)} spends, last 5 min {rates[-1]} DAA/s, difficulty {now['difficulty']:.0f}")
+                minute_mark, minute_t = now, time.time()
+        self.stop("miner")
+        agreed = self.converged(["seed", "node-b", "node-c"], timeout=180)
+        target_b = expected_b + len(sends) * 10**8
+        balances = {name: self.balance(name, keys["b"]) for name in self.nodes}
+        a_bal = {name: self.balance(name, keys["a"])["total_kazmi"] for name in self.nodes}
+        steady = rates[2:] or rates
+        self.record("12_soak_sustained_mining_and_spends",
+                    all(b["total_kazmi"] == target_b for b in balances.values()) and len(set(a_bal.values())) == 1
+                    and len(sends) >= self.soak_minutes * 2 - 2,
+                    minutes=self.soak_minutes, spends=len(sends), fees_kazmi=sum(x["fee"] for x in sends),
+                    five_minute_rates=rates, steady_mean_rate=round(sum(steady) / len(steady), 3) if steady else None,
+                    b_balances=balances, a_totals=a_bal,
+                    tips={n: {k: i[k] for k in ("sink", "virtual_daa_score", "difficulty")} for n, i in agreed.items()},
+                    sends=sends)
 
     def tc(self, *args, check=True):
         return subprocess.run(["sudo", "-n", "tc", *args], capture_output=True, text=True, check=check).stdout
@@ -374,6 +411,9 @@ class Acceptance:
                     and recovered["node-c"]["virtual_daa_score"] > before["virtual_daa_score"],
                     node_c_before=before, hard_kill_returncode=killed_rc, recovered=recovered, balances_b=after)
 
+        if self.soak_minutes:
+            self.soak(keys, expected_b)
+
         summary = {"result": "PASS", "steps": [s["step"] for s in self.steps], "seconds": round(time.time() - self.started, 1),
                    "package": str(self.package)}
         (self.evidence / "summary.json").write_text(json.dumps(summary, indent=2))
@@ -391,8 +431,11 @@ def main():
                         help="seconds allowed for difficulty to converge near 5 BPS during the peerless bootstrap")
     parser.add_argument("--impair", help="Linux only, needs passwordless sudo: netem arguments applied to P2P "
                         "traffic after warm-up, e.g. 'delay 25ms 10ms distribution normal loss 2%%'")
+    parser.add_argument("--soak-minutes", type=int, default=0,
+                        help="after step 11, mine for N minutes with a 1 KCADE spend every 30 s rotated across nodes")
     args = parser.parse_args()
     run = Acceptance(args.package, args.evidence, args.port_base, args.desktop_wallet_cli, args.warmup_timeout, args.impair)
+    run.soak_minutes = args.soak_minutes
     try:
         run.run()
     finally:
