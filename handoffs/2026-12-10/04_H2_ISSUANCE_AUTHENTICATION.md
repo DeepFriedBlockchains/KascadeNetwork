@@ -65,13 +65,21 @@ Trust list (reviewer note 3, keep in the doc): once its predecessor is pruned, t
 - Release benchmark (manual, ignored test): width 2, 10,000 blocks +8.7%/block, records+states flat 130 entries / 22.5 KB; width 8 +2.6%; width 16 +0.4%. Raw: `/mnt/project-files/h2-v2/bench/release-bench-20261211.txt`. Design doc `docs/development/PHASE6_H2_V2_INCREMENTAL_STATE_2026-12-10.md` is current.
 - Still open: re-derive an unusable sink record from block data (V2R-1 full recovery); run the daemon test in CI (feature-gated, not compiled by CI); side-branch state audit; the low residual above.
 
+## Status update 2026-12-11 ~16:00 UTC (Dec 11 campaign, section 6)
+Commits on #178 after `86c02a7` (86c02a7 itself got no CI run; it differs from green 6f47599 only in docs and an ignored benchmark):
+- `c7ff06d` **V2R-1 closed: records re-derived from block data.** The startup audit rebuilds a chain block's settlement record from its own validated data (coinbase body, GHOSTDAG data, non-DAA mergeset, merged coinbase subsidies, DAA score, dev accrual before/after); mergeset fees are not needed because validation already checked the reconciliation identity. Sink: missing/undecodable/wrong record rewritten when the re-derived state agrees with every other usable source; stored state + record consistently tampered -> refuse to start. Mid-chain: state + record both corrupt -> repaired (was refused). Reviewer test `v2r1` un-ignored and passing; new test with a signed fee-bearing spend; re-derivation reproduces records exactly over dev payouts and red/non-DAA merges.
+- `3ccde4c` **Daemon dishonest-syncer test now runs in CI** (focused step in `ci.yaml`, branch-gated to `claude/project-thread-33p76s`, `--features h2-simnet-issuance-v2-experiment`). CI run 48813244206 on 3ccde4c: see below.
+- `8a84e91` [skip ci] worst-case mergeset benchmark `v2_max_mergeset_cost_benchmark`: mergeset 241 of the Simnet limit 248, up to 125 reds. Release, 40 rounds: merger validation 20.19 ms rule off vs 21.03 ms V2 (**+4.2%**); all 10,280 blocks 9.09 vs 9.33 ms. Raw: `/mnt/project-files/h2-v2/bench/release-max-mergeset-20261211.txt`.
+- `f1d4cfe` [skip ci] **decision record** `docs/development/PHASE6_H2_V2_INTEGRATION_CANDIDATE_2026-12-11.md` (proven / not proven / owner decisions) + design doc update.
+- `11cdaaa` restart residual from re-review 0a9eb0c fixed: at the "sink == imported pruning point" restart, a stored state is accepted only if every stored child body selecting the pruning point carries its commitment; otherwise the import is marked incomplete (re-fetched). Mutation check fails the new test.
+- Local at 11cdaaa: `cargo test -p kaspa-consensus --lib` **251 passed, 0 failed, 7 ignored** (ignored: 3 historic V1 review pins on 74f449b, 2 manual benchmarks, 2 pre-existing). Daemon test passes locally (31.6 s).
+- Patch backups: `/mnt/project-files/h2-v2/pending/`.
+
 ## Next tasks (priority order)
-1. Read CI for `e07342c`; fix any failure at root cause. Then run the daemon test in CI once (e.g. a workflow_dispatch or a focused CI step with `--features h2-simnet-issuance-v2-experiment`), since normal CI does not compile it.
-2. Re-derive an unusable sink record from local block data (closes V2R-1 fully; makes the refusal path rare).
-3. `--release` long-chain benchmark (10k+ blocks), plus a worst-case mergeset DoS measurement (`mergeset_size_limit` wide merges).
-4. Restart mid-import (kill between UTXO import and issuance import), and a receiver whose syncer serves a state for a *different* pruning point.
-5. Side-branch state audit; V2R-7 doc wording (the sink is not PoW-bound until its child exists).
-6. Independent re-review of `93453af..e07342c` (P2P import is new attack surface).
+1. Read CI on the #178 head (Test Suite 50-80 min, includes the new daemon step); fix any failure at root cause.
+2. Owner decisions in the decision record (MVP use, integration path, P2P message numbers 90/91).
+3. Independent re-review of `c7ff06d` (re-derivation) and `11cdaaa` (restart check).
+4. Side-branch state audit; multi-host run once the private Simnet MVP is up.
 
 ## Dependencies
 - Stacked on PR #175 (pruning-point issuance carrier). M-7 (PR #176) unique reward-slot ownership is a prerequisite for issuance under finite emission; H-2 authenticates whatever the coinbase manager attributes and does not itself enforce the 90/10 → 90/8/2 split (review finding R-6).
