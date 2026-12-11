@@ -439,6 +439,12 @@ jobs:
           RUST_BACKTRACE: '1'
         run: cargo nextest run -p kaspa-testing-integration --lib --features phase6-staging-preview -E 'test(authority_integration_preview_recovers_descendants_after_header_sync)'
 
+      - name: Run H-2 V2 fresh pruned receiver with dishonest syncers (isolated Simnet experiment)
+        if: github.head_ref == 'claude/project-thread-33p76s' || github.ref_name == 'claude/project-thread-33p76s'
+        env:
+          RUST_BACKTRACE: '1'
+        run: cargo nextest run -p kaspa-testing-integration --lib --features h2-simnet-issuance-v2-experiment -E 'test(=daemon_integration_tests::daemon_h2_v2_fresh_pruned_receiver_imports_authenticated_issuance_state)' --success-output immediate
+
       - name: Run isolated Simnet native proof-of-work regression
         run: >-
           cargo nextest run -p kaspa-testing-integration --test phase6_native_pow_relay --features phase6-staging-preview
