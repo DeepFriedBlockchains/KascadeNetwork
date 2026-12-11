@@ -25,7 +25,10 @@ Use the existing [daemon fixture](../../testing/integration/src/daemon_integrati
 | RPC sink/DAA snapshot coherence, in-process, 4 readers racing 300 commits | `b8d8fc8` | same | Pass. Pre-fix handler fails 3/3 locally. |
 | Sustained native 5 BPS, 3 namespace-linked nodes, netem delay+loss, 6 concurrent RPC readers | `90d7c47` (candidate #165+#170) | [48530409665](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/48530409665) | Step pass: 5.015329 BPS, 232,843 readings, 0 torn, all nodes converged. Full run pending at 11:55 UTC. |
 
-Open: transaction-load convergence with coherence checks (patch unverified), physical multi-host evidence, and owner approval to merge #170.
+| Integrated #165 + #170 (owner-approved merge into #165 branch) | `10acd5a` | [48626024239](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/48626024239), [48626024209](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/48626024209) | Pass, 8/8 jobs plus the Simnet lab package. Routed convergence 12/12; nextest 1630 passed. |
+| Full run of the stress candidate | `90d7c47` | [48530409665](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/48530409665) | Pass, 8/8. |
+
+Open: transaction-load convergence with coherence checks (patch unverified) and physical multi-host evidence. #170 was merged into #165's isolated branch on 2026-12-10, owner-approved.
 
 ## Reproducible acceptance evidence
 

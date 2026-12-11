@@ -78,6 +78,15 @@ Updated December 3, 2026.
 
 ### Three-node convergence #170 and integration candidate (updated 2026-12-10 ~11:55 UTC)
 
+**Integrated (owner-approved 2026-12-10 19:14 UTC, isolated #165 branch only):** #170 was merged into `validation/phase6-unified-five-bps-hard-exit-20261205` as `10acd5a` (no-ff; tree identical to `b8d8fc8`). #170 shows as merged. Nothing was merged to main and nothing was activated.
+- Tests run [48626024239](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/48626024239) on `10acd5a` passed **8/8**:
+  - The routed convergence step passed 12/12 sequences.
+  - The regression `daemon_block_dag_info_pairs_sink_with_daa_score` passed.
+  - Workspace nextest: 1630 passed, 36 skipped. Phase 6 authority integration: 47 passed. no-asm: 32 passed.
+- Native Simnet lab package run [48626024209](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/48626024209): package-and-smoke passed.
+- Candidate run 48530409665 (`90d7c47`, #165 + #170 + rpc-stress) finished 8/8.
+- Base for downstream work (Simnet MVP): #165 @ `10acd5a`. PRs stacked on the old #165 head (#171–#173) now sit on a base that includes #170.
+
 Packages: [`handoffs/2026-12-10/01_CORE_CONVERGENCE.md`](handoffs/2026-12-10/01_CORE_CONVERGENCE.md), [`02_UNIFIED_PHASE6_INTEGRATION.md`](handoffs/2026-12-10/02_UNIFIED_PHASE6_INTEGRATION.md).
 
 - **#170 @ `b8d8fc8` qualified:** run [48519119880](https://github.com/DeepFriedBlockchains/KascadeNetwork/actions/runs/48519119880) passed 8/8.
