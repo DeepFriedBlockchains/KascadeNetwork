@@ -220,3 +220,28 @@ Lower:
   Simnet, but it belongs in the operator notes.
 
 Daemon test, run independently here (not CI): `cargo test -p kaspa-testing-integration --features h2-simnet-issuance-v2-experiment daemon_h2_v2_fresh_pruned_receiver` **passed** (1 test, 31 s; covers a flipped history root, a withheld state and trailing bytes from a dishonest syncer). It does not restart the receiver mid-IBD, so it cannot see V2R-8.
+
+## Re-review of `6f47599` (V2R-8 fix and Simnet-only P2P gating, 2026-12-11)
+
+Local run on a detached checkout of `6f47599`:
+`cargo test -p kaspa-consensus --lib simnet_issuance -- --include-ignored`,
+28 passed, 4 failed. The 4 failures are expected: the three v1-rule tests
+(`r1_…`, `r2_…`, `v2_missing_…`, on the v1 path, which V2 replaces) and
+`v2r1_…` (recovery without a resync, deliberately open). Both V2R-8 tests pass:
+`v2r8_restart_between_pruning_point_import_and_first_body_does_not_refuse_to_start`
+and the author's `v2r8_restart_without_the_pruning_point_state_marks_the_import_incomplete`.
+
+- **V2R-8: fixed.** When the sink is the imported pruning point, the audit
+  accepts a present, well-formed state for that point. If the state is absent,
+  it clears the pruning-UTXO-set stable flag so IBD redoes the import.
+- **Gating: fixed.** Both the IBD reply route (message 91) and the server flow
+  (message 90) are registered only when `simnet_issuance_v2_mandatory` is set
+  and the network is Simnet. That is the same condition as consensus
+  `rule_active`. Other networks and builds treat the messages as unknown.
+- **Residual (low).** At that restart point the stored pruning-point state is
+  accepted without being re-checked, because the child's field may not be
+  available yet. Corruption at rest in exactly that window would later surface
+  as a rejected honest child of the pruning point. When the child's body is
+  present, the audit could compare the state against the child's field.
+
+No new defects in 354b0d8..6f47599.
