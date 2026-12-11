@@ -21,6 +21,15 @@ pub enum CoinbaseError {
 
     #[error("the finite-emission schedule cannot settle {0} carried by legacy dev-fee accrual")]
     FiniteEmissionLegacyAccrualCarried(u64),
+
+    #[error("mergeset of {0} blues is larger than the block's blue score {1}")]
+    RewardOrdinalUnderflow(usize, u64),
+
+    #[error("reward data missing for mergeset block {0}")]
+    RewardDataMissing(kaspa_hashes::Hash),
+
+    #[error("reward accounting overflow")]
+    RewardAccountingOverflow,
 }
 
 pub type CoinbaseResult<T> = std::result::Result<T, CoinbaseError>;

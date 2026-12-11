@@ -378,11 +378,36 @@ pub struct FiniteEmissionParams {
     pub developer_destination: Option<ScriptPublicKey>,
     /// KASCADE Community Fund output script. Required when the correction is active.
     pub community_destination: Option<ScriptPublicKey>,
+    /// How a rewarded block is mapped to a schedule slot (owner decision M-7, PENDING OWNER
+    /// APPROVAL). Ignored while `activation_daa_score` is `None`.
+    pub slot_rule: RewardSlotRule,
+}
+
+/// Mapping from a rewarded block to a zero-based schedule slot under the finite-emission
+/// correction. See `docs/development/PHASE6_REWARD_ACCOUNTING_2026-12-10.md`.
+///
+/// Neither rule is approved for activation. `DaaScore` is the original #173 mapping and is
+/// kept as the default so existing configurations keep their exact meaning.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RewardSlotRule {
+    /// `slot = daa_score - activation_daa_score`, one subsidy per rewarded source including
+    /// DAA-window reds. Known not to bound issuance on a DAG: parallel blocks share DAA scores.
+    DaaScore,
+    /// Mergeset-blue ordinal (M-7 proposal, draft #176). The `i`-th blue (selected parent first)
+    /// of a selected-chain block `C` has ordinal `blue_score(C) - |mergeset_blues(C)| + i`.
+    /// Reward unit = `ordinal - base_blue_score`; units `<= 0` are unpaid; schedule slot =
+    /// unit - 1. Red blocks own no slot and pay fees only. Unique along every selected chain.
+    MergesetBlueOrdinal { base_blue_score: u64 },
 }
 
 impl FiniteEmissionParams {
     /// The inactive configuration used by every network.
-    pub const DISABLED: Self = Self { activation_daa_score: None, developer_destination: None, community_destination: None };
+    pub const DISABLED: Self = Self {
+        activation_daa_score: None,
+        developer_destination: None,
+        community_destination: None,
+        slot_rule: RewardSlotRule::DaaScore,
+    };
 
     pub fn is_active(&self, daa_score: u64) -> bool {
         self.activation_daa_score.is_some_and(|activation| daa_score >= activation)

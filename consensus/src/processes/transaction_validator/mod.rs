@@ -24,6 +24,10 @@ pub struct TransactionValidator {
     coinbase_payload_script_public_key_max_len: u8,
     coinbase_maturity: u64,
     ghostdag_k: KType,
+    /// Coinbase outputs allowed beyond the inherited `ghostdag_k + 2`. Zero on every network;
+    /// 2 (developer + one KRN-or-KCF output) only when the disabled-by-default finite-emission
+    /// correction is configured. See `with_finite_emission_coinbase_outputs`.
+    coinbase_extra_outputs: u64,
     sig_cache: Cache<SigCacheKey, bool>,
     /// Verdicts of Halo 2 bundle verification, keyed by transaction id.
     ///
@@ -79,6 +83,7 @@ impl TransactionValidator {
             coinbase_payload_script_public_key_max_len,
             coinbase_maturity,
             ghostdag_k,
+            coinbase_extra_outputs: 0,
             sig_cache: Cache::with_counters(10_000, counters),
             // Sized well under the sig cache: a shielded tx is ~123 KB at full size, so the
             // population that matters here is the mempool and a template's worth of
@@ -89,6 +94,16 @@ impl TransactionValidator {
             mass_per_sig_op,
             shielded_network_domain,
         }
+    }
+
+    /// Allow the two fund outputs (developer, then KRN or KCF) the finite-emission coinbase
+    /// appends after the `ghostdag_k + 1` blue outputs and the red reward. Called by
+    /// `consensus/services.rs` only when `Params::finite_emission.activation_daa_score` is set,
+    /// which no network does. The exact output list is still enforced by coinbase equality in
+    /// UTXO validation; this is only the in-isolation size bound.
+    pub fn with_finite_emission_coinbase_outputs(mut self, configured: bool) -> Self {
+        self.coinbase_extra_outputs = if configured { 2 } else { 0 };
+        self
     }
 
     pub fn new_for_tests(
@@ -109,6 +124,7 @@ impl TransactionValidator {
             coinbase_payload_script_public_key_max_len,
             coinbase_maturity,
             ghostdag_k,
+            coinbase_extra_outputs: 0,
             sig_cache: Cache::with_counters(10_000, counters),
             // Sized well under the sig cache: a shielded tx is ~123 KB at full size, so the
             // population that matters here is the mempool and a template's worth of

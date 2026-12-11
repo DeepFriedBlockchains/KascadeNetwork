@@ -156,7 +156,8 @@ impl ConsensusServices {
             params.toccata_activation,
             params.mass_per_sig_op,
             params.genesis.hash.as_bytes(),
-        );
+        )
+        .with_finite_emission_coinbase_outputs(params.finite_emission.activation_daa_score.is_some());
 
         let pruning_point_manager = PruningPointManager::new(
             params.pruning_depth(),
