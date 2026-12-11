@@ -6,11 +6,17 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+import signal
 import socket
 import subprocess
+import sys
 
 
 ROOT = Path(__file__).resolve().parent
+WINDOWS = os.name == "nt"
+EXE = ".exe" if WINDOWS else ""
+# Variables a Windows process needs to start; never daemon options.
+WINDOWS_ENVIRONMENT = {"SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "PATHEXT"}
 LAB_NETWORKS = tuple(ipaddress.ip_network(network) for network in (
     "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"
 ))
@@ -38,17 +44,31 @@ def endpoint(value):
 
 def daemon_args(args, rpc):
     command = [
-        str(ROOT / "bin/kaspad"), "--simnet", "--nodnsseed", "--disable-upnp",
+        str(ROOT / f"bin/kaspad{EXE}"), "--simnet", "--nodnsseed", "--disable-upnp",
         f"--override-params-file={ROOT / 'native-pow.json'}",
         f"--listen={args.p2p}", f"--rpclisten={rpc}",
         f"--appdir={Path(args.data).resolve()}", "--perf-metrics",
         "--perf-metrics-interval-sec=5",
     ]
+    if args.utxoindex:
+        command.append("--utxoindex")
+    if args.json_rpc_port is not None:
+        command.append(f"--rpclisten-json=127.0.0.1:{args.json_rpc_port}")
     if args.peer is None:
         command.append("--outpeers=0")
     else:
         command.append(f"--connect={args.peer}")
     return command
+
+
+def replace_process(command, environment):
+    """Become the daemon or miner on POSIX; on Windows supervise it and forward console breaks."""
+    if not WINDOWS:
+        os.execve(command[0], command, environment)
+    # The child shares this console process group, so it receives Ctrl+C / Ctrl+Break directly.
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    signal.signal(signal.SIGBREAK, signal.SIG_IGN)
+    sys.exit(subprocess.call(command, env=environment))
 
 
 def main():
@@ -63,6 +83,14 @@ def main():
         help="allow mining from stale genesis on a peerless loopback lab node",
     )
     parser.add_argument("--mining-address")
+    parser.add_argument(
+        "--json-rpc-port", type=port,
+        help="also serve JSON wRPC on 127.0.0.1:PORT (desktop wallet)",
+    )
+    parser.add_argument(
+        "--utxoindex", action="store_true",
+        help="maintain the UTXO index needed for address balance queries (wallet testing)",
+    )
     args = parser.parse_args()
     if args.bootstrap_mining and (
         args.action not in {"profile", "start"} or args.peer is not None
@@ -71,7 +99,8 @@ def main():
         parser.error("--bootstrap-mining requires a peerless loopback profile or start")
     rpc = f"127.0.0.1:{args.rpc_port}"
     # Keep inherited daemon options from changing the packaged network profile.
-    environment = {name: value for name, value in os.environ.items() if name in {"HOME", "PATH", "LANG"}}
+    allowed = {"HOME", "PATH", "LANG"} | (WINDOWS_ENVIRONMENT if WINDOWS else set())
+    environment = {name: value for name, value in os.environ.items() if name.upper() in allowed}
     if args.action == "health":
         try:
             with socket.create_connection(("127.0.0.1", args.rpc_port), timeout=2):
@@ -83,10 +112,10 @@ def main():
         if not args.mining_address:
             parser.error("mine requires --mining-address with a disposable Simnet payout address")
         command = [
-            str(ROOT / "bin/zkas-miner"), "--rpc-server", rpc,
+            str(ROOT / f"bin/zkas-miner{EXE}"), "--rpc-server", rpc,
             "--mining-address", args.mining_address, "--threads", "1",
         ]
-        os.execve(command[0], command, environment)
+        replace_process(command, environment)
 
     command = daemon_args(args, rpc)
     if args.bootstrap_mining:
@@ -105,7 +134,7 @@ def main():
     if args.action == "profile":
         print(output, end="")
     else:
-        os.execve(command[0], command, environment)
+        replace_process(command, environment)
 
 
 if __name__ == "__main__":

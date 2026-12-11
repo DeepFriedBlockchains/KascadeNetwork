@@ -1,0 +1,190 @@
+name: Private Simnet MVP acceptance
+
+# TEST ONLY. Builds the private KASCADE Simnet MVP operator package on Linux and Windows and runs
+# the three-node loopback acceptance (mining near 5 BPS, signed spend, settlement, restart, wallet
+# errors), plus a Linux run under netem packet loss and delay. Long-running (difficulty warm-up),
+# so it is gated to the MVP branch and manual dispatch.
+#
+# This repository is PUBLIC: no package, key file or raw evidence is ever uploaded as an artifact
+# (any signed-in GitHub user can download artifacts). Only a sanitized step summary is printed to
+# the job log. The owner's package is assembled privately in the wallet repository.
+
+on:
+  pull_request:
+    paths:
+      - scripts/phase6-simnet/**
+      - rothschild/**
+      - docs/development/PHASE6_PRIVATE_SIMNET_MVP.md
+      - .github/workflows/phase6-private-simnet-mvp.yaml
+  workflow_dispatch:
+    inputs:
+      skip_acceptance:
+        description: "Run only build, package and the owner console smoke (no 35-minute warm-up acceptance)"
+        type: boolean
+        default: true
+      sustained_minutes:
+        description: "Also run the Linux sustained 5 BPS measurement for this many minutes after warm-up (0 = off)"
+        type: number
+        default: 0
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+env:
+  FEATURES: kaspa-addresses/kascade-address-identity
+
+jobs:
+  linux:
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'claude/project-thread-n1wnsu'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: arduino/setup-protoc@v3
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Build node, miner and test wallet
+        run: cargo build --locked --release -p kaspad -p kaspa-miner -p rothschild --bin kaspad --bin zkas-miner --bin kcade-simnet-testwallet --features "$FEATURES"
+      - name: Test wallet unit tests
+        run: cargo test --locked --release -p rothschild --bin kcade-simnet-testwallet --features "$FEATURES"
+      - name: Package twice and compare
+        run: |
+          out="$RUNNER_TEMP/dist"
+          python3 scripts/phase6-simnet/package_mvp.py target/release "$out/kascade-private-simnet-mvp-linux-x64.tar.gz"
+          python3 scripts/phase6-simnet/package_mvp.py target/release "$out/compare.tar.gz"
+          cmp "$out/kascade-private-simnet-mvp-linux-x64.tar.gz" "$out/compare.tar.gz"
+          rm "$out"/compare.tar.gz*
+          cd "$out" && sha256sum -c kascade-private-simnet-mvp-linux-x64.tar.gz.sha256
+      - name: Owner console smoke (keys, run, send, clean stop, restart)
+        run: |
+          mkdir -p "$RUNNER_TEMP/smoke" && cd "$RUNNER_TEMP/smoke"
+          tar -xf "$RUNNER_TEMP/dist/kascade-private-simnet-mvp-linux-x64.tar.gz"
+          python3 "$GITHUB_WORKSPACE/scripts/phase6-simnet/owner_smoke.py" kascade-private-simnet-mvp
+      - name: Three-node acceptance
+        if: github.event_name != 'workflow_dispatch' || !inputs.skip_acceptance
+        run: |
+          mkdir -p "$RUNNER_TEMP/run" && cd "$RUNNER_TEMP/run"
+          tar -xf "$RUNNER_TEMP/dist/kascade-private-simnet-mvp-linux-x64.tar.gz"
+          cd kascade-private-simnet-mvp && sha256sum -c SHA256SUMS
+          python3 mvp_acceptance.py . "$RUNNER_TEMP/evidence"
+      - name: Evidence summary (sanitized, no key files)
+        if: always() && (github.event_name != 'workflow_dispatch' || !inputs.skip_acceptance)
+        run: |
+          cat "$RUNNER_TEMP/evidence/steps.jsonl" || true
+          cat "$RUNNER_TEMP/evidence/summary.json" || true
+
+  linux-impaired:
+    if: github.event_name != 'workflow_dispatch' && github.head_ref == 'claude/project-thread-n1wnsu'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: arduino/setup-protoc@v3
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Build and package
+        run: |
+          cargo build --locked --release -p kaspad -p kaspa-miner -p rothschild --bin kaspad --bin zkas-miner --bin kcade-simnet-testwallet --features "$FEATURES"
+          python3 scripts/phase6-simnet/package_mvp.py target/release dist/kascade-private-simnet-mvp-linux-x64.tar.gz
+      - name: Acceptance under loopback packet loss and delay
+        run: |
+          sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" || true
+          sudo modprobe sch_netem || true
+          sudo tc qdisc add dev lo root netem delay 25ms 10ms distribution normal loss 2%
+          tc qdisc show dev lo
+          (cd dist && sha256sum -c kascade-private-simnet-mvp-linux-x64.tar.gz.sha256)
+          tar -xf dist/kascade-private-simnet-mvp-linux-x64.tar.gz
+          cd kascade-private-simnet-mvp && sha256sum -c SHA256SUMS
+          python3 mvp_acceptance.py . "$RUNNER_TEMP/evidence"
+      - name: Evidence summary (sanitized, no key files)
+        if: always()
+        run: |
+          cat "$RUNNER_TEMP/evidence/steps.jsonl" || true
+          cat "$RUNNER_TEMP/evidence/summary.json" || true
+
+  windows:
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'claude/project-thread-n1wnsu'
+    runs-on: windows-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: arduino/setup-protoc@v3
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Build node, miner and test wallet
+        shell: bash
+        run: cargo build --locked --release -p kaspad -p kaspa-miner -p rothschild --bin kaspad --bin zkas-miner --bin kcade-simnet-testwallet --features "$FEATURES"
+      - name: Test wallet unit tests
+        shell: bash
+        run: cargo test --locked --release -p rothschild --bin kcade-simnet-testwallet --features "$FEATURES"
+      - name: Package
+        shell: bash
+        run: |
+          python scripts/phase6-simnet/package_mvp.py target/release "$RUNNER_TEMP/dist/kascade-private-simnet-mvp-windows-x64.zip"
+          cat "$RUNNER_TEMP/dist/kascade-private-simnet-mvp-windows-x64.zip.sha256"
+      - name: Owner console smoke on Windows (keys, run, send, clean stop, restart)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\smoke" | Out-Null
+          Expand-Archive "$env:RUNNER_TEMP\dist\kascade-private-simnet-mvp-windows-x64.zip" -DestinationPath "$env:RUNNER_TEMP\smoke"
+          Get-ChildItem "$env:RUNNER_TEMP\smoke\kascade-private-simnet-mvp" -Filter *.cmd | Select-Object -ExpandProperty Name
+          python "$env:GITHUB_WORKSPACE\scripts\phase6-simnet\owner_smoke.py" "$env:RUNNER_TEMP\smoke\kascade-private-simnet-mvp"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Three-node acceptance on Windows
+        if: github.event_name != 'workflow_dispatch' || !inputs.skip_acceptance
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\run" | Out-Null
+          Expand-Archive "$env:RUNNER_TEMP\dist\kascade-private-simnet-mvp-windows-x64.zip" -DestinationPath "$env:RUNNER_TEMP\run"
+          Set-Location "$env:RUNNER_TEMP\run\kascade-private-simnet-mvp"
+          Get-Content SHA256SUMS | ForEach-Object {
+            $hash, $file = $_ -split '  ', 2
+            if ((Get-FileHash $file -Algorithm SHA256).Hash.ToLower() -ne $hash) { throw "digest mismatch: $file" }
+          }
+          python mvp_acceptance.py . "$env:RUNNER_TEMP\evidence"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Evidence summary (sanitized, no key files)
+        if: always() && (github.event_name != 'workflow_dispatch' || !inputs.skip_acceptance)
+        shell: pwsh
+        run: |
+          Get-Content "$env:RUNNER_TEMP\evidence\steps.jsonl" -ErrorAction SilentlyContinue
+          Get-Content "$env:RUNNER_TEMP\evidence\summary.json" -ErrorAction SilentlyContinue
+
+  linux-sustained:
+    if: github.event_name == 'workflow_dispatch' && inputs.sustained_minutes > 0
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    # Single host, three nodes on loopback: not physical multi-host qualification.
+    # Results are printed to the job log; no package artifact is uploaded.
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: arduino/setup-protoc@v3
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Build node, miner and test wallet
+        run: cargo build --locked --release -p kaspad -p kaspa-miner -p rothschild --bin kaspad --bin zkas-miner --bin kcade-simnet-testwallet --features "$FEATURES"
+      - name: Package
+        run: python3 scripts/phase6-simnet/package_mvp.py target/release "$RUNNER_TEMP/dist/kascade-private-simnet-mvp-linux-x64.tar.gz"
+      - name: Sustained rate
+        run: |
+          mkdir -p "$RUNNER_TEMP/run" && cd "$RUNNER_TEMP/run"
+          tar -xf "$RUNNER_TEMP/dist/kascade-private-simnet-mvp-linux-x64.tar.gz"
+          cd kascade-private-simnet-mvp && sha256sum -c SHA256SUMS
+          python3 sustained_rate.py . "$RUNNER_TEMP/evidence" --minutes "${{ inputs.sustained_minutes }}"
+      - name: Evidence tail
+        if: always()
+        run: |
+          tail -n 5 "$RUNNER_TEMP/evidence/sustained-samples.jsonl" || true
+          tail -n 80 "$RUNNER_TEMP/evidence/owner-run.log" || true
