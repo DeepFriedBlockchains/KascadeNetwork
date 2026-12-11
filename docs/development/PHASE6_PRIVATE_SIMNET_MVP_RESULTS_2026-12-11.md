@@ -2,6 +2,19 @@
 
 TEST ONLY. Isolated loopback Simnet, inherited economics (not KASCADE-approved), disposable keys.
 
+## Calibrated genesis `kcade-simnet-v1` (local run 4, all 13 steps passed)
+
+Same build and package as run 3 (`28efa4c`, sha256 `c32260b9…bb67`), fresh data directories.
+
+* Warm-up **721 s**. Per 60 s: 8.95, 8.73, 9.83, 8.77, 8.15 DAA/s at 16,384, then 6.73, 4.90, 4.60,
+  4.53, 5.28, 5.32 DAA/s at ~26,000–28,000 (gate: three in-band windows, difficulty not falling).
+* 06 rate on the three-node network: **5.30 blocks/s** over 120 s (636 blocks, DAA delta = block
+  delta), difficulty 25,935.
+* 07 spend, 08 settlement, 09 agreement, 10 errors, 10b maturity transition and 11 clean stop plus
+  SIGKILL with resync all passed. Total 1,113.8 s (run 2 on the inherited genesis: 2,281 s).
+* Not in this run: 09b desktop wallet interop (needed the updated wallet CLI) and the soak.
+* Evidence: project files `results/private-simnet-mvp-20261211/run4-kcade-simnet-v1/`.
+
 ## Calibrated genesis `kcade-simnet-v1` (local run 3, partial)
 
 Build `28efa4c` with `kaspa-addresses/kascade-address-identity`, `kaspa-consensus-core/kascade-simnet-genesis`,
@@ -76,8 +89,8 @@ not the 5 BPS rate. It led to the warm-up gate.
 1. **Cold-start warm-up is long.** A fresh chain from the inherited Simnet genesis starts at minimum
    difficulty. The sampled DAA (661 samples × 20 DAA) averages targets over the window, so the rate stays
    near 7 blocks/s for ~15 minutes after difficulty catches up, and reaches ~5–6 after ~33 minutes.
-   Operators should keep the warmed seed's data directory. A KASCADE-specific genesis with a realistic
-   starting difficulty would remove this; that is a genesis decision for the owner, not made here.
+   Operators should keep the warmed seed's data directory. Addressed by the owner-authorized
+   `kcade-simnet-v1` genesis (difficulty 2^14): warm-up 601–721 s instead of 1,982 s.
 2. **Followers cannot accept inbound peers.** `lab.py --peer` maps to `--connect`, which sets the inbound
    limit to 0. The lab is therefore a star around the seed. A mesh needs `--addpeer` support (not changed).
 3. **`zkas-miner` sometimes ignores SIGINT.** The driver kills it outright.
@@ -89,5 +102,5 @@ not the 5 BPS rate. It led to the warm-up gate.
 
 * Windows execution and Linux netem impairment: CI workflow `phase6-private-simnet-mvp.yaml` (pending).
 * Physical Windows 10/11 desktop and physical multi-host runs.
-* `kcade-<net>` network id (separate identity workstream); this package still uses `zkas-simnet`.
+* `kcade-simnet` network identity is integrated (#181) and verified in runs 3–4 (datadirs are `kcade-simnet` only).
 * Approved KASCADE economics (29B cap, 90/10 → 90/8/2) are not active.
