@@ -18,6 +18,10 @@ on:
         description: "Run only build, package and the owner console smoke (no 35-minute warm-up acceptance)"
         type: boolean
         default: true
+      sustained_minutes:
+        description: "Also run the Linux sustained 5 BPS measurement for this many minutes after warm-up (0 = off)"
+        type: number
+        default: 0
 
 permissions:
   contents: read
@@ -168,3 +172,32 @@ jobs:
             ${{ runner.temp }}/evidence/*.jsonl
             ${{ runner.temp }}/evidence/*.json
             ${{ runner.temp }}/evidence/*.log
+
+  linux-sustained:
+    if: github.event_name == 'workflow_dispatch' && inputs.sustained_minutes > 0
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    # Single host, three nodes on loopback: not physical multi-host qualification.
+    # Results are printed to the job log; no package artifact is uploaded.
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: arduino/setup-protoc@v3
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Build node, miner and test wallet
+        run: cargo build --locked --release -p kaspad -p kaspa-miner -p rothschild --bin kaspad --bin zkas-miner --bin kcade-simnet-testwallet --features "$FEATURES"
+      - name: Package
+        run: python3 scripts/phase6-simnet/package_mvp.py target/release "$RUNNER_TEMP/dist/kascade-private-simnet-mvp-linux-x64.tar.gz"
+      - name: Sustained rate
+        run: |
+          mkdir -p "$RUNNER_TEMP/run" && cd "$RUNNER_TEMP/run"
+          tar -xf "$RUNNER_TEMP/dist/kascade-private-simnet-mvp-linux-x64.tar.gz"
+          cd kascade-private-simnet-mvp && sha256sum -c SHA256SUMS
+          python3 sustained_rate.py . "$RUNNER_TEMP/evidence" --minutes "${{ inputs.sustained_minutes }}"
+      - name: Evidence tail
+        if: always()
+        run: |
+          tail -n 5 "$RUNNER_TEMP/evidence/sustained-samples.jsonl" || true
+          tail -n 80 "$RUNNER_TEMP/evidence/owner-run.log" || true
