@@ -1919,6 +1919,18 @@ impl ConsensusApi for Consensus {
         self.virtual_processor.import_pruning_point_utxo_set(new_pruning_point, imported_utxo_multiset)
     }
 
+    fn simnet_issuance_v2_active(&self) -> bool {
+        self.virtual_processor.simnet_issuance_v2_active()
+    }
+
+    fn get_simnet_issuance_v2_state(&self, block: Hash) -> Option<Vec<u8>> {
+        self.virtual_processor.simnet_issuance_v2_state_encoded(block)
+    }
+
+    fn import_simnet_issuance_v2_state(&self, encoded_state: &[u8], child: &Block) -> Result<(), String> {
+        self.virtual_processor.import_simnet_issuance_v2_state_encoded(encoded_state, child)
+    }
+
     fn import_pruning_point_smt(
         &self,
         new_pruning_point: Hash,

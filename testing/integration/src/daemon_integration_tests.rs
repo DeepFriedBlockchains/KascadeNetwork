@@ -2464,3 +2464,126 @@ async fn daemon_cleaning_test() {
     assert_eq!(async_runtime.strong_count(), 0);
     assert_eq!(core.strong_count(), 0);
 }
+
+/// Owner decision H-2 V2 (isolated Simnet experiment): a genuinely fresh pruned
+/// receiver obtains the pruning point's issuance state through P2P IBD, refuses it
+/// from dishonest syncers, and then keeps validating V2 blocks.
+///
+/// Run: `cargo nextest run -p kaspa-testing-integration --features
+/// h2-simnet-issuance-v2-experiment daemon_h2_v2_fresh_pruned_receiver`.
+#[cfg(feature = "h2-simnet-issuance-v2-experiment")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn daemon_h2_v2_fresh_pruned_receiver_imports_authenticated_issuance_state() {
+    use kaspa_p2p_flows::v10::request_pruning_point_issuance_state::{
+        FORGE_FLIP, FORGE_MODE, FORGE_NONE, FORGE_TRAILING, FORGE_WITHHOLD,
+    };
+    use std::sync::atomic::Ordering;
+
+    init_allocator_with_default_settings();
+    kaspa_core::log::try_init_logger("INFO,kaspa_testing_integration=trace");
+    FORGE_MODE.store(FORGE_NONE, Ordering::SeqCst);
+
+    let override_params_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/params/seqcommit_sync_test_params.json");
+    let params = load_override_params(&override_params_path);
+    let args = Args {
+        simnet: true,
+        unsafe_rpc: true,
+        enable_unsynced_mining: true,
+        disable_upnp: true,
+        override_params_file: Some(override_params_path.to_string_lossy().to_string()),
+        simnet_issuance_v2_experiment: true,
+        ..Default::default()
+    };
+    let total_fd_limit = 10;
+
+    // Syncer: mine V2 blocks (the template carries the field) until the pruning point
+    // has moved well off genesis.
+    let mut syncer = Daemon::new_random_with_args(args.clone(), total_fd_limit);
+    let syncer_rpc = syncer.start().await;
+    let (_, miner_pk) = secp256k1::generate_keypair(&mut thread_rng());
+    let miner_address =
+        Address::new(syncer.network.into(), kaspa_addresses::Version::PubKey, &miner_pk.x_only_public_key().0.serialize());
+    let mine = |count: usize| {
+        let rpc = syncer_rpc.clone();
+        let address = miner_address.clone();
+        async move {
+            for _ in 0..count {
+                let template = rpc.get_block_template(address.clone(), vec![]).await.unwrap();
+                rpc.submit_block(template.block, false).await.unwrap();
+            }
+        }
+    };
+    let limit = (params.pruning_depth() + 2 * params.finality_depth()) as usize + 200;
+    let mut mined = 0;
+    while syncer_rpc.get_block_dag_info().await.unwrap().pruning_point_hash == SIMNET_GENESIS.hash {
+        assert!(mined < limit, "syncer pruning point did not advance");
+        mine(10).await;
+        mined += 10;
+    }
+    mine(20).await;
+    let syncer_info = syncer_rpc.get_block_dag_info().await.unwrap();
+    let target_daa = syncer_rpc.get_server_info().await.unwrap().virtual_daa_score;
+    assert_ne!(syncer_info.pruning_point_hash, SIMNET_GENESIS.hash);
+
+    // Fresh receiver.
+    let mut receiver = Daemon::new_random_with_args(args.clone(), total_fd_limit);
+    let receiver_rpc = receiver.start().await;
+
+    // Dishonest syncer: every mode must leave the receiver without a usable
+    // pruning-point import (it may keep the PoW-checked headers, as for any failed
+    // UTXO import) and without having validated anything above it.
+    for (mode, name) in [(FORGE_FLIP, "flipped history root"), (FORGE_WITHHOLD, "withheld state"), (FORGE_TRAILING, "trailing bytes")]
+    {
+        FORGE_MODE.store(mode, Ordering::SeqCst);
+        receiver_rpc.add_peer(format!("127.0.0.1:{}", syncer.p2p_port).try_into().unwrap(), false).await.unwrap();
+        tokio::time::sleep(Duration::from_secs(8)).await;
+        assert!(
+            receiver_rpc.get_server_info().await.unwrap().virtual_daa_score < target_daa,
+            "{name}: the receiver must not complete IBD from a dishonest syncer"
+        );
+        for peer in receiver_rpc.get_connected_peer_info().await.unwrap().peer_info {
+            let _ = receiver_rpc.ban(peer.address.ip).await;
+            let _ = receiver_rpc.unban(peer.address.ip).await;
+        }
+    }
+
+    // Honest syncer: the receiver imports the pruning point with its authenticated
+    // issuance state and catches up.
+    FORGE_MODE.store(FORGE_NONE, Ordering::SeqCst);
+    receiver_rpc.add_peer(format!("127.0.0.1:{}", syncer.p2p_port).try_into().unwrap(), true).await.unwrap();
+    let check = receiver_rpc.clone();
+    wait_for(
+        200,
+        300,
+        move || {
+            let client = check.clone();
+            Box::pin(async move { client.get_server_info().await.unwrap().virtual_daa_score >= target_daa })
+        },
+        "receiver did not complete IBD from the honest syncer",
+    )
+    .await;
+    let receiver_info = receiver_rpc.get_block_dag_info().await.unwrap();
+    assert_ne!(receiver_info.pruning_point_hash, SIMNET_GENESIS.hash, "the receiver is a genuinely pruned node");
+    assert_eq!(receiver_info.pruning_point_hash, syncer_info.pruning_point_hash);
+
+    // New V2 blocks above the imported pruning point are validated (a missing
+    // issuance anchor would fail-stop the receiver here).
+    mine(15).await;
+    let sink = syncer_rpc.get_block_dag_info().await.unwrap().sink;
+    let check = receiver_rpc.clone();
+    wait_for(
+        200,
+        150,
+        move || {
+            let client = check.clone();
+            Box::pin(async move { client.get_block_dag_info().await.unwrap().sink == sink })
+        },
+        "receiver did not follow new V2 blocks",
+    )
+    .await;
+
+    syncer_rpc.disconnect().await.unwrap();
+    receiver_rpc.disconnect().await.unwrap();
+    syncer.shutdown();
+    receiver.shutdown();
+}

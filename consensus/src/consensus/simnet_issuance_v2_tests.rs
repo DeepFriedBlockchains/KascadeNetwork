@@ -785,6 +785,25 @@ async fn v2_pruning_point_state_import_rejects_forged_states_and_adversarial_chi
     assert!(matches!(import(gross, &child), Err(E::AboveScheduleBound { .. })));
     let unbalanced = IncrementalIssuanceState { deferred: honest.deferred + 1, ..honest };
     assert!(matches!(import(unbalanced, &child), Err(E::Conservation(_))));
+    // The wire form used over P2P: strict decoding, then the same checks.
+    let encoded = node.virtual_processor.simnet_issuance_v2_state_encoded(pp).expect("the node holds its pruning point's state");
+    let decoded: IncrementalIssuanceState = bincode::deserialize(&encoded).unwrap();
+    assert_eq!(decoded, honest);
+    let import_encoded = |bytes: &[u8], block: &Block| node.virtual_processor.import_simnet_issuance_v2_state_encoded(bytes, block);
+    let mut trailing = encoded.clone();
+    trailing.push(0);
+    assert!(import_encoded(&trailing, &child).unwrap_err().contains("trailing"));
+    assert!(import_encoded(&encoded[..encoded.len() - 1], &child).unwrap_err().contains("undecodable"));
+    assert!(import_encoded(&[], &child).is_err());
+    // The daemon test's dishonest syncer flips bit 0 of byte 72: that must land in
+    // the history root (decodable, conserving), so only the commitment catches it.
+    let mut flipped = encoded.clone();
+    flipped[72] ^= 1;
+    let flipped_state: IncrementalIssuanceState = bincode::deserialize(&flipped).unwrap();
+    assert_eq!(IncrementalIssuanceState { history_root: honest.history_root, ..flipped_state }, honest);
+    assert_ne!(flipped_state.history_root, honest.history_root);
+    assert!(import_encoded(&flipped, &child).unwrap_err().contains("CommitmentMismatch"));
+    import_encoded(&encoded, &child).unwrap();
     // Not demonstrated here: a heavier attacker chain forked at the pruning point is
     // refused by an already-synced node (PruningViolation), so the honest-majority
     // limit can only be exercised with a genuinely fresh receiver during IBD.
@@ -796,3 +815,82 @@ async fn v2_pruning_point_state_import_rejects_forged_states_and_adversarial_chi
 // docs/development/PHASE6_H2_V2_INDEPENDENT_REVIEW_2026-12-10.md.
 #[path = "simnet_issuance_v2_independent_review_tests.rs"]
 mod independent_review;
+
+/// Bytes and entries stored under one RocksDB prefix.
+fn prefix_usage(db: &kaspa_database::prelude::DB, prefix: u8) -> (usize, usize) {
+    db.prefix_iterator([prefix])
+        .map(Result::unwrap)
+        .take_while(|(key, _)| key.first() == Some(&prefix))
+        .fold((0, 0), |(entries, bytes), (key, value)| (entries + 1, bytes + key.len() + value.len()))
+}
+
+/// Long-chain cost benchmark (manual: `cargo test --release -p kaspa-consensus --lib
+/// v2_long_chain_cost_benchmark -- --ignored --nocapture`). Mines the same chain
+/// shape on a V2 node and a rule-off node, with two parallel blocks per level so
+/// every chain block merges a non-trivial mergeset, and reports:
+/// - wall time per block for each, and the V2 overhead;
+/// - the V2 state/record footprint with pruning, which must stay bounded by the
+///   pruning window, not grow with chain length.
+/// Asserts only the bounded footprint and exact conservation; timings are printed.
+#[tokio::test]
+#[ignore = "benchmark; run manually with --release"]
+async fn v2_long_chain_cost_benchmark() {
+    let levels: usize = std::env::var("H2_BENCH_LEVELS").ok().and_then(|v| v.parse().ok()).unwrap_or(1_500);
+    let config = base_config(|params| {
+        params.blockrate.finality_depth = 20;
+        params.blockrate.pruning_depth = 60;
+    });
+    let records = kaspa_database::registry::DatabaseStorePrefixes::KascadeSimnetIssuanceReplay as u8;
+    let states = kaspa_database::registry::DatabaseStorePrefixes::KascadeSimnetIssuanceStateV2 as u8;
+    let mut report = Vec::new();
+    for (label, rule_config) in [("rule off", config.clone()), ("V2", v2(&config))] {
+        let directory = kaspa_database::utils::get_kaspa_tempdir();
+        let db = ConnBuilder::default().with_files_limit(10).with_db_path(directory.path().to_owned()).build().unwrap();
+        let (sender, _notifications) = async_channel::unbounded();
+        let node = TestConsensus::with_db(db.clone(), &rule_config, sender);
+        let workers = node.init();
+        let start = std::time::Instant::now();
+        let mut peak = (0, 0);
+        let mut tips = vec![config.genesis.hash];
+        for level in 0..levels {
+            let index = level as u64 + 1;
+            // Two siblings over both previous tips: each merges the other's parent sibling.
+            let a = build(&node, tips.clone(), index, index, b"a".to_vec());
+            let b = build(&node, tips.clone(), index, 1_000_000 + index, b"b".to_vec());
+            assert!(submit(&node, &a).await.has_block_body());
+            assert!(submit(&node, &b).await.has_block_body());
+            tips = vec![a.hash(), b.hash()];
+            if level % 250 == 249 {
+                node.wait_for_pruning_to_settle(std::time::Duration::from_secs(300));
+                let (r, s) = (prefix_usage(&db, records), prefix_usage(&db, states));
+                peak = (peak.0.max(r.0 + s.0), peak.1.max(r.1 + s.1));
+            }
+        }
+        let elapsed = start.elapsed();
+        let blocks = 2 * levels;
+        if label == "V2" {
+            let sink = node.get_sink();
+            let state = node.virtual_processor.simnet_issuance_state_for_test(sink).unwrap();
+            assert_eq!(state.paid + state.deferred, state.minted);
+            assert_eq!(state.selected_index as usize, levels, "every level added one chain block");
+            println!(
+                "H2-BENCH V2: sink state selected_index {} claim_count {} minted {}",
+                state.selected_index, state.claim_count, state.minted
+            );
+            // Bounded by the pruning window (pruning depth + finality slack), with
+            // both parallel blocks of each level possibly holding a state.
+            let bound = 2 * 2 * (60 + 2 * 20 + 250);
+            assert!(peak.0 <= bound, "V2 footprint grew with chain length: {} entries > {bound}", peak.0);
+            println!(
+                "H2-BENCH V2: peak {} entries / {} bytes for records+states over {blocks} blocks (unpruned would be ~{} entries)",
+                peak.0,
+                peak.1,
+                2 * blocks
+            );
+        }
+        println!("H2-BENCH {label}: {blocks} blocks in {:.2?} = {:.3} ms/block", elapsed, elapsed.as_secs_f64() * 1e3 / blocks as f64);
+        report.push(elapsed);
+        node.shutdown(workers);
+    }
+    println!("H2-BENCH V2 overhead: {:+.1}%", (report[1].as_secs_f64() / report[0].as_secs_f64() - 1.0) * 100.0);
+}

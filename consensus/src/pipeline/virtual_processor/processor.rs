@@ -176,7 +176,6 @@ pub struct VirtualStateProcessor {
     pub(super) body_tips_store: Arc<RwLock<DbTipsStore>>,
     pub(super) depth_store: Arc<DbDepthStore>,
     pub(super) selected_chain_store: Arc<RwLock<DbSelectedChainStore>>,
-    #[cfg(any(test, feature = "phase6-staging-preview"))]
     pub(super) headers_selected_tip_store: Arc<RwLock<crate::model::stores::headers_selected_tip::DbHeadersSelectedTipStore>>,
     pub(super) pruning_samples_store: Arc<DbPruningSamplesStore>,
 
@@ -323,7 +322,6 @@ impl VirtualStateProcessor {
             body_tips_store: storage.body_tips_store.clone(),
             depth_store: storage.depth_store.clone(),
             selected_chain_store: storage.selected_chain_store.clone(),
-            #[cfg(any(test, feature = "phase6-staging-preview"))]
             headers_selected_tip_store: storage.headers_selected_tip_store.clone(),
             pruning_samples_store: storage.pruning_samples_store.clone(),
             utxo_diffs_store: storage.utxo_diffs_store.clone(),
@@ -2738,11 +2736,6 @@ impl VirtualStateProcessor {
     #[cfg(test)]
     pub(crate) fn simnet_issuance_rule_active(&self) -> bool {
         self.simnet_issuance_rule
-    }
-
-    #[cfg(test)]
-    pub(crate) fn simnet_issuance_v2_active(&self) -> bool {
-        self.simnet_issuance_v2
     }
 
     #[cfg(test)]

@@ -17,6 +17,8 @@ pub(crate) mod request_pruning_point_smt_state;
 use request_pruning_point_smt_state::RequestPruningPointSmtStateFlow;
 pub(crate) mod request_pruning_point_shielded_state;
 use request_pruning_point_shielded_state::RequestPruningPointShieldedStateFlow;
+pub mod request_pruning_point_issuance_state;
+use request_pruning_point_issuance_state::RequestPruningPointIssuanceStateFlow;
 pub(crate) mod request_shielded_history;
 use request_shielded_history::RequestShieldedHistoryFlow;
 
@@ -62,6 +64,8 @@ pub fn register(ctx: FlowContext, router: Arc<Router>, protocol_version: u32) ->
                 // That was read as "peers do not support this" and it is the reason the backfill
                 // has never once completed.
                 KaspadMessagePayloadType::ShieldedHistoryChunk,
+                // H-2 V2 (isolated Simnet experiment) reply.
+                KaspadMessagePayloadType::PruningPointIssuanceState,
             ]),
             relay_receiver,
             body_only_ibd_permitted,
@@ -121,6 +125,11 @@ pub fn register(ctx: FlowContext, router: Arc<Router>, protocol_version: u32) ->
             ctx.clone(),
             router.clone(),
             router.subscribe(vec![KaspadMessagePayloadType::RequestShieldedHistory]),
+        )),
+        Box::new(RequestPruningPointIssuanceStateFlow::new(
+            ctx.clone(),
+            router.clone(),
+            router.subscribe(vec![KaspadMessagePayloadType::RequestPruningPointIssuanceState]),
         )),
         Box::new(RequestPruningPointShieldedStateFlow::new(
             ctx.clone(),
