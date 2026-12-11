@@ -67,3 +67,18 @@ Mine with wRPC `getBlockTemplate {payAddress: "kcadesim:…"}` then `submitBlock
 > 3. Do F-4 (existing-datadir copy test) and a mixed default/feature multi-node Simnet peering test, all in throwaway appdirs.
 >
 > Do not change the `zkas-<net>` network-ID string, genesis payloads or domain separators. Never merge or enable the feature by default. Record evidence in the plan doc and report commits and test counts.
+
+## Update 2026-12-11: provisional `kcade-<net>` network identity implemented (draft #181 @ `6fff0ee`)
+- The owner gave provisional naming approval on 2026-12-10, for isolated fresh profiles only. Q1 is therefore implemented for testing, but the **final** network-identity decision is still open.
+- Feature `kaspad/kascade-network-identity`:
+  - The handshake name and the datadir become `kcade-<net>`.
+  - Inherited names are refused.
+  - A fail-closed `NETWORK_IDENTITY` marker guard is added.
+- The live check `scripts/identity/kcade_network_identity_check.mjs` passed 11/11 against two ZKAS builds.
+- Proposal and residual risks: `docs/development/NETWORK_IDENTITY_KCADE_PROPOSAL_2026-12-11.md`. The main residual risk is the shared genesis, and the doc recommends a new genesis before any value-bearing network.
+- CI for `6fff0ee` was started by the push. Read its result before further work.
+- Next steps:
+  - F-3 and F-4 above.
+  - Run the 5-BPS profile under `kcade-simnet`.
+  - A multi-host run.
+  - An owner decision on genesis separation.
