@@ -434,12 +434,15 @@ async fn header_in_isolation_validation_test() {
 
     {
         let mut block = block.clone();
-        let block_version = BLOCK_VERSION - 1;
+        // KASCADE activates Toccata from genesis on every network, so the expected header
+        // version is derived from the configured fork schedule rather than the pre-fork constant.
+        let expected_block_version = config.block_version().get(block.header.daa_score);
+        let block_version = expected_block_version - 1;
         block.header.version = block_version;
         match consensus.validate_and_insert_block(block.to_immutable()).virtual_state_task.await {
             Err(RuleError::WrongBlockVersion(wrong_version, expected_version)) => {
                 assert_eq!(wrong_version, block_version);
-                assert_eq!(expected_version, BLOCK_VERSION);
+                assert_eq!(expected_version, expected_block_version);
             }
             res => {
                 panic!("Unexpected result: {res:?}")
