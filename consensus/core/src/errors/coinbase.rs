@@ -30,6 +30,9 @@ pub enum CoinbaseError {
 
     #[error("reward accounting overflow")]
     RewardAccountingOverflow,
+
+    #[error("KRN reward state is unavailable for the settling block's selected parent {0}")]
+    KrnStateUnavailable(kaspa_hashes::Hash),
 }
 
 pub type CoinbaseResult<T> = std::result::Result<T, CoinbaseError>;

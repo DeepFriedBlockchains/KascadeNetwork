@@ -6,6 +6,13 @@ pub mod finite_emission;
 pub mod ghostdag;
 #[cfg(test)]
 mod issuance_checkpoint_model;
+// Experimental KRN reference model (#177/#182) and its settling-block bridge. Compiled for
+// tests only so CI exercises them; nothing in a shipped build references them.
+#[cfg(test)]
+#[allow(dead_code)] // reference model: parts of its API (e.g. error variants) are only used by tools/krn-model
+pub(crate) mod krn;
+#[cfg(test)]
+pub(crate) mod krn_integration;
 pub mod parents_builder;
 pub mod past_median_time;
 pub mod pruning;
@@ -13,6 +20,9 @@ pub mod pruning_proof;
 pub mod reachability;
 pub mod relations;
 pub mod reward_accounting;
+// M-7 reference model (#176), test-only.
+#[cfg(test)]
+mod reward_slot_ownership;
 pub mod shielded;
 pub mod shielded_diag;
 pub(crate) mod shielded_import;

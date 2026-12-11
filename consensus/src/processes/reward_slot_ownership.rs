@@ -339,7 +339,7 @@ mod tests {
     #[test]
     fn m7_real_cap_fits_u64() {
         assert_eq!(CAP_KAZMI, 2_900_000_000_000_000_000);
-        assert!(CAP_KAZMI < u64::MAX);
+        const { assert!(CAP_KAZMI < u64::MAX) };
         // Checked accumulation detects overflow instead of wrapping.
         let s = ChainIssuanceState { counter: 0, issued: u64::MAX - 1 };
         assert_eq!(s.advance(1, &|_| 2), Err(OwnershipError::IssuanceOverflow));

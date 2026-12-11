@@ -511,7 +511,7 @@ impl KrnRegistry {
     pub fn eligible_set(&self) -> Vec<(KrnId, Vec<u8>)> {
         let mut e: Vec<(KrnId, Vec<u8>)> =
             self.qualified_in_priority_order().into_iter().take(MAX_ELIGIBLE_KRNS).map(|r| (r.id, r.reward_script.clone())).collect();
-        e.sort_by(|a, b| a.0.cmp(&b.0));
+        e.sort_by_key(|a| a.0);
         e
     }
 
@@ -1831,7 +1831,7 @@ mod tests {
                 KrnRewardState::Eligible(_) => Mode::StandardKrn,
             }
         }
-        let e = vec![([1u8; 32], vec![1])];
+        let e = [([1u8; 32], vec![1])];
         let cases = [
             (1_500, false, &e[..], Mode::Bootstrap),
             (1_500, true, &e[..], Mode::Bootstrap),

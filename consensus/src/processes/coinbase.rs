@@ -8,7 +8,7 @@ use kaspa_consensus_core::{
     tx::{ScriptPublicKey, ScriptVec, Transaction, TransactionOutput},
 };
 use kaspa_hashes::Hash;
-use std::convert::TryInto;
+use std::{convert::TryInto, sync::Arc};
 
 use crate::{
     constants,
@@ -19,6 +19,28 @@ use crate::{
     },
     processes::reward_accounting::{effective_mergeset_rewards, mergeset_blue_slots, payload_subsidy},
 };
+
+/// What the KRN reward state of one settling chain block may depend on (owner direction
+/// 2026-12-11: one eligible KRN lottery winner per qualifying reward block, implemented as one
+/// draw per settling chain block). The registry snapshot, the Standard Mode flag and the lottery
+/// entropy are all read at the selected parent, so the state is a function of the selected
+/// chain alone and follows every reorganization.
+///
+/// ISOLATED AND NOT ACTIVATED: no shipped configuration attaches a provider, and the ordinal
+/// builder that consults it runs only behind the disabled finite-emission gate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KrnSettlingContext {
+    /// Selected parent of the settling block.
+    pub selected_parent: Hash,
+    /// Highest reward unit the block settles (0 when it settles none).
+    pub settled_unit: u64,
+    /// DAA score of the settling block.
+    pub daa_score: u64,
+}
+
+/// Source of the KRN reward state for a settling block. Fails closed: an unavailable registry
+/// snapshot is an error, never a silent fallback to the 90/10 split.
+pub type KrnStateProvider = Arc<dyn Fn(&KrnSettlingContext) -> CoinbaseResult<KrnRewardState> + Send + Sync>;
 
 /// Issuance amounts reconciled against the existing coinbase builder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -158,6 +180,9 @@ pub struct CoinbaseManager {
     /// KRN reward state per reward unit. Always [`krn_reward_state_stub`] outside tests: no KRN
     /// lifecycle exists yet, so the gated path pays 90/10.
     krn_state_source: fn(u64) -> KrnRewardState,
+    /// Settling-block KRN state for the ordinal builder. `None` everywhere outside tests, in
+    /// which case `krn_state_source` (the `NoneRegistered` stub) is used.
+    krn_settling_provider: Option<KrnStateProvider>,
 
     /// Precomputed subsidy by month tables (for before and after the Crescendo hardfork)
     subsidy_by_month_table_before: SubsidyByMonthTable,
@@ -223,6 +248,7 @@ impl CoinbaseManager {
             dev_fee_payout_interval: dev_fee_payout_interval.max(1),
             finite_emission: FiniteEmissionParams::DISABLED,
             krn_state_source: krn_reward_state_stub,
+            krn_settling_provider: None,
             subsidy_by_month_table_before,
             subsidy_by_month_table_after,
             crescendo_activation_daa_score: bps_history.activation().daa_score(),
@@ -243,6 +269,21 @@ impl CoinbaseManager {
     pub(crate) fn with_krn_state_source(mut self, source: fn(u64) -> KrnRewardState) -> Self {
         self.krn_state_source = source;
         self
+    }
+
+    /// Test-only: attach a settling-block KRN state provider (KRN registry integration tests).
+    #[cfg(test)]
+    pub(crate) fn with_krn_settling_provider(mut self, provider: KrnStateProvider) -> Self {
+        self.krn_settling_provider = Some(provider);
+        self
+    }
+
+    /// KRN reward state of one settling block under the ordinal rule.
+    fn settling_krn_state(&self, context: &KrnSettlingContext) -> CoinbaseResult<KrnRewardState> {
+        match &self.krn_settling_provider {
+            Some(provider) => provider(context),
+            None => Ok((self.krn_state_source)(context.settled_unit)),
+        }
     }
 
     /// Activation base of the mergeset-blue ordinal rule, when that rule governs `daa_score`.
@@ -540,7 +581,8 @@ impl CoinbaseManager {
         let slots = mergeset_blue_slots(base_blue_score, ghostdag_data, mergeset_non_daa)?;
         // One KRN reward state per settling block, taken at the highest unit it settles.
         let settled_unit = slots.iter().map(|slot| slot.unit).max().unwrap_or(0);
-        let krn_state = (self.krn_state_source)(settled_unit);
+        let krn_state =
+            self.settling_krn_state(&KrnSettlingContext { selected_parent: ghostdag_data.selected_parent, settled_unit, daa_score })?;
         let mut outputs = Vec::with_capacity(slots.len() + 3);
         let mut shares = RewardSplit::default();
         let mut destinations = None;
