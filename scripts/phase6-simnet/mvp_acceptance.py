@@ -134,6 +134,8 @@ class Acceptance:
             raise SystemExit(f"{name} did not stop within 60s (hard={hard})")
 
     def start_miner(self, address, node="seed"):
+        if "miner" in self.processes:
+            raise SystemExit("miner is already tracked; refusing an untracked duplicate")
         log = (self.evidence / "miner.log").open("a")
         self.processes["miner"] = subprocess.Popen(
             [sys.executable, str(self.package / "lab.py"), "mine", "--rpc-port", str(self.nodes[node]["rpc"]),
@@ -408,10 +410,10 @@ class Acceptance:
             self.desktop_wallet_interop(keys, expected_b)
             expected_b = self.expected_b
 
-        # Restart: clean stop of node C, hard kill of node B, both while the network keeps mining.
+        # Restart: keep the miner started for coinbase maturity running while nodes C and B restart.
+        # Starting it again here would orphan the first process and prevent a frozen-chain convergence check.
         before = self.info("node-c")
         self.stop("node-c")
-        self.start_miner(keys["a"])
         time.sleep(20)
         killed_rc = self.stop("node-b", hard=True)
         time.sleep(10)
