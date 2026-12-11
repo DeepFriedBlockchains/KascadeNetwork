@@ -27,9 +27,9 @@
 //!   shared reward destinations allowed; canonical byte-wise id ordering.
 //! * K-5: liveness events are modelled as **signed heartbeats proving key liveness only**.
 //!   They are not, and must not be described as, proof of peer service.
-//! * K-6: durations are DAA-score counts at the 5 BPS target, **except the 1 h grace**, which
-//!   is measured in past median time (owner decision 2026-12-11, after the K6-1 simulation
-//!   showed DAA grace collapses under hashrate surges). This timing is **experimental**.
+//! * K-6: durations are DAA-score counts at the 5 BPS target. The isolated grace amendment
+//!   requires both the DAA and running-maximum PMT gaps to exceed one hour. This timing is
+//!   **experimental** and is not activated on any network.
 //! * K-7: the lottery seed is supplied by the caller (historical-block entropy is
 //!   **experimental only**). Grinding, withholding, snapshot depth and unique reward-slot
 //!   ownership are not validated here.
@@ -179,8 +179,8 @@ pub struct KrnRecord {
     pub state: KrnState,
     /// DAA score of the last successful heartbeat.
     pub last_heartbeat: Option<u64>,
-    /// Past median time (ms) of the block carrying the last successful heartbeat. Grace is
-    /// measured from this value (owner decision K6-1).
+    /// Past median time (ms) of the block carrying the last successful heartbeat. Grace
+    /// also uses this value, alongside the last-heartbeat DAA score.
     pub last_heartbeat_pmt: Option<u64>,
     /// Score at which activation completed (offline reference before any heartbeat).
     pub activated_at: Option<u64>,
@@ -747,7 +747,7 @@ impl KrnRegistry {
 
 /// Version byte of the model registry encoding (1: adds PMT clock and heartbeat PMT;
 /// 2: tag 7, an activating record with a running uptime streak).
-pub const REGISTRY_ENCODING_VERSION: u8 = 2;
+pub const REGISTRY_ENCODING_VERSION: u8 = 3;
 
 struct Cursor<'a> {
     b: &'a [u8],
@@ -1041,7 +1041,7 @@ mod tests {
         let _b = reg(&mut r, 0, 2);
         r.heartbeat(5, &a, &key(1)).unwrap();
         let bytes = r.encode();
-        assert_eq!(bytes[0], 2, "encoding version 2");
+        assert_eq!(bytes[0], 3, "encoding version 3");
         let back = KrnRegistry::decode(P, &bytes).unwrap();
         assert_eq!(back, r);
         assert_eq!(back.encode(), bytes);
@@ -2131,7 +2131,7 @@ mod tests {
         r.heartbeat_at(Clock { daa: 24 * H + 10, pmt_ms: 4_935_000 }, &id, &key(1)).unwrap();
         assert_eq!(r.now_pmt(), 5_000_000);
         assert_eq!(r.get(&id).unwrap().last_heartbeat_pmt, Some(5_000_000), "dip does not move grace back");
-        // Lapse is measured from the clamped heartbeat PMT, exactly at grace + 1 ms.
+        // Lapse requires the clamped heartbeat PMT and the DAA score both past grace.
         r.advance_at(Clock { daa: 24 * H + 20, pmt_ms: 5_000_000 + P.grace_pmt_ms }).unwrap();
         assert_eq!(state(&r, &id), KrnState::Qualifying { streak_start: Some(24 * H) });
         // Another dip below the clamp changes nothing.
@@ -2146,7 +2146,7 @@ mod tests {
     fn krn_pmt_stall_keeps_grace_but_daa_abandonment_still_runs() {
         // PMT frozen while DAA advances 30 days:
         // a qualified KRN that stopped heartbeating stays qualified (grace never elapses in
-        // PMT). This is the documented cost of a PMT grace under a timestamp-controlling
+        // PMT). This is the documented cost of requiring PMT as well as DAA under a timestamp-controlling
         // majority. A KRN that never heartbeated is still abandoned on the DAA clock.
         let mut r = KrnRegistry::new(P);
         let a = reg(&mut r, 0, 1);
