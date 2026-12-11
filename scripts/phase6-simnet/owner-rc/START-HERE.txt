@@ -27,6 +27,9 @@ Nothing to install: no Python, Rust or compilers. Windows 10/11 x64 is enough.
        kascade.cmd send -Amount 100 -From a -To b
        kascade.cmd balance -Wallet b -Node c
 
+   Optional desktop wallet (separate private zip): unzip it into a folder named "wallet" here,
+   then:  kascade.cmd desktop      (see docs\MINING-AND-WALLET.md)
+
 4. Stop and restart:
 
        kascade.cmd stop

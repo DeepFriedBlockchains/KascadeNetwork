@@ -8,7 +8,7 @@
 
 | Node | gRPC (test wallet, miner) | P2P | JSON wRPC (desktop wallet) | Connects to |
 | --- | --- | --- | --- | --- |
-| `seed` | 19110 | 19111 | 19112 | nobody (the others connect to it) |
+| `seed` | 19110 | 19111 | **18850** | nobody (the others connect to it) |
 | `node-b` | 19210 | 19211 | 19212 | seed |
 | `node-c` | 19310 | 19311 | 19312 | seed |
 
@@ -72,12 +72,27 @@ Refusals, with nothing sent:
 | `node rejected the transaction` | e.g. spending coins already spent by a pending transaction |
 | `node RPC unavailable` | That node is not running; see RPC-TROUBLESHOOTING.md |
 
-## Desktop wallet
+## Desktop wallet (separate private download)
 
-The KASCADE desktop wallet is developed in the private wallet repository and is **not inside this
-zip**. Its Simnet build talks JSON wRPC; point it at `ws://127.0.0.1:19112` (seed), `19212`
-(node-b) or `19312` (node-c). It must use `kcadesim:` addresses, coinbase maturity 500 and accept the `kcade-simnet-v1`
-genesis (`03d59853...`); wallet builds that pin the inherited genesis will refuse this network.
+The graphical desktop wallet comes from the private wallet repository as a separate zip,
+`kascade-wallet-simnet-test-win-x64.zip` (wallet draft PR #37, not CI-built, not signed). Check its
+SHA-256 against the value you were given, then unzip it into a folder named `wallet` inside this
+package, so that `wallet\kascade-wallet-simnet-test-win-x64\kascade-wallet.exe` exists. It needs the
+Microsoft Edge WebView2 Runtime, which Windows 10/11 already have.
+
+```bat
+kascade.cmd start
+kascade.cmd desktop
+```
+
+The desktop wallet only connects to `ws://127.0.0.1:18850`, which is the seed's JSON wRPC port here.
+In the app open *Network > Simnet test wallet*: *Create test key*, then pay it from wallet A
+(`kascade.cmd send -Amount 100 -To kcadesim:...`), *Refresh test wallet*, enter a recipient (e.g.
+wallet B's address) and amount, *Prepare payment* (shows the fee), *Submit to local node*,
+*Check status*. Its test key lives only in memory and is lost when the app closes. It treats
+coinbase as spendable after 1000 DAA instead of 500, so its own mined coins look immature for
+longer; coins received from wallet A are spendable as soon as they confirm. Its `README.txt` also
+covers the headless `kcadesim-wallet.exe` (pass `--port 18850 --coinbase-maturity 500`).
 
 ## Engineering acceptance (optional, needs Python 3.9+)
 

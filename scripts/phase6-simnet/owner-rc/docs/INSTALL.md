@@ -8,7 +8,7 @@
 * Nothing else. The scripts use the Windows PowerShell 5.1 that ships with Windows
   (PowerShell 7 works too). Python is only needed for the optional engineering acceptance driver
   `mvp_acceptance.py`.
-* Free local TCP ports 19110-19112, 19210-19212, 19310-19312 on 127.0.0.1.
+* Free local TCP ports 18850, 19110-19111, 19210-19212, 19310-19312 on 127.0.0.1.
 
 ## 1. Check the download
 

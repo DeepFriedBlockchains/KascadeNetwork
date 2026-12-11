@@ -26,7 +26,8 @@ different build reported ~4.97 BPS; this package has not had a multi-hour rate m
 **Test wallet only.** `kcade-simnet-testwallet.exe` is a command-line, disposable-key tool: keys
 are unencrypted JSON files, there is no seed phrase or backup, it does not track its own unconfirmed
 spends (send again only after the previous payment confirms), and it refuses every network except
-this Simnet. The graphical desktop wallet is not in this zip.
+this Simnet. The graphical desktop wallet is a separate, unsigned, not-yet-Windows-tested download
+(see MINING-AND-WALLET.md); its own test key is lost when it closes.
 
 **Single-machine lab.** All three nodes and the miner share one PC, so this demonstrates
 consensus, relay, settlement and restart behaviour, not real network latency or capacity. Followers

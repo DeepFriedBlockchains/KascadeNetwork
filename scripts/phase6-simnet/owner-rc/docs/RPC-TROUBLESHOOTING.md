@@ -18,7 +18,7 @@ Each node also writes rotating log files to `data\<node>\kcade-simnet\logs\`.
 | --- | --- | --- | --- |
 | gRPC (test wallet, miner) | 19110 | 19210 | 19310 |
 | P2P | 19111 | 19211 | 19311 |
-| JSON wRPC (desktop wallet) | 19112 | 19212 | 19312 |
+| JSON wRPC (desktop wallet) | 18850 | 19212 | 19312 |
 
 See who holds a port: `Get-NetTCPConnection -LocalPort 19110 -State Listen | Select OwningProcess`
 then `Get-Process -Id <pid>`.
@@ -42,6 +42,9 @@ use `kascade.cmd restart`.
 **Miner log says the node is not synced / no templates.**
 Only the seed is a mining target and it is started with unsynced mining allowed. If you started the
 seed by hand without `--enable-unsynced-mining`, stop and use `kascade.cmd start`.
+
+**Desktop wallet cannot connect.** It only uses `ws://127.0.0.1:18850` (the seed). Check `status`
+shows the seed running, and that no other program (e.g. another kaspad) holds port 18850.
 
 **Rate is far from 5 blocks per second.**
 Before warm-up, or right after changing miner threads, this is expected (see MINING-AND-WALLET.md).

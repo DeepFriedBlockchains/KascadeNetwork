@@ -20,6 +20,7 @@
                            Sign and submit a transparent spend, then wait for it to settle on all nodes
     stop [-Hard]           Stop the miner and the nodes (clean shutdown; -Hard kills immediately)
     restart                stop then start
+    desktop                Open the desktop wallet, if its zip was unpacked into .\wallet (see docs)
     logs [-Name seed|node-b|node-c|miner] [-Tail N]
     reset -Yes             Stop everything and delete all chain data, keys and logs in .\data
     selftest               Unattended end-to-end check (used by CI); writes data\selftest.json
@@ -62,9 +63,10 @@ $Run = Join-Path $Data "run"
 $WarmupMarker = Join-Path $Data "warmup.json"
 $script:UncleanStops = @()
 
-# Fixed loopback layout. JSON wRPC (desktop wallet) is always gRPC port + 2.
+# Fixed loopback layout. The desktop wallet only talks to JSON wRPC on 127.0.0.1:18850, so the seed
+# serves it there; the followers serve JSON wRPC on gRPC port + 2.
 $Nodes = [ordered]@{
-    "seed"   = @{ Rpc = 19110; P2p = "127.0.0.1:19111"; Json = 19112; Peer = $null }
+    "seed"   = @{ Rpc = 19110; P2p = "127.0.0.1:19111"; Json = 18850; Peer = $null }
     "node-b" = @{ Rpc = 19210; P2p = "127.0.0.1:19211"; Json = 19212; Peer = "127.0.0.1:19111" }
     "node-c" = @{ Rpc = 19310; P2p = "127.0.0.1:19311"; Json = 19312; Peer = "127.0.0.1:19111" }
 }
@@ -418,6 +420,14 @@ function Cmd-Logs {
     if (Test-Path $nodeDir) { Get-ChildItem $nodeDir -Directory | ForEach-Object { $l = Join-Path $_.FullName "logs"; if (Test-Path $l) { Say "node log files: $l" } } }
 }
 
+function Cmd-Desktop {
+    $exe = Get-ChildItem -Path (Join-Path $Root "wallet") -Recurse -Filter "kascade-wallet.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -eq $exe) { Fail "desktop wallet not found. Unzip kascade-wallet-simnet-test-win-x64.zip into the 'wallet' folder of this package (see docs\MINING-AND-WALLET.md)" }
+    if (-not (Node-Info "seed")) { Fail "start the network first (kascade.cmd start); the desktop wallet connects to the seed on ws://127.0.0.1:18850" }
+    Start-Process -FilePath $exe.FullName -WorkingDirectory $exe.DirectoryName | Out-Null
+    Say "opened $($exe.FullName). In the wallet: Network > Simnet test wallet. Its test key is lost when the app closes."
+}
+
 function Cmd-Reset {
     if (-not $Yes) { Fail "this deletes all chain data, test keys and logs in $Data. Re-run with -Yes to confirm" }
     Cmd-Stop
@@ -476,6 +486,7 @@ switch ($Command.ToLower()) {
     "stop" { Cmd-Stop }
     "restart" { Cmd-Stop; Cmd-Start }
     "logs" { Cmd-Logs }
+    "desktop" { Cmd-Desktop }
     "reset" { Cmd-Reset }
     "selftest" { Cmd-Selftest }
     default { Get-Help $PSCommandPath -Detailed | Out-String -Width 200 | Write-Host }
