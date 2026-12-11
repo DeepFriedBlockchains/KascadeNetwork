@@ -1,0 +1,68 @@
+name: KRN demo (TEST ONLY)
+
+# Builds kcade-krn-demo (kaspa-consensus with the krn-demo feature, in its own cargo command so the
+# feature never reaches kaspad) on Linux and Windows, runs the scripted KRN lifecycle walkthrough
+# and the krn_demo unit tests. Nothing is uploaded: this repository is public, and any signed-in
+# GitHub user can download artifacts. The owner's package is assembled privately.
+
+on:
+  push:
+    branches:
+      - duet/krn-unified-simnet-candidate-20261211
+    paths:
+      - consensus/src/krn_demo.rs
+      - consensus/src/bin/kcade-krn-demo.rs
+      - consensus/src/processes/krn*.rs
+      - scripts/phase6-simnet/windows/krn-*.cmd
+      - .github/workflows/krn-demo.yaml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  demo:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: arduino/setup-protoc@v3
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Build kcade-krn-demo
+        shell: bash
+        run: cargo build --locked --release -p kaspa-consensus --features krn-demo --bin kcade-krn-demo
+      - name: Walkthrough (quick profile)
+        shell: bash
+        run: |
+          ./target/release/kcade-krn-demo walkthrough | tee walkthrough.txt
+          grep -q "exactly the 29B schedule prefix" walkthrough.txt
+      - name: Operator commands and a JSON config
+        shell: bash
+        run: |
+          ./target/release/kcade-krn-demo --print-config quick > quick.json
+          ./target/release/kcade-krn-demo --config quick.json "register op1; run 9; status; unbond op1; run 5; status; verify" | tee commands.txt
+          grep -q "op1: released" commands.txt
+          if ./target/release/kcade-krn-demo "register op1; register op1"; then echo "duplicate registration was accepted"; exit 1; fi
+      - name: Windows launcher syntax
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          mkdir pkgtest\bin
+          copy target\release\kcade-krn-demo.exe pkgtest\bin\
+          copy scripts\phase6-simnet\windows\krn-walkthrough.cmd pkgtest\
+          cd pkgtest
+          echo.| call krn-walkthrough.cmd
+      - name: krn_demo unit tests
+        shell: bash
+        run: cargo test --locked --release -p kaspa-consensus --lib krn_demo

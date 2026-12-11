@@ -29,6 +29,9 @@ WINDOWS = os.name == "nt"
 EXE = ".exe" if WINDOWS else ""
 NAME = "kascade-private-simnet-mvp"
 BINARIES = ("kaspad", "zkas-miner", "kcade-simnet-testwallet")
+# Added only when present in BUILD_DIR. kcade-krn-demo must be built in its own cargo command
+# (-p kaspa-consensus --features krn-demo --bin kcade-krn-demo) so the feature never reaches kaspad.
+OPTIONAL_BINARIES = ("kcade-krn-demo",)
 ASSETS = {
     "LICENSE": "LICENSE",
     "NOTICE": "NOTICE",
@@ -37,6 +40,7 @@ ASSETS = {
     "owner.py": "scripts/phase6-simnet/owner.py",
     "sustained_rate.py": "scripts/phase6-simnet/sustained_rate.py",
     "README.md": "docs/development/PHASE6_PRIVATE_SIMNET_MVP.md",
+    "KRN_OPERATOR_GUIDE.md": "docs/development/KRN_OPERATOR_GUIDE_2026-12-11.md",
 }
 
 
@@ -61,6 +65,9 @@ def main():
         (pack / "bin").mkdir(parents=True)
         for binary in BINARIES:
             shutil.copy2(build / f"{binary}{EXE}", pack / "bin" / f"{binary}{EXE}")
+        for binary in OPTIONAL_BINARIES:
+            if (build / f"{binary}{EXE}").is_file():
+                shutil.copy2(build / f"{binary}{EXE}", pack / "bin" / f"{binary}{EXE}")
         for target, source in ASSETS.items():
             shutil.copy2(SOURCE / source, pack / target)
         # One-click owner console wrappers (CRLF batch files); harmless on Linux.
@@ -89,6 +96,8 @@ def main():
             f"source_commit={run('git', 'rev-parse', 'HEAD').strip()}",
             f"cargo_lock_sha256={sha256(SOURCE / 'Cargo.lock')}",
             "cargo_features=kaspa-addresses/kascade-address-identity",
+            *(f"{b}_cargo_features=kaspa-consensus/krn-demo (separate cargo command; not in kaspad)"
+              for b in OPTIONAL_BINARIES if (pack / "bin" / f"{b}{EXE}").is_file()),
             f"build_host={platform.system()} {platform.machine()}",
             run("rustc", "--version", "--verbose").strip(),
             run("cargo", "--version").strip(),

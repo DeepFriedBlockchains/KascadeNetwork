@@ -53,3 +53,31 @@ M-, R-, K-, H-, N- items unchanged. 29B cap and 90/10 then 90/8/2 split unchange
 The #182 and #183 threads resume on their own branches (duration audit, Dec 11 records,
 section 7 tests). When they land new heads, merge them into this branch rather than the
 reverse, and re-run `cargo test -p kaspa-consensus --lib krn`.
+
+## Phase 2: unified private Simnet candidate (2026-12-11)
+
+Branch `duet/krn-unified-simnet-candidate-20261211`, built on `duet/krn-reward-integration-20261211`:
+
+- Merges `duet/simnet-windows-launchers-20261211` @ 27fbe5c (Simnet package thread) and #178
+  `claude/project-thread-33p76s` @ 86c02a7 (H-2 V2 issuance authentication). Conflicts in
+  `processes/mod.rs` and `ci.yaml` were resolved by keeping both sides.
+- H-2 compatibility: `krn_integration_h2_v2_issuance_state_matches_ordinal_krn_rewards` runs the
+  KRN DAG with the Simnet V2 issuance rule mandatory (1,495 blocks, 10-wide layer, Standard Mode,
+  unbond, reorg) and checks on every chain block that the V2 state has minted == paid ==
+  `cumulative_kazmi(settled)`, nothing deferred, and that each coinbase carries the parent's
+  commitment. Full `kaspa-consensus --lib`: 336 passed.
+- `kcade-krn-demo` (feature `krn-demo`, off by default): operator demo on the real consensus
+  engine. See `KRN_OPERATOR_GUIDE_2026-12-11.md`. Windows launchers `krn-demo.cmd` and
+  `krn-walkthrough.cmd`; `package_mvp.py` copies the binary when present.
+- Workflow `krn-demo.yaml`: Linux and Windows build, walkthrough, commands, unit tests; no uploads.
+
+For the Simnet package thread to pick up (owner package workflow in the private wallet repo):
+
+1. Point `core_ref` at a commit of this branch (it already contains the package branch).
+2. After the existing `kaspad` build, add a separate step:
+   `cargo build --locked --release -p kaspa-consensus --features krn-demo --bin kcade-krn-demo`.
+   Never add the feature to the `kaspad` command.
+3. Optional smoke: `bin\kcade-krn-demo.exe walkthrough` exits 0 and prints
+   "exactly the 29B schedule prefix".
+
+Owner decisions still needed before a networked node can run KRNs: guide section 6.

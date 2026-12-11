@@ -54,8 +54,10 @@ const BOOTSTRAP_UNITS: u64 = krn::BOOTSTRAP_UNITS;
 #[serde(deny_unknown_fields)]
 pub struct DemoConfig {
     /// Simulated blocks per hour. Block timestamps are spaced `3600 / blocks_per_hour` seconds
-    /// apart. Must be at least 240 so the past-median-time clock (sampled every 50 blocks) moves
-    /// in steps well below the 1 h grace.
+    /// apart. Must be at least 240 so the past-median-time clock (Simnet samples one timestamp
+    /// every 100 blocks over a 27-sample window, so it sits about 1,350 blocks behind the tip)
+    /// moves in steps well below the 1 h grace. At 240 that lag is about 5.6 simulated hours; on
+    /// a real 10 BPS network it is about 2 minutes.
     pub blocks_per_hour: u64,
     pub activation_hours: u64,
     pub uptime_hours: u64,
