@@ -1,5 +1,8 @@
 name: Native Simnet lab package
 
+# Build and smoke evidence remains on the CI runner. Do not upload private packages or raw logs
+# to public Actions artifacts.
+
 on:
   pull_request:
     paths:
@@ -41,16 +44,6 @@ jobs:
           test ! -e "$RUNNER_TEMP/smoke-node"
           python3 "$GITHUB_WORKSPACE/scripts/phase6-simnet/smoke-miner-reopen.py" \
             "$PWD" "$GITHUB_WORKSPACE/rpc/grpc/core/proto" "$RUNNER_TEMP/simnet-evidence"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: kascade-native-simnet-linux
-          if-no-files-found: error
-          path: |
-            ${{ runner.temp }}/kascade-simnet.tar.gz
-            ${{ runner.temp }}/kascade-simnet.tar.gz.sha256
-            ${{ runner.temp }}/simnet-profile.json
-            ${{ runner.temp }}/simnet-evidence/
-
       - name: Package and verify opt-in 5 BPS Simnet
         if: github.head_ref == 'validation/phase6-unified-five-bps-operator-20261204' || github.head_ref == 'validation/phase6-unified-five-bps-hard-exit-20261205'
         shell: bash
@@ -68,13 +61,3 @@ jobs:
           python3 lab.py profile --data "$out/smoke-node" | tee "$out/profile.json"
           test ! -e "$out/smoke-node"
           python3 "$GITHUB_WORKSPACE/scripts/phase6-simnet/smoke-miner-reopen.py" "$PWD" "$GITHUB_WORKSPACE/rpc/grpc/core/proto" "$out/evidence"
-      - uses: actions/upload-artifact@v4
-        if: github.head_ref == 'validation/phase6-unified-five-bps-operator-20261204' || github.head_ref == 'validation/phase6-unified-five-bps-hard-exit-20261205'
-        with:
-          name: kascade-native-simnet-5bps-linux
-          if-no-files-found: error
-          path: |
-            ${{ runner.temp }}/five-bps/kascade-simnet-5bps.tar.gz
-            ${{ runner.temp }}/five-bps/kascade-simnet-5bps.tar.gz.sha256
-            ${{ runner.temp }}/five-bps/profile.json
-            ${{ runner.temp }}/five-bps/evidence/
