@@ -398,3 +398,15 @@ message ShieldedHistoryEntry {
 
 message RequestNextShieldedHistoryChunkMessage {
 }
+
+// ---- H-2 V2 issuance state (isolated Simnet experiment) ----
+// A fresh pruned receiver asks for the issuance state of its pruning point. The
+// reply is untrusted: the receiver authenticates it against the V2 field in the
+// pruning point's selected child's coinbase (PoW-bound via the header merkle root).
+message RequestPruningPointIssuanceStateMessage {
+  Hash pruningPointHash = 1;
+}
+
+message PruningPointIssuanceStateMessage {
+  bytes state = 1;                 // bincode(IncrementalIssuanceState); empty = not held
+}

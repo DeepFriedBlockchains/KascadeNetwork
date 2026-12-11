@@ -65,6 +65,9 @@ message KaspadMessage {
     ShieldedHistoryChunkMessage shieldedHistoryChunk = 71;
     RequestNextShieldedHistoryChunkMessage requestNextShieldedHistoryChunk = 72;
     RequestNextPruningPointShieldedChunkMessage requestNextPruningPointShieldedChunk = 67;
+    // H-2 V2 (isolated Simnet experiment): pruning-point issuance state for fresh pruned receivers.
+    RequestPruningPointIssuanceStateMessage requestPruningPointIssuanceState = 90;
+    PruningPointIssuanceStateMessage pruningPointIssuanceState = 91;
   }
 }
 

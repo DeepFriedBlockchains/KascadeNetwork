@@ -108,6 +108,11 @@ impl DbSimnetIssuanceReplayStore {
     pub fn insert_batch(&self, batch: &mut WriteBatch, block: Hash, record: SimnetIssuanceReplayRecord) -> StoreResult<()> {
         self.access.write(BatchDbWriter::new(batch), block, record)
     }
+
+    /// Deleting an absent key is not an error.
+    pub fn delete_batch(&self, batch: &mut WriteBatch, block: Hash) -> StoreResult<()> {
+        self.access.delete(BatchDbWriter::new(batch), block)
+    }
 }
 
 /// Owner decision H-2 V2: one incremental issuance state per locally validated
@@ -139,6 +144,11 @@ impl DbSimnetIssuanceStateStore {
         state: crate::processes::incremental_issuance_state::IncrementalIssuanceState,
     ) -> StoreResult<()> {
         self.access.write(BatchDbWriter::new(batch), block, state)
+    }
+
+    /// Deleting an absent key is not an error.
+    pub fn delete_batch(&self, batch: &mut WriteBatch, block: Hash) -> StoreResult<()> {
+        self.access.delete(BatchDbWriter::new(batch), block)
     }
 }
 

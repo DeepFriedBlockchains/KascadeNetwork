@@ -190,6 +190,15 @@ impl TestConsensus {
     ///
     /// Panics if block builder validation rules are violated.
     /// See `kaspa_consensus_core::errors::block::RuleError` for the complete list of possible validation rules.
+    /// Like `build_utxo_valid_block_with_parents`, but returns the template error.
+    pub fn try_build_block_template_with_parents(
+        &self,
+        parents: Vec<Hash>,
+        miner_data: MinerData,
+    ) -> Result<kaspa_consensus_core::block::BlockTemplate, crate::errors::RuleError> {
+        self.block_builder.build_block_template_with_parents(parents, miner_data, vec![])
+    }
+
     pub fn build_utxo_valid_block_with_parents(
         &self,
         hash: Hash,

@@ -165,3 +165,58 @@ Residual notes:
 
 No new defects found in the 7ff0671 changes (pruning hook, audit floor,
 sink resolution, exemption, template refusal).
+
+## Re-review of the P2P state import, `7ff0671..e07342c` (2026-12-11)
+
+Reviewed `e07342c` (V2R-4 fix: P2P messages 90/91, IBD import before the UTXO
+set is marked stable, `kaspad` experiment feature). Local evidence: the consensus
+`simnet_issuance` suite on a detached checkout of `e07342c`, plus the new test
+below. Daemon test: see the result line at the end of this section.
+
+Verified correct:
+- Every IBD path that imports a pruning point (`flow.rs` lines 284, 318, 329 and
+  the staging path at 629) goes through `import_new_utxo_set`, which imports the
+  V2 state before `async_set_pruning_utxoset_stable`. A refused state leaves the
+  UTXO set unstable, so the next IBD redownloads both.
+- Authentication: the child is the locally stored, PoW-checked header (hash
+  recomputed from both copies), it must select the pruning point and lie on the
+  headers-selected chain, and its body must match the merkle root. Decoding is
+  strict (exact length, no trailing bytes). The state is a fixed-size struct, so
+  bincode cannot be made to allocate. The schedule and conservation bounds are
+  unchanged.
+- The honest-majority assumption is unchanged and documented.
+- `kaspad` gains no flag: the field is `serde(skip)` and exists only with the
+  feature, and `FORGE_MODE` is compiled only with the flows feature (default off).
+
+New finding:
+
+**V2R-8 (high for the Christmas milestone). A restart during fresh-pruned IBD
+refuses to start.** After a pruning-point import the selected chain is re-based
+at the pruning point (`init_with_pruning_point`, index 0). Until the first block
+above it is resolved, the sink is the pruning point, which has no child field.
+The startup audit starts at `floor == tip_index`, finds no anchor, and panics
+with "cannot be recovered … resync this node". Restarting a node that is still
+syncing (or one that stopped after the UTXO import but before the state import)
+therefore needs the database deleted. Reproduced with
+`v2r8_restart_between_pruning_point_import_and_first_body_does_not_refuse_to_start`,
+which re-bases the selected chain and pruning point store exactly as the import
+does and fails on `e07342c` with that panic.
+Fix: when no chain block lies above the pruning point, there is nothing to
+authenticate yet. Accept a present pruning-point state, or, if it is absent,
+clear the pruning-UTXO-set stable flag so the next IBD re-imports both, instead
+of refusing to start.
+
+Lower:
+
+- **Isolation (policy).** `RequestPruningPointIssuanceStateFlow` is registered
+  for every peer on every network and build. It answers with empty bytes when
+  the rule is off, but it puts new P2P message ids 90/91 into mainnet and
+  testnet binaries. Register the flow only when `simnet_issuance_v2_active()`
+  (or behind the experiment feature), so non-Simnet protocol behaviour is
+  byte-for-byte unchanged.
+- **Mixed-version peers.** A V2 receiver syncing from a peer built before
+  `e07342c` sends message 90 to a node that does not know it. IBD with that peer
+  fails and falls back to others. That is acceptable for a private single-build
+  Simnet, but it belongs in the operator notes.
+
+Daemon test, run independently here (not CI): `cargo test -p kaspa-testing-integration --features h2-simnet-issuance-v2-experiment daemon_h2_v2_fresh_pruned_receiver` **passed** (1 test, 31 s; covers a flipped history root, a withheld state and trailing bytes from a dishonest syncer). It does not restart the receiver mid-IBD, so it cannot see V2R-8.

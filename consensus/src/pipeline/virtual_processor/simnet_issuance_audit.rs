@@ -68,8 +68,15 @@ impl VirtualStateProcessor {
         let chain = |index: u64| selected.get_by_index(index);
 
         // Find an authenticated anchor: genesis, or a stored state whose
-        // commitment equals the field in its chain child.
-        let mut start = tip_index.saturating_sub(window);
+        // commitment equals the field in its chain child. States below the pruning
+        // point are pruned (and so is the selected chain there), so the search
+        // never goes below it: the pruning point's state is the last possible anchor.
+        let floor = {
+            use crate::model::stores::pruning::PruningStoreReader;
+            let pruning_point = self.pruning_point_store.read().pruning_point()?;
+            selected.get_by_hash(pruning_point).unwrap_or(0).min(tip_index)
+        };
+        let mut start = tip_index.saturating_sub(window).max(floor);
         let mut anchor = None;
         while anchor.is_none() {
             let block = chain(start)?;
@@ -81,7 +88,7 @@ impl VirtualStateProcessor {
             let child_field = if start < tip_index { self.simnet_issuance_v2_carried_field(chain(start + 1)?) } else { None };
             match (stored, child_field) {
                 (Some(state), Some(field)) if state.tip == block && state.commitment() == field => anchor = Some(state),
-                _ if start == 0 => {
+                _ if start <= floor => {
                     report.unrecoverable = Some((block, "no authenticated issuance state anchor".into()));
                     return Ok(report);
                 }
@@ -120,12 +127,35 @@ impl VirtualStateProcessor {
                         break;
                     }
                 }
-                None => {
-                    if stored != recomputed {
-                        report.sink_unverified = true;
+                // The sink has no child field yet. Its child's validation will need
+                // both a usable record and a state reproducible from it, so only a
+                // record-consistent state is acceptable, and a disagreement is
+                // resolved only by the independent consensus ledger: the recomputed
+                // state wins only if it alone matches the sink's consensus dev
+                // accrual. A record that cannot be used, or an ambiguous choice, is
+                // refused (resync) rather than guessed (review findings V2R-1/V2R-2).
+                None => match (stored, recomputed) {
+                    (_, None) => {
+                        report.unrecoverable = Some((block, "settlement record of the sink is missing or unusable".into()));
+                        break;
                     }
-                    recomputed.or(stored)
-                }
+                    (Some(stored), Some(recomputed)) if stored == recomputed => Some(recomputed),
+                    (stored, Some(recomputed)) => {
+                        let accrued = self.shielded_state_manager.dev_accrued_at(block).ok();
+                        let matches = |state: &IncrementalIssuanceState| Some(state.deferred) == accrued;
+                        if matches(&recomputed) && stored.is_none_or(|state| !matches(&state)) {
+                            report.sink_unverified = true;
+                            Some(recomputed)
+                        } else {
+                            report.unrecoverable = Some((
+                                block,
+                                "sink state and settlement record disagree and consensus dev accrual does not single out the record"
+                                    .into(),
+                            ));
+                            break;
+                        }
+                    }
+                },
             };
             let Some(chosen) = chosen else {
                 report.unrecoverable = Some((block, "no usable state".into()));
@@ -171,7 +201,6 @@ impl VirtualStateProcessor {
     /// exactly as for the header UTXO commitment. A heavier chain whose miners
     /// commit a wrong state within the schedule bound would be accepted. Genesis
     /// replay (the qualification cohort) is the only fully independent check.
-    #[cfg(any(test, feature = "phase6-staging-preview"))]
     pub fn import_simnet_issuance_v2_state(
         &self,
         state: IncrementalIssuanceState,
@@ -189,9 +218,7 @@ impl VirtualStateProcessor {
         if state.network_id != self.genesis.hash || state.tip != pruning_point {
             return Err(ImportedStateError::WrongContext("state does not name this network's pruning point".into()));
         }
-        let coinbase =
-            super::import_shielded_readiness::authenticated_selected_child_coinbase(&self.db, pruning_point, child, child.hash())
-                .map_err(|e| ImportedStateError::UnauthenticatedChild(e.to_string()))?;
+        let coinbase = self.authenticated_pruning_point_child_coinbase(pruning_point, child)?;
         let headers_tip =
             self.headers_selected_tip_store.read().get().map_err(|e| ImportedStateError::UnauthenticatedChild(e.to_string()))?;
         if !self.reachability_service.is_chain_ancestor_of(child.hash(), headers_tip.hash) {
@@ -223,5 +250,66 @@ impl VirtualStateProcessor {
             .map_err(|e| ImportedStateError::WrongContext(e.to_string()))?;
         self.db.write(batch).map_err(|e| ImportedStateError::WrongContext(e.to_string()))?;
         Ok(())
+    }
+
+    pub fn simnet_issuance_v2_active(&self) -> bool {
+        self.simnet_issuance_v2
+    }
+
+    /// Encoded form of this node's issuance state of `block` for transfer to a peer.
+    pub fn simnet_issuance_v2_state_encoded(&self, block: Hash) -> Option<Vec<u8>> {
+        if !self.simnet_issuance_v2 {
+            return None;
+        }
+        let state = self.simnet_issuance_state_store.get(block).ok().flatten()?;
+        bincode::serialize(&state).ok()
+    }
+
+    /// Decode a peer-supplied state (strictly: exact length, no trailing bytes) and
+    /// import it with [`Self::import_simnet_issuance_v2_state`].
+    pub fn import_simnet_issuance_v2_state_encoded(
+        &self,
+        encoded: &[u8],
+        child: &kaspa_consensus_core::block::Block,
+    ) -> Result<(), String> {
+        let state: IncrementalIssuanceState = bincode::deserialize(encoded).map_err(|e| format!("undecodable issuance state: {e}"))?;
+        if bincode::serialized_size(&state).ok() != Some(encoded.len() as u64) {
+            return Err("issuance state encoding has trailing bytes".into());
+        }
+        self.import_simnet_issuance_v2_state(state, child).map_err(|e| format!("{e:?}"))
+    }
+
+    /// `child` must be the locally stored, PoW-checked header's block: same hash,
+    /// selecting `pruning_point`, with a first coinbase and a body that matches the
+    /// header's merkle root. Mirrors the shielded import's child authentication.
+    fn authenticated_pruning_point_child_coinbase<'a>(
+        &self,
+        pruning_point: Hash,
+        child: &'a kaspa_consensus_core::block::Block,
+    ) -> Result<&'a kaspa_consensus_core::tx::Transaction, ImportedStateError> {
+        use crate::model::stores::{ghostdag::GhostdagStoreReader, headers::HeaderStoreReader};
+        use kaspa_consensus_core::{hashing, merkle::calc_hash_merkle_root};
+        let unauthenticated = |reason: String| ImportedStateError::UnauthenticatedChild(reason);
+        let trusted = child.hash();
+        let header = self.headers_store.get_header(trusted).map_err(|e| unauthenticated(format!("no local header: {e}")))?;
+        if trusted == pruning_point
+            || header.hash != trusted
+            || hashing::header::hash(&header) != trusted
+            || hashing::header::hash(&child.header) != trusted
+        {
+            return Err(unauthenticated("child does not match the authenticated header".into()));
+        }
+        if self.ghostdag_store.get_selected_parent(trusted).map_err(|e| unauthenticated(e.to_string()))? != pruning_point {
+            return Err(unauthenticated("child does not select the pruning point".into()));
+        }
+        let coinbase = child
+            .transactions
+            .first()
+            .filter(|tx| tx.is_coinbase())
+            .ok_or_else(|| unauthenticated("child has no first coinbase".into()))?;
+        if calc_hash_merkle_root(child.transactions.iter()) != header.hash_merkle_root {
+            return Err(unauthenticated("child body does not match the authenticated header".into()));
+        }
+        Ok(coinbase)
     }
 }

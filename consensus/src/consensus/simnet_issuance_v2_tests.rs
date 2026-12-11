@@ -316,6 +316,211 @@ async fn v2_needs_no_history_walk_and_survives_real_pruning() {
     witness.shutdown();
 }
 
+/// Issuance history below the pruning point is deleted by the pruning processor,
+/// and the node keeps validating: through a reorganization right above the
+/// pruning point, through a pruning-point move after it, and across a restart
+/// whose startup audit must anchor at the pruning point (nothing below it is left).
+///
+/// A reorganization cannot reach below the pruning point: reorgs are bounded by
+/// `finality_depth`, which is smaller than `pruning_depth`. The deepest case that
+/// can occur, a fork close to the pruning point right after it moved, is tested.
+#[tokio::test]
+async fn v2_prunes_history_below_the_pruning_point_and_survives_reorg_and_restart() {
+    let config = base_config(|params| {
+        params.blockrate.finality_depth = 3;
+        params.blockrate.pruning_depth = 12;
+    });
+    let directory = kaspa_database::utils::get_kaspa_tempdir();
+    let open_db = || ConnBuilder::default().with_files_limit(10).with_db_path(directory.path().to_owned()).build().unwrap();
+    let (sender, _notifications) = async_channel::unbounded();
+    let node = TestConsensus::with_db(open_db(), &v2(&config), sender);
+    let node_workers = node.init();
+    let other = TestConsensus::new(&v2(&config));
+    let other_workers = other.init();
+    let mut witness = Witness::new(&config);
+    let mut other_witness = Witness::new(&config);
+
+    // Shared chain, then branch A (node, 2 blocks) and a heavier branch B (other, 3).
+    let shared = mine(&node, &mut witness, &[&other], 58).await;
+    for block in &shared {
+        other_witness.extend(block).await;
+    }
+    let branch_a = mine(&node, &mut witness, &[], 2).await;
+    node.wait_for_pruning_to_settle(std::time::Duration::from_secs(120));
+
+    let stored = |consensus: &TestConsensus, block: &Block| {
+        let state = consensus.virtual_processor.simnet_issuance_state_for_test(block.hash());
+        let record = consensus.virtual_processor.simnet_issuance_record_for_test(block.hash());
+        (state, record)
+    };
+    let check_pruned = |consensus: &TestConsensus, blocks: &[Block], expected: &HashMap<Hash, IncrementalIssuanceState>| -> usize {
+        let pruning_point = consensus.pruning_point();
+        let position = blocks.iter().position(|block| block.hash() == pruning_point).expect("pruning point is a mined block");
+        assert!(position > 20, "pruning point must be well above the early chain (at {position})");
+        for block in &blocks[..position] {
+            assert_eq!(stored(consensus, block), (None, None), "state and record below the pruning point are pruned");
+        }
+        let (anchor, _) = stored(consensus, &blocks[position]);
+        assert_eq!(anchor, Some(expected[&pruning_point]), "the pruning point keeps its state as the anchor");
+        for block in &blocks[position + 1..] {
+            let (state, record) = stored(consensus, block);
+            assert!(state.is_some() && record.is_some(), "history above the pruning point is kept");
+        }
+        position
+    };
+    let chain_a: Vec<Block> = shared.iter().chain(&branch_a).cloned().collect();
+    let first_position = check_pruned(&node, &chain_a, &witness.states);
+
+    // Reorganize onto B right above the pruning point.
+    let branch_b = mine(&other, &mut other_witness, &[], 3).await;
+    for block in &branch_b {
+        assert!(submit(&node, block).await.has_block_body());
+    }
+    assert_eq!(node.get_sink(), branch_b[2].hash(), "node reorganized onto the heavier branch");
+    // More blocks on B move the pruning point past the old one.
+    let more = mine(&other, &mut other_witness, &[&node], 6).await;
+    node.wait_for_pruning_to_settle(std::time::Duration::from_secs(120));
+    let chain_b: Vec<Block> = shared.iter().chain(&branch_b).chain(&more).cloned().collect();
+    let second_position = check_pruned(&node, &chain_b, &other_witness.states);
+    assert!(second_position > first_position, "the pruning point moved after the reorganization");
+    let sink = node.get_sink();
+    assert_eq!(node.virtual_processor.simnet_issuance_state_for_test(sink), Some(other_witness.states[&sink]));
+
+    // Restart: the startup audit must anchor at the pruning point, not panic.
+    node.shutdown(node_workers);
+    drop(node);
+    let (sender, _notifications) = async_channel::unbounded();
+    let reopened = TestConsensus::with_db(open_db(), &v2(&config).to_builder().skip_adding_genesis().build(), sender);
+    let reopened_workers = reopened.init();
+    let report = reopened.virtual_processor.audit_and_repair_simnet_issuance_states(1_000).unwrap();
+    assert_eq!(report.unrecoverable, None);
+    assert!(report.repaired.is_empty() && report.inconsistent_records.is_empty());
+    assert_eq!(report.start_index, second_position as u64 + 1, "anchored at the pruning point (chain index = position + 1)");
+
+    let tip = reopened.get_sink();
+    let mut inflated = other_witness.states[&tip];
+    inflated.minted += 1;
+    inflated.deferred += 1;
+    let forged = other_witness.forge(tip, 50_000, encode_state_field(&inflated).to_vec());
+    assert_eq!(submit(&reopened, &forged).await, StatusDisqualifiedFromChain);
+    mine(&other, &mut other_witness, &[&reopened], 3).await;
+    let sink = reopened.get_sink();
+    let state = other_witness.states[&sink];
+    assert_eq!(reopened.virtual_processor.simnet_issuance_state_for_test(sink), Some(state));
+    assert!(state.minted <= MAX_SOMPI && state.paid + state.deferred == state.minted, "conservation after restart");
+
+    reopened.shutdown(reopened_workers);
+    other.shutdown(other_workers);
+    witness.shutdown();
+    other_witness.shutdown();
+}
+
+/// Review findings V2R-1, V2R-2, V2R-5 and V2R-6. The sink has no child field, so
+/// a sink whose record is corrupt cannot be settled locally: the audit must refuse
+/// (the node will not start; resync) instead of overwriting the authentic state from
+/// the record, or keeping a record that makes every later validation fail-stop. The
+/// template builder must refuse too, instead of silently omitting the field.
+#[tokio::test]
+async fn v2_refuses_unsettleable_sink_history_and_templates_on_local_faults() {
+    use crate::model::stores::simnet_issuance_replay::{DbSimnetIssuanceReplayStore, SimnetIssuanceReplayRecord};
+    let config = base_config(|_| {});
+    let directory = kaspa_database::utils::get_kaspa_tempdir();
+    let db = ConnBuilder::default().with_files_limit(10).with_db_path(directory.path().to_owned()).build().unwrap();
+    let (sender, _notifications) = async_channel::unbounded();
+    let node = TestConsensus::with_db(db.clone(), &v2(&config), sender);
+    let node_workers = node.init();
+    let mut witness = Witness::new(&config);
+    mine(&node, &mut witness, &[], 6).await;
+    let sink = node.get_sink();
+    let records = DbSimnetIssuanceReplayStore::new(db.clone());
+    let original = records.get(sink).unwrap().unwrap();
+    let write_record = |record: SimnetIssuanceReplayRecord| {
+        let mut batch = rocksdb::WriteBatch::default();
+        records.insert_batch(&mut batch, sink, record).unwrap();
+        db.write(batch).unwrap();
+    };
+    let mut record_key = vec![kaspa_database::registry::DatabaseStorePrefixes::KascadeSimnetIssuanceReplay as u8];
+    record_key.extend_from_slice(&sink.as_bytes());
+    let damaged = |edit: &dyn Fn(&mut kaspa_consensus_core::issuance_checkpoint::IssuanceClaim)| {
+        let mut claims: Vec<_> = original.claims(sink).collect();
+        edit(&mut claims[0]);
+        SimnetIssuanceReplayRecord::from_attributed(
+            sink,
+            original.selected_parent,
+            original.selected_index,
+            &claims,
+            original.release(sink).as_ref(),
+        )
+        .unwrap()
+    };
+    let authentic = witness.states[&sink];
+
+    // V2R-6: with a local fault the template is refused, not built without the field.
+    write_record(damaged(&|claim| claim.minted += 7));
+    let template = node.try_build_block_template_with_parents(vec![sink], miner(vec![]));
+    assert!(matches!(template, Err(crate::errors::RuleError::BadSimnetIssuanceCommitment(..))), "{template:?}");
+
+    type Corruption<'a> = Box<dyn Fn() + 'a>;
+    let cases: Vec<(&str, Corruption)> = vec![
+        // V2R-1: the record no longer reproduces the sink's deferred accrual.
+        ("decodable flip that changes the deferred liability", Box::new(|| write_record(damaged(&|claim| claim.minted += 7)))),
+        // A flip the dev-accrual ledger cannot see: ambiguous, so refused.
+        (
+            "decodable flip invisible to the dev-accrual ledger",
+            Box::new(|| write_record(damaged(&|claim| claim.reward_source = Hash::from_u64_word(77)))),
+        ),
+        // V2R-2.
+        ("undecodable record", Box::new(|| db.put(&record_key, [0xba, 0xd0]).unwrap())),
+        ("missing record", Box::new(|| db.delete(&record_key).unwrap())),
+    ];
+    for (case, corrupt) in cases {
+        corrupt();
+        assert!(node.virtual_processor.simnet_issuance_v2_parent_check_for_test(sink).is_err(), "{case}: validation sees the fault");
+        let report = node.virtual_processor.audit_and_repair_simnet_issuance_states(1_000).unwrap();
+        assert_eq!(report.unrecoverable.as_ref().map(|(block, _)| *block), Some(sink), "{case}: refused, {report:?}");
+        assert_eq!(node.virtual_processor.simnet_issuance_state_for_test(sink), Some(authentic), "{case}: state untouched");
+    }
+
+    // Restoring the record makes the node healthy again: nothing was cached against
+    // the honest child.
+    write_record(original.clone());
+    let report = node.virtual_processor.audit_and_repair_simnet_issuance_states(1_000).unwrap();
+    assert_eq!((report.unrecoverable, report.repaired.len()), (None, 0));
+    let honest_child = witness.forge(sink, 61_000, witness.field(sink));
+    assert_eq!(submit(&node, &honest_child).await, StatusUTXOValid);
+    node.shutdown(node_workers);
+    witness.shutdown();
+}
+
+/// V2R-5: the pruning-point exemption applies only when the predecessor state is
+/// absent, never when it is unreadable.
+#[tokio::test]
+async fn v2_pruning_point_exemption_does_not_cover_unreadable_predecessor_states() {
+    let config = base_config(|params| {
+        params.blockrate.finality_depth = 3;
+        params.blockrate.pruning_depth = 12;
+    });
+    let directory = kaspa_database::utils::get_kaspa_tempdir();
+    let db = ConnBuilder::default().with_files_limit(10).with_db_path(directory.path().to_owned()).build().unwrap();
+    let (sender, _notifications) = async_channel::unbounded();
+    let node = TestConsensus::with_db(db.clone(), &v2(&config), sender);
+    let node_workers = node.init();
+    let mut witness = Witness::new(&config);
+    let blocks = mine(&node, &mut witness, &[], 40).await;
+    node.wait_for_pruning_to_settle(std::time::Duration::from_secs(120));
+    let pruning_point = node.pruning_point();
+    let position = blocks.iter().position(|block| block.hash() == pruning_point).unwrap();
+    // Pruned predecessor: the anchor is accepted.
+    assert_eq!(node.virtual_processor.simnet_issuance_v2_parent_check_for_test(pruning_point), Ok(()));
+    // Unreadable predecessor: a local fault, not an exemption.
+    let mut key = vec![kaspa_database::registry::DatabaseStorePrefixes::KascadeSimnetIssuanceStateV2 as u8];
+    key.extend_from_slice(&blocks[position - 1].hash().as_bytes());
+    db.put(key, [0xba, 0xd0]).unwrap();
+    assert!(node.virtual_processor.simnet_issuance_v2_parent_check_for_test(pruning_point).is_err());
+    node.shutdown(node_workers);
+    witness.shutdown();
+}
+
 #[tokio::test]
 async fn v2_audit_detects_and_repairs_tampered_states_and_refuses_unrecoverable_ones() {
     use crate::model::stores::simnet_issuance_replay::{
@@ -580,6 +785,25 @@ async fn v2_pruning_point_state_import_rejects_forged_states_and_adversarial_chi
     assert!(matches!(import(gross, &child), Err(E::AboveScheduleBound { .. })));
     let unbalanced = IncrementalIssuanceState { deferred: honest.deferred + 1, ..honest };
     assert!(matches!(import(unbalanced, &child), Err(E::Conservation(_))));
+    // The wire form used over P2P: strict decoding, then the same checks.
+    let encoded = node.virtual_processor.simnet_issuance_v2_state_encoded(pp).expect("the node holds its pruning point's state");
+    let decoded: IncrementalIssuanceState = bincode::deserialize(&encoded).unwrap();
+    assert_eq!(decoded, honest);
+    let import_encoded = |bytes: &[u8], block: &Block| node.virtual_processor.import_simnet_issuance_v2_state_encoded(bytes, block);
+    let mut trailing = encoded.clone();
+    trailing.push(0);
+    assert!(import_encoded(&trailing, &child).unwrap_err().contains("trailing"));
+    assert!(import_encoded(&encoded[..encoded.len() - 1], &child).unwrap_err().contains("undecodable"));
+    assert!(import_encoded(&[], &child).is_err());
+    // The daemon test's dishonest syncer flips bit 0 of byte 72: that must land in
+    // the history root (decodable, conserving), so only the commitment catches it.
+    let mut flipped = encoded.clone();
+    flipped[72] ^= 1;
+    let flipped_state: IncrementalIssuanceState = bincode::deserialize(&flipped).unwrap();
+    assert_eq!(IncrementalIssuanceState { history_root: honest.history_root, ..flipped_state }, honest);
+    assert_ne!(flipped_state.history_root, honest.history_root);
+    assert!(import_encoded(&flipped, &child).unwrap_err().contains("CommitmentMismatch"));
+    import_encoded(&encoded, &child).unwrap();
     // Not demonstrated here: a heavier attacker chain forked at the pruning point is
     // refused by an already-synced node (PruningViolation), so the honest-majority
     // limit can only be exercised with a genuinely fresh receiver during IBD.
@@ -591,3 +815,82 @@ async fn v2_pruning_point_state_import_rejects_forged_states_and_adversarial_chi
 // docs/development/PHASE6_H2_V2_INDEPENDENT_REVIEW_2026-12-10.md.
 #[path = "simnet_issuance_v2_independent_review_tests.rs"]
 mod independent_review;
+
+/// Bytes and entries stored under one RocksDB prefix.
+fn prefix_usage(db: &kaspa_database::prelude::DB, prefix: u8) -> (usize, usize) {
+    db.prefix_iterator([prefix])
+        .map(Result::unwrap)
+        .take_while(|(key, _)| key.first() == Some(&prefix))
+        .fold((0, 0), |(entries, bytes), (key, value)| (entries + 1, bytes + key.len() + value.len()))
+}
+
+/// Long-chain cost benchmark (manual: `cargo test --release -p kaspa-consensus --lib
+/// v2_long_chain_cost_benchmark -- --ignored --nocapture`). Mines the same chain
+/// shape on a V2 node and a rule-off node, with two parallel blocks per level so
+/// every chain block merges a non-trivial mergeset, and reports:
+/// - wall time per block for each, and the V2 overhead;
+/// - the V2 state/record footprint with pruning, which must stay bounded by the
+///   pruning window, not grow with chain length.
+/// Asserts only the bounded footprint and exact conservation; timings are printed.
+#[tokio::test]
+#[ignore = "benchmark; run manually with --release"]
+async fn v2_long_chain_cost_benchmark() {
+    let levels: usize = std::env::var("H2_BENCH_LEVELS").ok().and_then(|v| v.parse().ok()).unwrap_or(1_500);
+    let config = base_config(|params| {
+        params.blockrate.finality_depth = 20;
+        params.blockrate.pruning_depth = 60;
+    });
+    let records = kaspa_database::registry::DatabaseStorePrefixes::KascadeSimnetIssuanceReplay as u8;
+    let states = kaspa_database::registry::DatabaseStorePrefixes::KascadeSimnetIssuanceStateV2 as u8;
+    let mut report = Vec::new();
+    for (label, rule_config) in [("rule off", config.clone()), ("V2", v2(&config))] {
+        let directory = kaspa_database::utils::get_kaspa_tempdir();
+        let db = ConnBuilder::default().with_files_limit(10).with_db_path(directory.path().to_owned()).build().unwrap();
+        let (sender, _notifications) = async_channel::unbounded();
+        let node = TestConsensus::with_db(db.clone(), &rule_config, sender);
+        let workers = node.init();
+        let start = std::time::Instant::now();
+        let mut peak = (0, 0);
+        let mut tips = vec![config.genesis.hash];
+        for level in 0..levels {
+            let index = level as u64 + 1;
+            // Two siblings over both previous tips: each merges the other's parent sibling.
+            let a = build(&node, tips.clone(), index, index, b"a".to_vec());
+            let b = build(&node, tips.clone(), index, 1_000_000 + index, b"b".to_vec());
+            assert!(submit(&node, &a).await.has_block_body());
+            assert!(submit(&node, &b).await.has_block_body());
+            tips = vec![a.hash(), b.hash()];
+            if level % 250 == 249 {
+                node.wait_for_pruning_to_settle(std::time::Duration::from_secs(300));
+                let (r, s) = (prefix_usage(&db, records), prefix_usage(&db, states));
+                peak = (peak.0.max(r.0 + s.0), peak.1.max(r.1 + s.1));
+            }
+        }
+        let elapsed = start.elapsed();
+        let blocks = 2 * levels;
+        if label == "V2" {
+            let sink = node.get_sink();
+            let state = node.virtual_processor.simnet_issuance_state_for_test(sink).unwrap();
+            assert_eq!(state.paid + state.deferred, state.minted);
+            assert_eq!(state.selected_index as usize, levels, "every level added one chain block");
+            println!(
+                "H2-BENCH V2: sink state selected_index {} claim_count {} minted {}",
+                state.selected_index, state.claim_count, state.minted
+            );
+            // Bounded by the pruning window (pruning depth + finality slack), with
+            // both parallel blocks of each level possibly holding a state.
+            let bound = 2 * 2 * (60 + 2 * 20 + 250);
+            assert!(peak.0 <= bound, "V2 footprint grew with chain length: {} entries > {bound}", peak.0);
+            println!(
+                "H2-BENCH V2: peak {} entries / {} bytes for records+states over {blocks} blocks (unpruned would be ~{} entries)",
+                peak.0,
+                peak.1,
+                2 * blocks
+            );
+        }
+        println!("H2-BENCH {label}: {blocks} blocks in {:.2?} = {:.3} ms/block", elapsed, elapsed.as_secs_f64() * 1e3 / blocks as f64);
+        report.push(elapsed);
+        node.shutdown(workers);
+    }
+    println!("H2-BENCH V2 overhead: {:+.1}%", (report[1].as_secs_f64() / report[0].as_secs_f64() - 1.0) * 100.0);
+}

@@ -84,6 +84,8 @@ wallet-api = ["dep:zkas-walletd"]
 heap = ["dhat", "kaspa-alloc/heap"]
 devnet-prealloc = ["kaspa-consensus/devnet-prealloc"]
 semaphore-trace = ["kaspa-utils/semaphore-trace"]
+# Owner decision H-2 V2: test-only hook for the isolated Simnet issuance experiment.
+h2-simnet-issuance-v2-experiment = []
 
 [lints]
 workspace = true

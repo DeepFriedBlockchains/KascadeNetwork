@@ -21,7 +21,7 @@ fn record_key(block: Hash) -> Vec<u8> {
 /// permanently. Required: an ambiguous sink is re-derived from block data or
 /// refused, never resolved in favour of the record.
 #[tokio::test]
-#[ignore = "V2R-1 defect on 3bccd04: audit overwrites an authentic sink state from a corrupted record"]
+#[ignore = "V2R-1: no longer overwrites (the audit now refuses to start, see v2_refuses_unsettleable_sink_history_and_templates_on_local_faults); still open: re-deriving the sink record from block data so the node recovers without a resync"]
 async fn v2r1_sink_record_bit_flip_is_not_promoted_over_the_authentic_state() {
     let config = base_config(|_| {});
     let directory = kaspa_database::utils::get_kaspa_tempdir();
@@ -69,7 +69,6 @@ async fn v2r1_sink_record_bit_flip_is_not_promoted_over_the_authentic_state() {
 /// the next validation fails-stop again: a crash loop with no recovery short of a
 /// full resync, although the record is re-derivable from the sink's block data.
 #[tokio::test]
-#[ignore = "V2R-2 defect on 3bccd04: undecodable sink record survives the audit, causing a fail-stop loop"]
 async fn v2r2_undecodable_sink_record_is_repaired_or_refused_by_the_audit() {
     let config = base_config(|_| {});
     let directory = kaspa_database::utils::get_kaspa_tempdir();
@@ -137,7 +136,6 @@ async fn v2r_pruned_node_restarts_and_keeps_validating() {
 /// node will refuse to start. With real Simnet params 2 * finality (864k blocks
 /// at 10 BPS) exceeds the pruning depth, so this hits every pruned node.
 #[tokio::test]
-#[ignore = "V2R-3 defect on 3bccd04: startup audit is unbounded on pruned nodes"]
 async fn v2r3_startup_audit_stays_within_its_window_on_a_pruned_node() {
     let directory = kaspa_database::utils::get_kaspa_tempdir();
     let (_config, node, node_workers, witness) = pruned_v2_node(directory.path()).await;
@@ -151,5 +149,53 @@ async fn v2r3_startup_audit_stays_within_its_window_on_a_pruned_node() {
         report.start_index
     );
     node.shutdown(node_workers);
+    witness.shutdown();
+}
+
+/// V2R-8. A fresh pruned node that stops after importing its pruning point (and
+/// even after importing the pruning point's V2 state) but before any block above
+/// the pruning point is resolved must be able to restart. After the import the
+/// selected chain is re-based at the pruning point (index 0, `consensus/mod.rs`
+/// `init_with_pruning_point`), so the sink IS the pruning point and has no child
+/// field yet. The startup audit then finds no anchor at the floor and refuses to
+/// start ("resync"), which a fresh node cannot do without deleting its database.
+/// Simulated here by re-basing a V2 node's selected chain and pruning point store
+/// exactly as the import leaves them.
+#[tokio::test]
+#[ignore = "V2R-8 defect on e07342c: restart during fresh-pruned IBD refuses to start"]
+async fn v2r8_restart_between_pruning_point_import_and_first_body_does_not_refuse_to_start() {
+    use crate::model::stores::{
+        pruning::DbPruningStore,
+        selected_chain::{DbSelectedChainStore, SelectedChainStore},
+    };
+    use kaspa_database::prelude::CachePolicy;
+    let config = base_config(|_| {});
+    let directory = kaspa_database::utils::get_kaspa_tempdir();
+    let open_db = || ConnBuilder::default().with_files_limit(10).with_db_path(directory.path().to_owned()).build().unwrap();
+    let (sender, _notifications) = async_channel::unbounded();
+    let node = TestConsensus::with_db(open_db(), &v2(&config), sender);
+    let node_workers = node.init();
+    let mut witness = Witness::new(&config);
+    let blocks = mine(&node, &mut witness, &[], 10).await;
+    let pp = blocks[5].hash();
+    assert!(node.virtual_processor.simnet_issuance_state_for_test(pp).is_some(), "pruning point holds its (imported) state");
+    node.shutdown(node_workers);
+    drop(node);
+    {
+        let db = open_db();
+        let mut batch = rocksdb::WriteBatch::default();
+        DbSelectedChainStore::new(db.clone(), CachePolicy::Empty).init_with_pruning_point(&mut batch, pp).unwrap();
+        DbPruningStore::new(db.clone()).set_batch(&mut batch, pp, 1).unwrap();
+        db.write(batch).unwrap();
+    }
+    let reopen = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let (sender, _notifications) = async_channel::unbounded();
+        TestConsensus::with_db(open_db(), &v2(&config).to_builder().skip_adding_genesis().build(), sender)
+    }));
+    let message = reopen.err().map(|payload| payload.downcast_ref::<String>().cloned().unwrap_or_default());
+    assert!(
+        !message.as_deref().unwrap_or_default().contains("H-2 V2 issuance state cannot be recovered"),
+        "refused to start with the sink at the imported pruning point: {message:?}"
+    );
     witness.shutdown();
 }

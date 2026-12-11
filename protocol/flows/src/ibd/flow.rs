@@ -1427,11 +1427,14 @@ impl IbdFlow {
     /// commitment slot; the caller then falls back to the legacy unverified
     /// import. Any actual misbehaviour (wrong block, merkle-root mismatch, no
     /// coinbase) is a `ProtocolError`.
-    async fn shielded_pp_commitment(
+    /// The pruning point's selected child (on the headers-selected chain), with its
+    /// body, from the local store or the sync peer, checked against the locally
+    /// stored (PoW-validated) header's hash and merkle root.
+    async fn pruning_point_selected_child_block(
         &mut self,
         consensus: &ConsensusProxy,
         pruning_point: Hash,
-    ) -> Result<Option<(Block, [u8; 32])>, ProtocolError> {
+    ) -> Result<Option<Block>, ProtocolError> {
         let Some(children) = consensus.async_get_block_children(pruning_point).await else { return Ok(None) };
         let hst = consensus.async_get_headers_selected_tip().await;
         let mut selected_child = None;
@@ -1477,6 +1480,17 @@ impl IbdFlow {
                 child
             )));
         }
+        Ok(Some(block))
+    }
+
+    async fn shielded_pp_commitment(
+        &mut self,
+        consensus: &ConsensusProxy,
+        pruning_point: Hash,
+    ) -> Result<Option<(Block, [u8; 32])>, ProtocolError> {
+        let Some(block) = self.pruning_point_selected_child_block(consensus, pruning_point).await? else { return Ok(None) };
+        let child = block.hash();
+        let local_header = consensus.async_get_header(child).await?;
         let coinbase = block
             .transactions
             .first()
@@ -1495,7 +1509,49 @@ impl IbdFlow {
         consensus.check_staging_component(StagingImportComponent::Utxo, false).await.map_err(staging_error)?;
         consensus.async_clear_pruning_utxo_set().await;
         self.sync_pruning_point_utxoset(consensus, pruning_point).await?;
+        // Before the UTXO set is marked stable: if the issuance state is refused, the
+        // pruning-point data stays incomplete and the next IBD attempt (with any peer)
+        // downloads both again, instead of leaving a node that can never validate the
+        // pruning point's child.
+        self.import_simnet_issuance_v2_state(consensus, pruning_point).await?;
         consensus.async_set_pruning_utxoset_stable().await;
+        Ok(())
+    }
+
+    /// Owner decision H-2 V2 (isolated Simnet experiment). A node that imports a
+    /// pruning point has no local history below it, so it must obtain the pruning
+    /// point's issuance state from the syncer, or every block above the pruning
+    /// point would hit a missing parent state. The reply is untrusted: consensus
+    /// authenticates it against the V2 field in the pruning point's selected
+    /// child's coinbase (PoW-bound through the locally stored header), plus
+    /// conservation and schedule bounds. A missing, undecodable or forged state
+    /// fails this IBD with this peer; no state is installed. No-op with the rule off.
+    async fn import_simnet_issuance_v2_state(&mut self, consensus: &ConsensusProxy, pruning_point: Hash) -> Result<(), ProtocolError> {
+        use kaspa_p2p_lib::pb::RequestPruningPointIssuanceStateMessage;
+        if !consensus.clone().spawn_blocking(|c| c.simnet_issuance_v2_active()).await {
+            return Ok(());
+        }
+        let child = self
+            .pruning_point_selected_child_block(consensus, pruning_point)
+            .await?
+            .ok_or(ProtocolError::Other("H-2 V2: the pruning point has no selected child to authenticate its issuance state"))?;
+        self.router
+            .enqueue(make_message!(
+                Payload::RequestPruningPointIssuanceState,
+                RequestPruningPointIssuanceStateMessage { pruning_point_hash: Some(pruning_point.into()) }
+            ))
+            .await?;
+        let msg = dequeue_with_timeout!(self.incoming_route, Payload::PruningPointIssuanceState)?;
+        if msg.state.is_empty() {
+            return Err(ProtocolError::OtherOwned(format!("peer {} holds no H-2 V2 issuance state for {pruning_point}", self.router)));
+        }
+        let state = msg.state;
+        consensus
+            .clone()
+            .spawn_blocking(move |c| c.import_simnet_issuance_v2_state(&state, &child))
+            .await
+            .map_err(|e| ProtocolError::OtherOwned(format!("peer {} sent an unacceptable H-2 V2 issuance state: {e}", self.router)))?;
+        info!("H-2 V2: imported the authenticated issuance state of pruning point {}", pruning_point);
         Ok(())
     }
 
