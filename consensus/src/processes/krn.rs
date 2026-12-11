@@ -310,9 +310,7 @@ impl KrnRegistry {
     /// wins (the end state equals per-block stepping).
     ///
     /// Consensus PMT is **not** monotone along a chain: it is the average of the 11 central
-    /// sampled timestamps, and a high sample leaving the window can lower it
-    /// (`tools/krn-model/pmt_manipulation.py` observes drops of up to ~65 s with timestamp
-    /// manipulation). The KRN grace clock is therefore the running maximum of PMT along the
+    /// sampled timestamps, and a high sample leaving the window can lower it. The KRN grace clock is therefore the running maximum of PMT along the
     /// chain: a lower block PMT is clamped, never rejected, so a valid chain never stalls the
     /// registry and a PMT dip cannot extend or shorten grace.
     pub fn advance_at(&mut self, clock: Clock) -> Result<(), KrnError> {
@@ -2140,7 +2138,7 @@ mod tests {
 
     #[test]
     fn krn_pmt_stall_keeps_grace_but_daa_abandonment_still_runs() {
-        // PMT frozen (e.g. majority timestamp manipulation) while DAA advances 30 days:
+        // PMT frozen while DAA advances 30 days:
         // a qualified KRN that stopped heartbeating stays qualified (grace never elapses in
         // PMT). This is the documented cost of a PMT grace under a timestamp-controlling
         // majority. A KRN that never heartbeated is still abandoned on the DAA clock.

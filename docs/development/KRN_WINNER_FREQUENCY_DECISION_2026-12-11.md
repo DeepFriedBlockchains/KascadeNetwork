@@ -70,9 +70,7 @@ small for any realistic `m`.
 
 - Needs a consensus change to the output bound: up to k+1 distinct KRN outputs on top of the
   rest, so about 2k+4 outputs, or a rule that merges outputs paying the same winner.
-- Needs a per-unit seed rule (seed for unit u derived from the block's entropy and u). This
-  gives no extra grinding power, since all units of a block still share one source of
-  entropy, but it is one more thing to specify and test.
+- Needs a per-unit seed rule, one more thing to specify and test.
 - Up to one new KRN UTXO per unit: up to 432,000 a day (about 158 million a year), versus
   432,000 / m under A. Wallet and UTXO-index load grow accordingly.
 - Smoothest payouts.
@@ -90,7 +88,5 @@ and the seed rule must change together, and that change needs its own approval.
 
 ## Related open items
 
-- Seed derivation (K-7 / E1). The placeholder uses the raw selected-parent hash. The
-  integration test found that structured hashes (leading bits zero) always pick index 0, so
-  the production seed should be a domain-separated hash rather than raw header bytes.
+- Seed derivation (K-7 / E1): open; notes are in the owner's private research.
 - KRN timing: decided 2026-12-11, see `KRN_TIMING_CLARIFICATION_2026-12-11.md`.

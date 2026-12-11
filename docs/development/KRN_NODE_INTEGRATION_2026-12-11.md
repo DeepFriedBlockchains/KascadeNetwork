@@ -35,8 +35,7 @@ blocks already carry their own states.
    versioned reward script), heartbeat (signed by the service key), unbond. Parsed and
    checked in transaction validation. The bridge's version-0 script is a placeholder.
 2. **Rejected events (DECISION).** Either a block carrying an invalid KRN event is invalid,
-   or the event is ignored (as the model does now). This changes miner incentives and DoS
-   cost, so it needs a ruling.
+   or the event is ignored (as the model does now). Needs a ruling.
 3. **Collateral (DECISION).** Whether spending the collateral outpoint unbonds, forfeits, or
    is forbidden while bonded.
 4. **Store.** A `KrnStateStore` keyed by block hash, written by the virtual processor when a
@@ -45,12 +44,9 @@ blocks already carry their own states.
    `decode` is the snapshot format candidate.
 5. **Coinbase.** Replace the provider with a read of the selected parent's stored state.
    Template building reads the sink's state. Missing state stays a hard error.
-6. **Pruning and IBD (DECISION).** A syncing node must obtain the KRN state at the pruning
-   point. Either commit a registry hash in the header or coinbase payload, or rebuild it
-   from history kept for this purpose. Without a commitment the state cannot be verified on
-   fast sync.
-7. **Seed (DECISION K-7 / E1).** Domain-separated hash of agreed block entropy. The test
-   showed that using raw header bytes is fragile.
+6. **Pruning and IBD (DECISION).** How a syncing node obtains the KRN state at the pruning
+   point. Design notes are in the owner's private research.
+7. **Seed (DECISION K-7 / E1).** Design notes are in the owner's private research.
 8. **KRN id hash.** Replace the FNV placeholder with a domain-separated cryptographic hash.
 9. **Intra-block order (DECISION).** The model sorts events canonically
    (register, heartbeat, unbond; then id). Consensus must fix one order.

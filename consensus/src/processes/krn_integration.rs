@@ -24,8 +24,7 @@
 //! The state after a block is a function of its selected chain alone, so reorganizations need
 //! no undo log: a block's state is recomputed from its selected parent's.
 //!
-//! PLACEHOLDERS (not decided, no security claim): the lottery seed is the selected parent's
-//! hash (K-7 / E1); KRN reward scripts are version-0 scripts (registration format R1);
+//! PLACEHOLDERS (not decided, no security claim): the lottery seed (K-7 / E1); KRN reward scripts are version-0 scripts (registration format R1);
 //! KRN events are supplied by the caller instead of being parsed from transactions.
 
 use super::{
@@ -58,8 +57,8 @@ pub fn to_coinbase_state(state: &krn::KrnRewardState) -> finite_emission::KrnRew
     }
 }
 
-/// Lottery seed of a settling block. PLACEHOLDER (K-7 / E1 undecided): the selected parent's
-/// hash. A miner can grind this; grinding and withholding resistance are not addressed here.
+/// Lottery seed of a settling block. PLACEHOLDER (K-7 / E1 undecided), test-only, no security
+/// claim.
 pub fn placeholder_seed(selected_parent: &Hash) -> [u8; 32] {
     selected_parent.as_bytes()
 }

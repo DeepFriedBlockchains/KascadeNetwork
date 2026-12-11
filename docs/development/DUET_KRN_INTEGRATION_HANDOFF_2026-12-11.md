@@ -41,12 +41,12 @@ M-, R-, K-, H-, N- items unchanged. 29B cap and 90/10 then 90/8/2 split unchange
 ## Open for the owner
 
 1. Registration format R1, including the reward script version.
-2. Seed derivation K-7 / E1.
+2. Seed derivation K-7 / E1 (notes in the owner's private research).
 3. Production KRN id hash.
 4. Intra-block KRN event order.
 5. Whether an invalid KRN event invalidates its block.
 6. Collateral spending while bonded.
-7. KRN state commitment for pruning and IBD.
+7. KRN state for pruning and IBD (notes in the owner's private research).
 
 ## Next
 

@@ -8,7 +8,7 @@
 //! events are carried by blocks as test metadata (stand-ins for the transactions that would
 //! carry them; the transaction format R1 is undecided). The KRN durations are shrunk so the
 //! state machine runs within the first ~1,550 blocks; the lottery seed is the placeholder
-//! (selected parent hash, K-7 / E1 undecided).
+//! (K-7 / E1 undecided).
 //!
 //! Acceptance semantics used here, mirroring Kaspa transaction acceptance: a chain block `C`
 //! accepts the KRN events carried by every block of its mergeset (blues and reds). The KRN
@@ -73,10 +73,7 @@ fn krn_params() -> KrnParams {
     }
 }
 
-/// Uniform-looking test block hash. `Hash::from_u64_word` leaves the leading 192 bits zero, and
-/// the placeholder seed is the raw selected-parent hash, so such hashes would always select
-/// index 0. Real block hashes are uniform; this keeps the test representative. (Finding for
-/// K-7 / E1: the production seed should not depend on the hash layout; hash it.)
+/// Uniform-looking test block hash, so test blocks resemble real block hashes.
 fn block_hash(n: u64) -> Hash {
     fn splitmix(mut z: u64) -> u64 {
         z = z.wrapping_add(0x9e37_79b9_7f4a_7c15);
