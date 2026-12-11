@@ -27,6 +27,20 @@ TEST ONLY. Isolated loopback Simnet, inherited economics (not KASCADE-approved),
 
 Evidence: `steps.jsonl` per step with full JSON (project files `results/private-simnet-mvp-20261211/`; also uploaded by CI).
 
+## CI run 48687662019 at `a3d63e5` (GitHub-hosted)
+
+* **windows (windows-latest, MSVC release build): all 13 steps passed** in 2,289 s, including 06 rate,
+  signed spend and settlement, errors, maturity transition, Ctrl+Break stop and `taskkill /F` hard kill
+  with resync. This is a Windows Server VM, not a physical Windows 10/11 desktop. The desktop wallet
+  interop step (09b) was not run in CI.
+* **linux: failed at 06** (7.158 DAA/s over 120 s). The warm-up gate passed on two transient in-band
+  windows (6.05, 5.98 DAA/s) while difficulty was already falling (34,058 → 32,941) because the DAA
+  window still averaged ramp blocks; the rate then rebounded. Fixed in the next commit: three
+  consecutive in-band windows with difficulty not falling by more than 1.5%.
+* linux-impaired: skipped (depends on linux).
+* Tests workflow: 7/8; Lints failed on `clippy::cloned_ref_to_slice_refs` in the test wallet's unit test
+  (fixed in the next commit). Test Suite passed.
+
 ## Local run 1 (before the warm-up gate)
 
 All 11 steps passed, but mining ran at ~284 blocks/s at difficulty 1. That run proves the functional path,

@@ -228,15 +228,19 @@ class Acceptance:
         # genesis minimum, so keep mining until the difficulty adjustment holds the rate near 5 BPS.
         self.start_node("seed", bootstrap=True)
         self.start_miner(keys["a"])
-        history, in_band = [], 0
+        # A window counts only when the rate is in band and difficulty is not falling: while the
+        # sampled DAA window still averages easy ramp blocks, difficulty drops and the rate rebounds.
+        history, in_band, previous = [], 0, None
         deadline = time.time() + self.warmup_timeout
-        while in_band < 2:
+        while in_band < 3:
             if time.time() > deadline:
                 self.record("03_bootstrap_and_difficulty_warmup", False, history=history)
             sample = self.measure_rate("seed", 60)
             history.append(sample)
+            settling = previous is None or sample["difficulty"] >= previous * 0.985
+            previous = sample["difficulty"]
             self.log(f"warm-up: {sample['daa_per_second']} DAA/s, difficulty {sample['difficulty']:.0f}")
-            in_band = in_band + 1 if 4.0 <= sample["daa_per_second"] <= 6.5 else 0
+            in_band = in_band + 1 if 4.0 <= sample["daa_per_second"] <= 6.5 and settling else 0
         boot = self.info("seed")
         self.stop("miner")
         self.stop("seed")

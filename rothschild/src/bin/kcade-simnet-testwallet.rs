@@ -561,7 +561,7 @@ mod tests {
         let to = Address::new(Prefix::Simnet, Version::PubKey, &[3u8; 32]);
         let entry = UtxoEntry::new(500 * SOMPI_PER_KASPA, pay_to_address_script(&from), 10, true, None);
         let input = (TransactionOutpoint::new(TransactionId::from_bytes([1u8; 32]), 0), entry);
-        let signed = build_signed(key, &[input.clone()], &[(100 * SOMPI_PER_KASPA, &to), (399 * SOMPI_PER_KASPA, &from)]);
+        let signed = build_signed(key, std::slice::from_ref(&input), &[(100 * SOMPI_PER_KASPA, &to), (399 * SOMPI_PER_KASPA, &from)]);
         verify(&signed.as_verifiable()).unwrap();
         let (fee, fee_mass, storage) = fee_and_storage_mass(&signed).unwrap();
         assert!(fee >= fee_mass * MINIMUM_RELAY_FEE_PER_KG / 1000);

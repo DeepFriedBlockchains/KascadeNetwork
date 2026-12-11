@@ -88,7 +88,7 @@ The inherited Simnet genesis is old and starts at the minimum difficulty, so a f
 peerless bootstrap. At first the CPU miner produces hundreds of blocks per second; the difficulty
 adjustment (a 13,220-DAA sampled window at 5 BPS) then raises difficulty until the rate settles near
 5 blocks per second. On a 4-core cloud VM this took well over 20 minutes (see "Measured behaviour").
-The automated acceptance waits until two consecutive 60-second windows are between 4.0 and 6.5 DAA/s.
+The automated acceptance waits until three consecutive 60-second windows are between 4.0 and 6.5 DAA/s with difficulty not falling.
 
 ```sh
 python3 lab.py start --data ./seed --utxoindex --bootstrap-mining
