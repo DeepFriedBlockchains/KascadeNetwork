@@ -68,6 +68,40 @@ Nodes started by the driver also serve JSON wRPC on `127.0.0.1:<rpc port + 2>` f
 On Windows: `py mvp_acceptance.py . .\evidence-run1`. A passing run ends with `ALL STEPS PASSED`
 and writes `evidence-run1/summary.json`. Every step is in `evidence-run1/steps.jsonl`.
 
+## Owner console: one-click start on Windows
+
+No Rust and no compiling. You need Python 3.9+ (from python.org, "Add to PATH" or the `py` launcher).
+Double-click these files in the extracted folder (each one runs `owner.py`; on Linux run
+`python3 owner.py <command>` instead):
+
+| File | What it does |
+| --- | --- |
+| `1-make-test-keys.cmd` | Makes disposable keys A and B in `owner-data\keys\` (never overwrites) and prints their `kcadesim:` addresses. |
+| `2-start-network.cmd` | Starts the seed, node B and node C on 127.0.0.1, then the CPU miner paying key A. Prints a status line per node every 30 s. **Ctrl+C (or Ctrl+Break) in that window stops the miner and all nodes cleanly.** Double-click it again to restart from the same data. |
+| `start-single-node.cmd` | Same with only the seed node. |
+| `status.cmd` | DAA score, blocks, rate, difficulty, peers and sink for each running node. |
+| `balances.cmd` | Total, mature and immature balance of keys A and B. |
+| `send-test-payment.cmd` | Pays 10 test KCADE from A to B through node C (not the mining node) and waits for 10 confirmations. Add `--amount 25` or `--direction b-to-a` from a terminal. |
+| `open-desktop-wallet.cmd` | Opens the desktop wallet from `desktop-wallet\` (when bundled) pointed at the seed's JSON wRPC port 18850 with coinbase maturity 500. |
+| `stop-network-hard.cmd` | Only if the network window was closed with its X button: force-stops what it left running. Nodes check and resync their databases on the next start. |
+
+Ports: seed gRPC 19110, P2P 19111, JSON wRPC 18850; node B 19210/19211/19212; node C 19310/19311/19312.
+All loopback. Data: `owner-data\seed`, `owner-data\node-b`, `owner-data\node-c`; logs in `owner-data\logs\`.
+To start completely fresh, stop everything and delete the `owner-data` folder (this also deletes the test keys).
+
+First run: difficulty starts at the minimum, so blocks come far faster than 5 per second until the
+difficulty adjustment catches up (about 20 to 40 minutes on one CPU thread; see "Measured behaviour").
+Sending and receiving work during that time. Coinbase rewards become spendable after 500 DAA score.
+
+## Desktop wallet
+
+The desktop wallet (wallet repository, Duet branch `duet/wallet-pending-spends-20261211` on top of
+draft PR #37) talks to the node over JSON wRPC on loopback. It reads two settings at startup:
+`KASCADE_SIMNET_WRPC_PORT` (default 18850, the seed here) and `KASCADE_SIMNET_COINBASE_MATURITY`
+(default 1000; this package uses 500). `open-desktop-wallet.cmd` sets both. Its keys stay in the
+native process and are discarded when it exits; nothing is imported from or exported to the webview.
+A Windows desktop wallet build is **not yet bundled** in this package (see the handoff).
+
 ## Manual operation
 
 Use one terminal per process. Commands are shown for Linux; on Windows use `py` instead of `python3`

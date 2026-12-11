@@ -13,6 +13,11 @@ on:
       - docs/development/PHASE6_PRIVATE_SIMNET_MVP.md
       - .github/workflows/phase6-private-simnet-mvp.yaml
   workflow_dispatch:
+    inputs:
+      skip_acceptance:
+        description: "Run only build, package and the owner console smoke (no 35-minute warm-up acceptance)"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -49,18 +54,25 @@ jobs:
           rm "$out"/compare.tar.gz*
           cd "$out" && sha256sum -c kascade-private-simnet-mvp-linux-x64.tar.gz.sha256
       - uses: actions/upload-artifact@v4
+        if: github.event_name != 'workflow_dispatch'
         with:
           name: kascade-private-simnet-mvp-linux-x64
           if-no-files-found: error
           path: ${{ runner.temp }}/dist/
+      - name: Owner console smoke (keys, run, send, clean stop, restart)
+        run: |
+          mkdir -p "$RUNNER_TEMP/smoke" && cd "$RUNNER_TEMP/smoke"
+          tar -xf "$RUNNER_TEMP/dist/kascade-private-simnet-mvp-linux-x64.tar.gz"
+          python3 "$GITHUB_WORKSPACE/scripts/phase6-simnet/owner_smoke.py" kascade-private-simnet-mvp
       - name: Three-node acceptance
+        if: github.event_name != 'workflow_dispatch' || !inputs.skip_acceptance
         run: |
           mkdir -p "$RUNNER_TEMP/run" && cd "$RUNNER_TEMP/run"
           tar -xf "$RUNNER_TEMP/dist/kascade-private-simnet-mvp-linux-x64.tar.gz"
           cd kascade-private-simnet-mvp && sha256sum -c SHA256SUMS
           python3 mvp_acceptance.py . "$RUNNER_TEMP/evidence"
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && github.event_name != 'workflow_dispatch'
         with:
           name: mvp-acceptance-evidence-linux
           path: |
@@ -70,6 +82,7 @@ jobs:
 
   linux-impaired:
     needs: linux
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
@@ -89,7 +102,7 @@ jobs:
           python3 mvp_acceptance.py . "$RUNNER_TEMP/evidence"
           cp "$RUNNER_TEMP/netem.txt" "$RUNNER_TEMP/evidence/"
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && github.event_name != 'workflow_dispatch'
         with:
           name: mvp-acceptance-evidence-linux-impaired
           path: |
@@ -121,11 +134,21 @@ jobs:
           python scripts/phase6-simnet/package_mvp.py target/release "$RUNNER_TEMP/dist/kascade-private-simnet-mvp-windows-x64.zip"
           cat "$RUNNER_TEMP/dist/kascade-private-simnet-mvp-windows-x64.zip.sha256"
       - uses: actions/upload-artifact@v4
+        if: github.event_name != 'workflow_dispatch'
         with:
           name: kascade-private-simnet-mvp-windows-x64
           if-no-files-found: error
           path: ${{ runner.temp }}/dist/
+      - name: Owner console smoke on Windows (keys, run, send, clean stop, restart)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\smoke" | Out-Null
+          Expand-Archive "$env:RUNNER_TEMP\dist\kascade-private-simnet-mvp-windows-x64.zip" -DestinationPath "$env:RUNNER_TEMP\smoke"
+          Get-ChildItem "$env:RUNNER_TEMP\smoke\kascade-private-simnet-mvp" -Filter *.cmd | Select-Object -ExpandProperty Name
+          python "$env:GITHUB_WORKSPACE\scripts\phase6-simnet\owner_smoke.py" "$env:RUNNER_TEMP\smoke\kascade-private-simnet-mvp"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Three-node acceptance on Windows
+        if: github.event_name != 'workflow_dispatch' || !inputs.skip_acceptance
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\run" | Out-Null
@@ -138,7 +161,7 @@ jobs:
           python mvp_acceptance.py . "$env:RUNNER_TEMP\evidence"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && github.event_name != 'workflow_dispatch'
         with:
           name: mvp-acceptance-evidence-windows
           path: |

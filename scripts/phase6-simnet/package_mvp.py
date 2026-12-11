@@ -34,6 +34,7 @@ ASSETS = {
     "NOTICE": "NOTICE",
     "lab.py": "scripts/phase6-simnet/lab.py",
     "mvp_acceptance.py": "scripts/phase6-simnet/mvp_acceptance.py",
+    "owner.py": "scripts/phase6-simnet/owner.py",
     "README.md": "docs/development/PHASE6_PRIVATE_SIMNET_MVP.md",
 }
 
@@ -61,6 +62,9 @@ def main():
             shutil.copy2(build / f"{binary}{EXE}", pack / "bin" / f"{binary}{EXE}")
         for target, source in ASSETS.items():
             shutil.copy2(SOURCE / source, pack / target)
+        # One-click owner console wrappers (CRLF batch files); harmless on Linux.
+        for script in sorted((SOURCE / "scripts/phase6-simnet/windows").glob("*.cmd")):
+            shutil.copy2(script, pack / script.name)
         profile = run("cargo", "run", "--locked", "--release", "--quiet", "-p", "kaspa-consensus-core",
                       "--example", "phase6_native_five_bps_profile")
         (pack / "native-pow.json").write_text(profile, newline="\n")
