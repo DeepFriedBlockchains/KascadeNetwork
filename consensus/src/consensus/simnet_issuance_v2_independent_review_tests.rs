@@ -21,7 +21,6 @@ fn record_key(block: Hash) -> Vec<u8> {
 /// permanently. Required: an ambiguous sink is re-derived from block data or
 /// refused, never resolved in favour of the record.
 #[tokio::test]
-#[ignore = "V2R-1: no longer overwrites (the audit now refuses to start, see v2_refuses_unsettleable_sink_history_and_templates_on_local_faults); still open: re-deriving the sink record from block data so the node recovers without a resync"]
 async fn v2r1_sink_record_bit_flip_is_not_promoted_over_the_authentic_state() {
     let config = base_config(|_| {});
     let directory = kaspa_database::utils::get_kaspa_tempdir();

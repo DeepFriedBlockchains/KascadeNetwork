@@ -21,8 +21,14 @@
 
 use super::VirtualStateProcessor;
 use crate::{
-    model::stores::{block_transactions::BlockTransactionsStoreReader, selected_chain::SelectedChainStoreReader},
-    processes::incremental_issuance_state::{IncrementalIssuanceState, parse_state_field},
+    model::stores::{
+        block_transactions::BlockTransactionsStoreReader, daa::DaaStoreReader, ghostdag::GhostdagStoreReader,
+        headers::HeaderStoreReader, selected_chain::SelectedChainStoreReader, simnet_issuance_replay::SimnetIssuanceReplayRecord,
+    },
+    processes::{
+        coinbase::CoinbaseClaimContext,
+        incremental_issuance_state::{IncrementalIssuanceState, parse_state_field},
+    },
 };
 use kaspa_consensus_core::constants::MAX_SOMPI;
 use kaspa_database::prelude::StoreResult;
@@ -38,6 +44,9 @@ pub struct IssuanceAuditReport {
     pub repaired: Vec<Hash>,
     /// Blocks whose stored state is authentic but whose settlement record is not.
     pub inconsistent_records: Vec<Hash>,
+    /// Blocks whose settlement record was missing, undecodable or wrong and was
+    /// rewritten from a re-derivation over the block's own validated data.
+    pub rederived_records: Vec<Hash>,
     /// The sink's state could not be checked against a child field.
     pub sink_unverified: bool,
     /// First block whose state cannot be recovered locally.
@@ -53,6 +62,74 @@ impl VirtualStateProcessor {
         let txs = self.block_transactions_store.get(block).ok()?;
         let payload = self.coinbase_manager.deserialize_coinbase_payload(&txs.first()?.payload).ok()?;
         parse_state_field(payload.miner_data.extra_data).ok()
+    }
+
+    /// Re-derive the settlement record of chain block `block` (selected parent
+    /// `parent`, whose authenticated state is `parent_state`) from the block's own
+    /// validated data, and the state it yields. Used when the stored record is
+    /// missing, undecodable or wrong (review finding V2R-1/V2R-2).
+    ///
+    /// Inputs, all written when the block was validated: the block's coinbase body
+    /// (bound to its header merkle root), its GHOSTDAG data and non-DAA mergeset,
+    /// the subsidy in each merged block's coinbase payload (the same source
+    /// validation uses), the block's DAA score, and the consensus developer accrual
+    /// before and after it. Mergeset fees are not needed: see
+    /// `CoinbaseManager::rederive_settlement_claims`. The coinbase must carry the
+    /// commitment of `parent_state`, so a wrong parent state cannot be used.
+    pub(super) fn rederive_simnet_issuance_v2_record(
+        &self,
+        block: Hash,
+        parent: Hash,
+        parent_state: &IncrementalIssuanceState,
+    ) -> Option<(SimnetIssuanceReplayRecord, IncrementalIssuanceState)> {
+        if parent_state.tip != parent || self.simnet_issuance_v2_carried_field(block)? != parent_state.commitment() {
+            return None;
+        }
+        let ghostdag_data = self.ghostdag_store.get_data(block).ok()?;
+        if ghostdag_data.selected_parent != parent {
+            return None;
+        }
+        let coinbase_total_paid = self
+            .block_transactions_store
+            .get(block)
+            .ok()?
+            .first()?
+            .outputs
+            .iter()
+            .try_fold(0u64, |sum, output| sum.checked_add(output.value))?;
+        let mergeset_non_daa = self.daa_excluded_store.get_mergeset_non_daa(block).ok()?;
+        let subsidy_of = |source: &Hash| {
+            let txs = self.block_transactions_store.get(*source).ok()?;
+            Some(self.coinbase_manager.deserialize_coinbase_payload(&txs.first()?.payload).ok()?.subsidy)
+        };
+        let selected_index = parent_state.selected_index.checked_add(1)?;
+        let context = CoinbaseClaimContext {
+            settlement_block: block,
+            selected_index,
+            daa_score: self.headers_store.get_daa_score(block).ok()?,
+            deferred_before: self.shielded_state_manager.dev_accrued_at(parent).ok()?,
+        };
+        let deferred_after = self.shielded_state_manager.dev_accrued_at(block).ok()?;
+        let attributed = self.coinbase_manager.rederive_settlement_claims(
+            coinbase_total_paid,
+            &ghostdag_data,
+            subsidy_of,
+            &mergeset_non_daa,
+            context,
+            deferred_after,
+        )?;
+        let state = parent_state.apply(block, &attributed.claims, attributed.deferred_payout.as_ref(), MAX_SOMPI).ok()?;
+        if state.deferred != deferred_after {
+            return None;
+        }
+        let record = SimnetIssuanceReplayRecord::from_attributed(
+            block,
+            parent,
+            selected_index,
+            &attributed.claims,
+            attributed.deferred_payout.as_ref(),
+        )?;
+        Some((record, state))
     }
 
     /// Audit and repair the V2 states of the last `window` selected-chain blocks
@@ -137,34 +214,73 @@ impl VirtualStateProcessor {
                     .flatten()
             });
             let authentic = if index < tip_index { self.simnet_issuance_v2_carried_field(chain(index + 1)?) } else { None };
+            // Re-derivation from the block's own validated data; each path below
+            // calls it at most once, and only when the stored record is not enough.
+            let rederive = || self.rederive_simnet_issuance_v2_record(block, parent, &previous);
             let chosen = match authentic {
                 Some(field) => {
                     if stored.is_some_and(|state| state.commitment() == field) {
                         if recomputed.is_none_or(|state| state.commitment() != field) {
-                            report.inconsistent_records.push(block);
+                            match rederive() {
+                                Some((record, state)) if state.commitment() == field => {
+                                    self.simnet_issuance_replay_store.insert_batch(&mut batch, block, record)?;
+                                    report.rederived_records.push(block);
+                                }
+                                _ => report.inconsistent_records.push(block),
+                            }
                         }
                         stored
                     } else if recomputed.is_some_and(|state| state.commitment() == field) {
                         recomputed
+                    } else if let Some((record, state)) = rederive().filter(|(_, state)| state.commitment() == field) {
+                        self.simnet_issuance_replay_store.insert_batch(&mut batch, block, record)?;
+                        report.rederived_records.push(block);
+                        Some(state)
                     } else {
-                        report.unrecoverable = Some((block, "neither stored nor recomputed state matches the chain".into()));
+                        report.unrecoverable =
+                            Some((block, "neither stored, recomputed nor re-derived state matches the chain".into()));
                         break;
                     }
                 }
-                // The sink has no child field yet. Its child's validation will need
-                // both a usable record and a state reproducible from it, so only a
-                // record-consistent state is acceptable, and a disagreement is
-                // resolved only by the independent consensus ledger: the recomputed
-                // state wins only if it alone matches the sink's consensus dev
-                // accrual. A record that cannot be used, or an ambiguous choice, is
-                // refused (resync) rather than guessed (review findings V2R-1/V2R-2).
-                None => match (stored, recomputed) {
-                    (_, None) => {
+                // The sink has no child field yet. Its child's validation needs a
+                // usable record and a state reproducible from it. The authority is
+                // the re-derivation from the sink's own validated block data
+                // (V2R-1/V2R-2): it must agree with every other source that is
+                // usable, and the record is rewritten from it when the stored one
+                // does not reproduce the state. If it cannot be computed, the old
+                // rule applies: a stored/recomputed agreement is accepted, and a
+                // disagreement is resolved only by the consensus dev accrual. Any
+                // remaining ambiguity is refused (resync) rather than guessed.
+                None => match (stored, recomputed, rederive()) {
+                    (stored, recomputed, Some((record, state))) => {
+                        let agrees = |other: Option<IncrementalIssuanceState>| other.is_none_or(|other| other == state);
+                        if stored.is_some() && recomputed.is_some() && stored == recomputed && stored != Some(state) {
+                            report.unrecoverable =
+                                Some((block, "sink state and record agree with each other but not with the sink's block data".into()));
+                            break;
+                        }
+                        if !agrees(stored) && !agrees(recomputed) {
+                            report.unrecoverable =
+                                Some((block, "neither the sink state nor its record agrees with the sink's block data".into()));
+                            break;
+                        }
+                        if recomputed != Some(state) {
+                            self.simnet_issuance_replay_store.insert_batch(&mut batch, block, record)?;
+                            report.rederived_records.push(block);
+                        }
+                        // Only the re-derivation vouches for the state: nothing
+                        // independent of the local block data agreed with it.
+                        if stored != Some(state) && recomputed != Some(state) {
+                            report.sink_unverified = true;
+                        }
+                        Some(state)
+                    }
+                    (_, None, None) => {
                         report.unrecoverable = Some((block, "settlement record of the sink is missing or unusable".into()));
                         break;
                     }
-                    (Some(stored), Some(recomputed)) if stored == recomputed => Some(recomputed),
-                    (stored, Some(recomputed)) => {
+                    (Some(stored), Some(recomputed), None) if stored == recomputed => Some(recomputed),
+                    (stored, Some(recomputed), None) => {
                         let accrued = self.shielded_state_manager.dev_accrued_at(block).ok();
                         let matches = |state: &IncrementalIssuanceState| Some(state.deferred) == accrued;
                         if matches(&recomputed) && stored.is_none_or(|state| !matches(&state)) {
@@ -335,5 +451,33 @@ impl VirtualStateProcessor {
             return Err(unauthenticated("child body does not match the authenticated header".into()));
         }
         Ok(coinbase)
+    }
+}
+
+#[cfg(test)]
+impl VirtualStateProcessor {
+    /// Re-derive `block`'s record and state from its validated data and its
+    /// selected parent's stored state (tests compare it with what validation wrote).
+    pub(crate) fn simnet_issuance_v2_rederive_for_test(
+        &self,
+        block: Hash,
+    ) -> Option<(SimnetIssuanceReplayRecord, IncrementalIssuanceState)> {
+        use crate::model::stores::ghostdag::GhostdagStoreReader;
+        let parent = self.ghostdag_store.get_selected_parent(block).ok()?;
+        let parent_state = if parent == self.genesis.hash {
+            IncrementalIssuanceState::genesis(self.genesis.hash)
+        } else {
+            self.simnet_issuance_state_store.get(parent).ok().flatten()?
+        };
+        self.rederive_simnet_issuance_v2_record(block, parent, &parent_state)
+    }
+}
+
+#[cfg(test)]
+impl VirtualStateProcessor {
+    pub(crate) fn simnet_issuance_record_overwrite_for_test(&self, block: Hash, record: SimnetIssuanceReplayRecord) {
+        let mut batch = WriteBatch::default();
+        self.simnet_issuance_replay_store.insert_batch(&mut batch, block, record).unwrap();
+        self.db.write(batch).unwrap();
     }
 }

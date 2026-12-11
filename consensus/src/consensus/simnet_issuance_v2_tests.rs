@@ -415,14 +415,18 @@ async fn v2_prunes_history_below_the_pruning_point_and_survives_reorg_and_restar
     other_witness.shutdown();
 }
 
-/// Review findings V2R-1, V2R-2, V2R-5 and V2R-6. The sink has no child field, so
-/// a sink whose record is corrupt cannot be settled locally: the audit must refuse
-/// (the node will not start; resync) instead of overwriting the authentic state from
-/// the record, or keeping a record that makes every later validation fail-stop. The
-/// template builder must refuse too, instead of silently omitting the field.
+/// Review findings V2R-1, V2R-2, V2R-5 and V2R-6. The sink has no child field. A
+/// corrupt, undecodable or missing sink record is re-derived from the sink's own
+/// validated block data and rewritten, the authentic state is kept, and the honest
+/// child validates without a resync. When the stored state and record agree with
+/// each other but not with the block data, the audit refuses (resync) instead of
+/// guessing. The template builder refuses on a local fault instead of silently
+/// omitting the field.
 #[tokio::test]
 async fn v2_refuses_unsettleable_sink_history_and_templates_on_local_faults() {
-    use crate::model::stores::simnet_issuance_replay::{DbSimnetIssuanceReplayStore, SimnetIssuanceReplayRecord};
+    use crate::model::stores::simnet_issuance_replay::{
+        DbSimnetIssuanceReplayStore, DbSimnetIssuanceStateStore, SimnetIssuanceReplayRecord,
+    };
     let config = base_config(|_| {});
     let directory = kaspa_database::utils::get_kaspa_tempdir();
     let db = ConnBuilder::default().with_files_limit(10).with_db_path(directory.path().to_owned()).build().unwrap();
@@ -464,7 +468,7 @@ async fn v2_refuses_unsettleable_sink_history_and_templates_on_local_faults() {
     let cases: Vec<(&str, Corruption)> = vec![
         // V2R-1: the record no longer reproduces the sink's deferred accrual.
         ("decodable flip that changes the deferred liability", Box::new(|| write_record(damaged(&|claim| claim.minted += 7)))),
-        // A flip the dev-accrual ledger cannot see: ambiguous, so refused.
+        // A flip the dev-accrual ledger cannot see.
         (
             "decodable flip invisible to the dev-accrual ledger",
             Box::new(|| write_record(damaged(&|claim| claim.reward_source = Hash::from_u64_word(77)))),
@@ -477,9 +481,31 @@ async fn v2_refuses_unsettleable_sink_history_and_templates_on_local_faults() {
         corrupt();
         assert!(node.virtual_processor.simnet_issuance_v2_parent_check_for_test(sink).is_err(), "{case}: validation sees the fault");
         let report = node.virtual_processor.audit_and_repair_simnet_issuance_states(1_000).unwrap();
-        assert_eq!(report.unrecoverable.as_ref().map(|(block, _)| *block), Some(sink), "{case}: refused, {report:?}");
+        assert_eq!(report.unrecoverable, None, "{case}: recovered, {report:?}");
+        assert_eq!(report.rederived_records, vec![sink], "{case}: record re-derived, {report:?}");
+        assert!(!report.sink_unverified, "{case}: the authentic stored state agrees with the re-derivation");
         assert_eq!(node.virtual_processor.simnet_issuance_state_for_test(sink), Some(authentic), "{case}: state untouched");
+        assert_eq!(records.get(sink).unwrap(), Some(original.clone()), "{case}: the original record is reproduced exactly");
+        assert_eq!(node.virtual_processor.simnet_issuance_v2_parent_check_for_test(sink), Ok(()), "{case}: no fail-stop loop");
     }
+
+    // The stored state and the record agree with each other but not with the sink's
+    // block data (both tampered consistently): no source can be trusted, so refuse.
+    let states = DbSimnetIssuanceStateStore::new(db.clone());
+    let tampered_record = damaged(&|claim| claim.minted += 7);
+    let parent_state = witness.states[&original.selected_parent];
+    let tampered_claims: Vec<_> = tampered_record.claims(sink).collect();
+    let tampered_state = parent_state.apply(sink, &tampered_claims, tampered_record.release(sink).as_ref(), MAX_SOMPI).unwrap();
+    write_record(tampered_record);
+    let mut batch = rocksdb::WriteBatch::default();
+    states.insert_batch(&mut batch, sink, tampered_state).unwrap();
+    db.write(batch).unwrap();
+    let report = node.virtual_processor.audit_and_repair_simnet_issuance_states(1_000).unwrap();
+    assert_eq!(report.unrecoverable.as_ref().map(|(block, _)| *block), Some(sink), "consistent double tampering: refused, {report:?}");
+    assert_eq!(node.virtual_processor.simnet_issuance_state_for_test(sink), Some(tampered_state), "refusal rewrites nothing");
+    let mut batch = rocksdb::WriteBatch::default();
+    states.insert_batch(&mut batch, sink, authentic).unwrap();
+    db.write(batch).unwrap();
 
     // Restoring the record makes the node healthy again: nothing was cached against
     // the honest child.
@@ -578,8 +604,12 @@ async fn v2_audit_detects_and_repairs_tampered_states_and_refuses_unrecoverable_
     let mut batch = rocksdb::WriteBatch::default();
     records.insert_batch(&mut batch, chain[5], bogus_record).unwrap();
     db.write(batch).unwrap();
+    // The tampered record is re-derived from the block's own data and rewritten;
+    // the authentic state is kept.
     let report = audit();
-    assert_eq!((report.repaired.len(), report.inconsistent_records.clone()), (0, vec![chain[5]]));
+    assert_eq!((report.repaired.len(), report.inconsistent_records.clone()), (0, vec![]));
+    assert_eq!(report.rederived_records, vec![chain[5]]);
+    assert_eq!(records.get(chain[5]).unwrap(), Some(original_record));
 
     // Before any audit, validation detects the tampered sink state as a local fault
     // (not reproducible from its record and the grandparent state) and fail-stops
@@ -588,17 +618,20 @@ async fn v2_audit_detects_and_repairs_tampered_states_and_refuses_unrecoverable_
     write_state(tip, inflate(witness.states[&tip]));
     let fault = node.virtual_processor.simnet_issuance_v2_parent_check_for_test(tip).unwrap_err();
     assert!(fault.contains("not reproducible"), "{fault}");
-    // The audit repairs the sink from its record (no child field yet: unverified), and
-    // the honest child is accepted: no cached verdict was ever written against it.
+    // The audit repairs the sink from its record, which the re-derivation from the
+    // sink's block data confirms, and the honest child is accepted: no cached
+    // verdict was ever written against it.
     let report = audit();
-    assert!(report.sink_unverified);
+    assert!(!report.sink_unverified);
+    assert!(report.rederived_records.is_empty());
     assert_eq!(report.repaired, vec![tip]);
     assert_eq!(node.virtual_processor.simnet_issuance_v2_parent_check_for_test(tip), Ok(()));
     let honest_child = witness.forge(tip, 50_000, witness.field(tip));
     assert_eq!(submit(&node, &honest_child).await, StatusUTXOValid);
     witness.extend(&honest_child).await;
 
-    // State and record both corrupted: unrecoverable, and a restart refuses to run.
+    // State and record both corrupted mid-chain: re-derived from the block's own data,
+    // authenticated by the next block's on-chain field, and both rewritten.
     write_state(chain[3], inflate(witness.states[&chain[3]]));
     let mut batch = rocksdb::WriteBatch::default();
     let record3 = records.get(chain[3]).unwrap().unwrap();
@@ -610,7 +643,35 @@ async fn v2_audit_detects_and_repairs_tampered_states_and_refuses_unrecoverable_
         )
         .unwrap();
     db.write(batch).unwrap();
-    assert_eq!(audit().unrecoverable.map(|(block, _)| block), Some(chain[3]));
+    let report = audit();
+    assert_eq!(
+        (report.unrecoverable.clone(), report.repaired.clone(), report.rederived_records.clone()),
+        (None, vec![chain[3]], vec![chain[3]])
+    );
+    assert_eq!(states.get(chain[3]).unwrap(), Some(witness.states[&chain[3]]));
+    assert_eq!(records.get(chain[3]).unwrap(), Some(record3));
+
+    // Sink state and record tampered consistently with each other: they contradict
+    // the sink's block data and no child field exists, so nothing can be trusted.
+    // Unrecoverable, and a restart refuses to run.
+    let sink = honest_child.hash();
+    let sink_record = records.get(sink).unwrap().unwrap();
+    let mut claims: Vec<_> = sink_record.claims(sink).collect();
+    claims[0].minted += 7;
+    let forged_record = SimnetIssuanceReplayRecord::from_attributed(
+        sink,
+        sink_record.selected_parent,
+        sink_record.selected_index,
+        &claims,
+        sink_record.release(sink).as_ref(),
+    )
+    .unwrap();
+    let forged_state = witness.states[&tip].apply(sink, &claims, forged_record.release(sink).as_ref(), MAX_SOMPI).unwrap();
+    let mut batch = rocksdb::WriteBatch::default();
+    records.insert_batch(&mut batch, sink, forged_record).unwrap();
+    db.write(batch).unwrap();
+    write_state(sink, forged_state);
+    assert_eq!(audit().unrecoverable.map(|(block, _)| block), Some(sink));
     node.shutdown(node_workers);
     drop(node);
     drop(states);
@@ -623,6 +684,18 @@ async fn v2_audit_detects_and_repairs_tampered_states_and_refuses_unrecoverable_
     let message = reopen.err().map(|payload| payload.downcast_ref::<String>().cloned().unwrap_or_default()).unwrap_or_default();
     assert!(message.contains("H-2 V2 issuance state cannot be recovered"), "refused to start for the wrong reason: {message:?}");
     witness.shutdown();
+}
+
+/// V2R-1 recovery path: re-deriving each chain block's record from its own
+/// validated data (no fees, no stored record) reproduces exactly what validation
+/// wrote, and the same state.
+fn assert_rederivation_reproduces(node: &TestConsensus, blocks: &[Hash]) {
+    for block in blocks {
+        let (record, state) =
+            node.virtual_processor.simnet_issuance_v2_rederive_for_test(*block).unwrap_or_else(|| panic!("re-derivation of {block}"));
+        assert_eq!(Some(record), node.virtual_processor.simnet_issuance_record_for_test(*block), "record of {block}");
+        assert_eq!(Some(state), node.virtual_processor.simnet_issuance_state_for_test(*block), "state of {block}");
+    }
 }
 
 /// Real developer-fee accrual and payout settlements: the V2 state's deferred
@@ -650,6 +723,7 @@ async fn v2_tracks_real_developer_fee_accrual_and_payouts() {
         assert_eq!(state.paid + state.deferred, state.minted);
         assert!(state.minted <= MAX_SOMPI);
     }
+    assert_rederivation_reproduces(&node, &blocks.iter().map(|block| block.hash()).collect::<Vec<_>>());
     // Hiding the most recent payout (claiming the balance is still deferred) is rejected.
     let tip = node.get_sink();
     let last = witness.states[&tip];
@@ -718,6 +792,7 @@ async fn v2_handles_red_and_non_daa_merges() {
     assert!(non_daa > 0, "expected non-DAA merged blocks (window 4)");
     let eligible = pending.ghostdag_data.mergeset_blues.len() + reds - non_daa;
     assert_eq!(after.claim_count - before.claim_count, eligible as u64, "one claim per eligible source");
+    assert_rederivation_reproduces(&node, &[merger.hash()]);
 
     // A commitment that counts the non-DAA blocks as minted is rejected.
     let mut overcounted = after;
@@ -898,4 +973,85 @@ async fn v2_long_chain_cost_benchmark() {
         node.shutdown(workers);
     }
     println!("H2-BENCH V2 overhead: {:+.1}%", (report[1].as_secs_f64() / report[0].as_secs_f64() - 1.0) * 100.0);
+}
+
+/// V2R-1 recovery with real transaction fees: re-derivation needs no mergeset
+/// fees, yet reproduces the record of a block whose coinbase recycles a signed
+/// spend's fee; a corrupt record of that block is repaired from block data and the
+/// next block validates.
+#[tokio::test]
+async fn v2_rederivation_reproduces_settlements_that_recycle_real_fees() {
+    use kaspa_consensus_core::{
+        api::args::TransactionValidationArgs,
+        constants::TX_VERSION_TOCCATA,
+        sign::sign,
+        subnets::SUBNETWORK_ID_NATIVE,
+        tx::{MutableTransaction, Transaction, TransactionInput, TransactionOutpoint, TransactionOutput},
+    };
+    const FEE: u64 = 100_000;
+    let config = base_config(|_| {});
+    let node = TestConsensus::new(&v2(&config));
+    let node_workers = node.init();
+    let mut witness = Witness::new(&config);
+    let funding = mine(&node, &mut witness, &[], 5).await[1].clone();
+
+    let key = secp256k1::Keypair::from_seckey_slice(secp256k1::SECP256K1, &[9; 32]).unwrap();
+    let outpoint = TransactionOutpoint::new(funding.transactions[0].id(), 0);
+    let (_, entry) = node.get_virtual_utxos(None, 64, false).into_iter().find(|(key, _)| *key == outpoint).unwrap();
+    let unsigned = Transaction::new(
+        TX_VERSION_TOCCATA,
+        vec![TransactionInput::new_with_compute_budget(outpoint, vec![], 0, 0)],
+        vec![TransactionOutput::new(entry.amount - FEE, entry.script_public_key.clone())],
+        0,
+        SUBNETWORK_ID_NATIVE,
+        0,
+        vec![],
+    );
+    let mut spend = MutableTransaction::from_tx(sign(MutableTransaction::with_entries(unsigned, vec![entry]), key).tx);
+    node.validate_mempool_transaction(&mut spend, &TransactionValidationArgs::default()).unwrap();
+    assert_eq!(spend.calculated_fee, Some(FEE));
+
+    // The spend's block, then the chain block that merges it and recycles its fee.
+    let parent = node.get_sink();
+    let index = witness.states[&parent].selected_index + 1;
+    let mut source = node.build_utxo_valid_block_with_parents(
+        blockhash::NONE,
+        vec![parent],
+        miner(b"v2-miner".to_vec()),
+        vec![std::sync::Arc::unwrap_or_clone(spend.tx)],
+    );
+    source.header.timestamp = node.params().genesis.timestamp + index * node.params().target_time_per_block();
+    source.header.nonce = index;
+    source.header.finalize();
+    let source = source.to_immutable();
+    assert_eq!(submit(&node, &source).await, StatusUTXOValid);
+    witness.extend(&source).await;
+    let recycler = mine(&node, &mut witness, &[], 1).await[0].clone();
+    let paid: u64 = recycler.transactions[0].outputs.iter().map(|output| output.value).sum();
+    let minted = witness.states[&recycler.hash()].minted - witness.states[&source.hash()].minted;
+    assert_eq!(paid, minted + FEE, "the recycler's coinbase pays the source's subsidy plus the recycled fee");
+
+    assert_rederivation_reproduces(&node, &[source.hash(), recycler.hash()]);
+
+    // Corrupt the recycler's (sink) record: the audit re-derives it, and the honest
+    // child validates without a resync.
+    let original = node.virtual_processor.simnet_issuance_record_for_test(recycler.hash()).unwrap();
+    let mut claims: Vec<_> = original.claims(recycler.hash()).collect();
+    claims[0].paid -= 1;
+    let damaged = crate::model::stores::simnet_issuance_replay::SimnetIssuanceReplayRecord::from_attributed(
+        recycler.hash(),
+        original.selected_parent,
+        original.selected_index,
+        &claims,
+        original.release(recycler.hash()).as_ref(),
+    )
+    .unwrap();
+    node.virtual_processor.simnet_issuance_record_overwrite_for_test(recycler.hash(), damaged);
+    assert!(node.virtual_processor.simnet_issuance_v2_parent_check_for_test(recycler.hash()).is_err());
+    let report = node.virtual_processor.audit_and_repair_simnet_issuance_states(1_000).unwrap();
+    assert_eq!((report.unrecoverable.clone(), report.rederived_records.clone()), (None, vec![recycler.hash()]), "{report:?}");
+    assert_eq!(node.virtual_processor.simnet_issuance_record_for_test(recycler.hash()), Some(original));
+    mine(&node, &mut witness, &[], 1).await;
+    node.shutdown(node_workers);
+    witness.shutdown();
 }
