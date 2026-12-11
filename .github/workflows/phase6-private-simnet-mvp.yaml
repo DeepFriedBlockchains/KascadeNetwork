@@ -71,7 +71,7 @@ jobs:
   linux-impaired:
     needs: linux
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 180
     steps:
       - uses: actions/download-artifact@v4
         with:

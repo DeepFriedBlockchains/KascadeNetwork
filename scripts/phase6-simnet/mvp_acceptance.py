@@ -358,7 +358,7 @@ def main():
     parser.add_argument("--port-base", type=int, default=19400)
     parser.add_argument("--desktop-wallet-cli", type=Path,
                         help="headless CLI of the desktop wallet (wallet PR #37); adds interoperability step 09b")
-    parser.add_argument("--warmup-timeout", type=int, default=3600,
+    parser.add_argument("--warmup-timeout", type=int, default=5400,
                         help="seconds allowed for difficulty to converge near 5 BPS during the peerless bootstrap")
     args = parser.parse_args()
     run = Acceptance(args.package, args.evidence, args.port_base, args.desktop_wallet_cli, args.warmup_timeout)

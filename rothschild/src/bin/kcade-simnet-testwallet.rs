@@ -182,7 +182,8 @@ fn format_amount(kazmi: u64) -> String {
 
 fn coinbase_maturity(profile: Option<&Path>) -> Result<u64> {
     let Some(path) = profile else { return Ok(SIMNET_PARAMS.coinbase_maturity()) };
-    let text = std::fs::read_to_string(path).map_err(|e| WalletError::Usage(format!("cannot read profile {}: {e}", path.display())))?;
+    let text =
+        std::fs::read_to_string(path).map_err(|e| WalletError::Usage(format!("cannot read profile {}: {e}", path.display())))?;
     let value: serde_json::Value =
         serde_json::from_str(&text).map_err(|e| WalletError::Usage(format!("profile {} is not JSON: {e}", path.display())))?;
     match value.pointer("/blockrate/coinbase_maturity") {
@@ -198,9 +199,13 @@ fn load_key(path: &Path) -> Result<(Keypair, Address)> {
     if value.get("network").and_then(|v| v.as_str()) != Some("simnet") {
         return Err(WalletError::Usage("key file is not a Simnet test key".into()));
     }
-    let hex = value.get("private_key_hex").and_then(|v| v.as_str()).ok_or_else(|| WalletError::Usage("key file lacks private_key_hex".into()))?;
+    let hex = value
+        .get("private_key_hex")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| WalletError::Usage("key file lacks private_key_hex".into()))?;
     let mut bytes = [0u8; 32];
-    faster_hex::hex_decode(hex.as_bytes(), &mut bytes).map_err(|_| WalletError::Usage("private_key_hex is not 32 hex bytes".into()))?;
+    faster_hex::hex_decode(hex.as_bytes(), &mut bytes)
+        .map_err(|_| WalletError::Usage("private_key_hex is not 32 hex bytes".into()))?;
     let keypair = Keypair::from_seckey_slice(secp256k1::SECP256K1, &bytes).map_err(|e| WalletError::Usage(format!("bad key: {e}")))?;
     let address = Address::new(Prefix::Simnet, Version::PubKey, &keypair.x_only_public_key().0.serialize());
     if let Some(stored) = value.get("address").and_then(|v| v.as_str())
@@ -215,9 +220,18 @@ fn load_key(path: &Path) -> Result<(Keypair, Address)> {
 }
 
 async fn connect(rpc: &str) -> Result<GrpcClient> {
-    GrpcClient::connect_with_args(NotificationMode::Direct, format!("grpc://{rpc}"), None, false, None, false, Some(500_000), Default::default())
-        .await
-        .map_err(|e| WalletError::Rpc(format!("cannot reach node gRPC at {rpc}: {e}")))
+    GrpcClient::connect_with_args(
+        NotificationMode::Direct,
+        format!("grpc://{rpc}"),
+        None,
+        false,
+        None,
+        false,
+        Some(500_000),
+        Default::default(),
+    )
+    .await
+    .map_err(|e| WalletError::Rpc(format!("cannot reach node gRPC at {rpc}: {e}")))
 }
 
 struct Funds {
@@ -265,7 +279,12 @@ fn build_signed(
         TX_VERSION,
         inputs
             .iter()
-            .map(|(o, _)| TransactionInput { previous_outpoint: *o, signature_script: vec![], sequence: 0, compute_commit: ComputeCommit::SigopCount(1.into()) })
+            .map(|(o, _)| TransactionInput {
+                previous_outpoint: *o,
+                signature_script: vec![],
+                sequence: 0,
+                compute_commit: ComputeCommit::SigopCount(1.into()),
+            })
             .collect(),
         outputs.iter().map(|(value, address)| TransactionOutput::new(*value, pay_to_address_script(address))).collect(),
         0,
@@ -283,11 +302,8 @@ fn fee_and_storage_mass(tx: &MutableTransaction<Transaction>) -> Result<(u64, u6
     let calculator = MassCalculator::new_with_consensus_params(&SIMNET_PARAMS);
     let masses = calculator.calc_non_contextual_masses(&tx.tx);
     let cofactors = SIMNET_PARAMS.block_mass_cofactors();
-    let fee_mass = [cofactors.before(), cofactors.after()]
-        .iter()
-        .map(|c| masses.compute_mass.max(masses.normalized_transient(c)))
-        .max()
-        .unwrap();
+    let fee_mass =
+        [cofactors.before(), cofactors.after()].iter().map(|c| masses.compute_mass.max(masses.normalized_transient(c))).max().unwrap();
     let storage = calculator
         .calc_contextual_masses(&tx.as_verifiable())
         .ok_or_else(|| WalletError::Usage("storage mass is undefined for these outputs (an output is too small)".into()))?
@@ -402,7 +418,9 @@ async fn wait(rpc: &str, txid: &str, address: &str, index: u32, confirmations: u
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
-    Err(WalletError::Timeout(format!("{target} not settled with {confirmations} DAA confirmations within {timeout}s (last depth {last:?})")))
+    Err(WalletError::Timeout(format!(
+        "{target} not settled with {confirmations} DAA confirmations within {timeout}s (last depth {last:?})"
+    )))
 }
 
 async fn run(cli: Cli) -> Result<serde_json::Value> {
