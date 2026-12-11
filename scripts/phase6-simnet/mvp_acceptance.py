@@ -165,13 +165,27 @@ class Acceptance:
     def wait_peers(self, name, count, timeout=120):
         return self.wait_until(lambda: len(self.info(name)["peers"]) >= count or None, timeout, f"{name} to reach {count} peers")
 
-    def converged(self, names, timeout=90):
+    def converged(self, names, timeout=90, diagnostic=None):
+        last = None
         def check():
+            nonlocal last
             infos = {name: self.info(name) for name in names}
+            last = {name: {"sink": info["sink"],
+                           "virtual_daa_score": info["virtual_daa_score"],
+                           "peer_count": len(info["peers"])}
+                    for name, info in infos.items()}
             sinks = {i["sink"] for i in infos.values()}
             daa = {i["virtual_daa_score"] for i in infos.values()}
             return infos if len(sinks) == 1 and len(daa) == 1 else None
-        return self.wait_until(check, timeout, f"{names} to agree on sink and DAA score")
+        if diagnostic is None:
+            return self.wait_until(check, timeout, f"{names} to agree on sink and DAA score")
+        try:
+            return self.wait_until(check, timeout, f"{names} to agree on sink and DAA score")
+        except SystemExit:
+            detail = {"phase": diagnostic, "last_nodes": last,
+                      "processes": {name: process.poll() for name, process in self.processes.items()}}
+            (self.evidence / "restart-convergence-diagnostic.json").write_text(json.dumps(detail, indent=2))
+            raise SystemExit(f"{diagnostic} convergence timed out; inspect private restart-convergence-diagnostic.json")
 
     def balance(self, name, address):
         return self.wallet_call("balance", "--rpc", f"127.0.0.1:{self.nodes[name]['rpc']}", "--address", address,
@@ -403,9 +417,11 @@ class Acceptance:
         time.sleep(10)
         self.start_node("node-c", peer="seed")
         self.start_node("node-b", peer="seed")
+        self.wait_peers("node-c", 1)
+        self.wait_peers("node-b", 1)
         time.sleep(20)
         self.stop("miner")
-        recovered = self.converged(["seed", "node-b", "node-c"], timeout=180)
+        recovered = self.converged(["seed", "node-b", "node-c"], timeout=180, diagnostic="restart_and_resync")
         after = {name: self.balance(name, keys["b"]) for name in self.nodes}
         self.record("11_restart_and_resync", all(b["total_kazmi"] == expected_b for b in after.values())
                     and recovered["node-c"]["virtual_daa_score"] > before["virtual_daa_score"],
