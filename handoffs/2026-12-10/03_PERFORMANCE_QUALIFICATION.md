@@ -92,3 +92,14 @@ Changing consensus mass limits, block rate, validation, emission/tokenomics; cha
 ## Continuation prompt (copy-ready)
 
 > You are continuing KASCADE Phase 6 performance qualification in the public repo DeepFriedBlockchains/KascadeNetwork. Read `handoffs/2026-12-10/03_PERFORMANCE_QUALIFICATION.md` and `docs/development/PHASE6_TPS_QUALIFICATION_2026-12-10.md` on branch `claude/project-thread-jd25uq` (draft PR #179, based on #172). CI run 48533764757 on e2cfdfc passed 8/8. First, merge #172's branch (`feat/phase6-configurable-tx-relay-interval-20261210` @ 87a2d39) into the #179 branch (no rebase or force-push). Next, make the throughput harness offer open-loop (or use multiple submitters) so the 1,750 and 2,000 TPS points reach their nominal rate, then run each of 1,500/1,750/2,000 three times in a release build, one at a time, recording SHA, host, raw log hashes, settled TPS, latency, block utilization, CPU, RSS, backlog and convergence. Keep release performance evidence separate from debug CI correctness. Do not change consensus mass limits, validation, block rate, tokenomics or the 500 ms production relay default. Do not merge or announce results; open/update draft PRs only, and push checkpoints often.
+
+## Update 2026-12-11 ~01:15 UTC (restart, owner section 9)
+
+- #179 head is now past `dca14a7`. The commits are: `73448bc`, which merges #172 `87a2d39` (N-3) without rebase; `9f8765b`, the opt-in open-loop offer `KASCADE_SIMNET_THROUGHPUT_OPEN_LOOP=1`; `e7c1997`, the label-gated `.github/workflows/perf-smoke.yaml`; and the results commit that carries this update.
+- Perf smoke: Actions run 48629238270 passed, taking 21.5 min (16.5 build plus 4.7 run). The hosted runner reproduced 992.4 included TPS at 1,000. **Tests run 48629238089 on `e7c1997`: success.** To rerun, add the `perf-smoke` label to the PR. It reruns on every push while the label is present, so remove it afterwards.
+- New release results, with build profile, hardware and duration in `docs/development/PHASE6_TPS_QUALIFICATION_2026-12-10.md` (Addendum):
+  - Open-loop 1,750 offered 1,745 TPS and included 1,492.8 TPS.
+  - Open-loop 2,000 offered 1,879 TPS and included 1,495.5 TPS, with a backlog of 4,302 and inclusion p99 of 7.0 s.
+  - The relay sweep at 1,500 included 1,486.9 TPS at 50 ms, 1,470.7 TPS at 100 ms (mean of 4, range 1,456–1,487), 1,457.8 TPS at 250 ms and 1,403.6 TPS at 500 ms.
+  - Every run settled every spend and converged.
+- Still open: separate-host runs (blocked here: they need an external submitter client and the operator package on three machines), per-interval relay bandwidth, and offers of 30 s or longer.

@@ -104,3 +104,69 @@ coinbase carried exactly its parent's subsidy plus fees.
 3. Switch the CI TPS steps to a release build if CI is to produce performance evidence. That
    is about 16 min of extra build, and the repository is public, so it costs no budget.
 4. Run the three-host physical topology (#159 package).
+
+## Addendum 2026-12-11: open-loop offers, relay sweep, repeats, hosted-runner smoke
+
+All rows below are **release build** (`--release`, lto thin, `overflow-checks = true`). They ran
+on the same 4 vCPU Xeon @ 2.10 GHz container, at commit `9f8765b` (the open-loop harness, with
+#172's N-3 merged in). The workload is the same: three in-process nodes, 1-in/1-out signed spends,
+32 in flight per wave, 10 s nominal offer. Each run takes 6:50–9:06 wall clock, mostly funding;
+the measured window is 10–13 s. One run per row unless stated. Raw lines and log hashes:
+`evidence/phase6-tps-openloop-relay-release-20261211.txt`.
+
+### Open-loop offer (`KASCADE_SIMNET_THROUGHPUT_OPEN_LOOP=1`, 100 ms relay)
+
+| Nominal | Offered (achieved) | Included TPS | Fee-settled TPS | Blocks (empty / ≥99% full) | Inclusion p50 / p99 / max | Peak backlog (miner / submitter / follower) | CPU cores mean (of 4) | RSS peak in window / process max |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1,750 | 1,745.5 | 1,492.8 | 1,467.9 | 59 (1 / 57) | 0.65 / 4.11 / 7.40 s | 2,410 / 2,528 / 2,221 | 2.35 | 919 / 982 MiB |
+| 2,000 | 1,879.0 | 1,495.5 | 1,473.6 | 67 (1 / 65) | 1.08 / 6.98 / 10.99 s | 4,166 / 4,302 / 4,037 | 2.44 | 1,087 / 1,119 MiB |
+
+- At 1,750 the open-loop submitter offers the nominal rate. At 2,000 it reaches 1,879 TPS,
+  because admission p95 rises to 102 ms under a 4,000-entry backlog. Included TPS stays flat
+  at 1,493–1,496, the compute-mass ceiling.
+- Overload produces backlog and latency, not failure. Every spend settled, with zero
+  rejections and conserved fees. The three nodes converged on the same sink, DAA score,
+  pruning point, chain and UTXOs.
+
+### Relay interval sweep at 1,500 nominal (closed loop)
+
+| Relay | Included TPS | Fee-settled TPS | Blocks ≥99% full | Inclusion p50 / p99 | Peak submitter backlog | CPU cores mean |
+| --- | --- | --- | --- | --- | --- | --- |
+| 50 ms | 1,486.9 | 1,460.1 | 25 / 51 | 250 / 452 ms | 600 | 1.69 |
+| 100 ms (4 runs) | 1,455.9 / 1,483.5 / 1,456.5 / 1,486.7, mean 1,470.7 | 1,429.2 / 1,458.6 / 1,430.3 / 1,461.3 | 37 / 35 / 37 / 25 | 309 / 268 / 281 / 256 ms; p99 713 / 571 / 680 / 462 ms | 740 / 691 / 717 / 635 | — / 2.24 / 2.42 / 1.86 |
+| 250 ms | 1,457.8 | 1,433.0 | 40 / 52 | 390 / 1,033 ms | 893 | 1.88 |
+| 500 ms | 1,403.6 (earlier run 1,401.9) | 1,378.6 | 41 / 54 | 626 / 1,503 ms | 1,296 | 1.84 |
+
+- The 100 ms runs used builds `cde0f71`, `e2cfdfc`, and `9f8765b` twice. The closed-loop path is
+  unchanged across them. Run-to-run spread at 100 ms is about 2% (1,456–1,487). That is as large
+  as the difference between 50 ms and the better 100 ms runs, so **50 ms is not shown to be
+  better than 100 ms**.
+- 250 ms and 500 ms are measurably worse: 500 ms loses about 4–5% inclusion TPS and doubles p50
+  inclusion latency. Relay bandwidth per interval is still not isolated.
+
+### Hosted-runner release smoke (second machine)
+
+The label-gated workflow `.github/workflows/perf-smoke.yaml` ran once as Actions run 48629238270
+on `e7c1997`. The runner was GitHub `ubuntu-latest`, 4 vCPU, rustc 1.100.1. The job took
+**21.5 min** in total: 16.5 min release build, cold cache, and 4.7 min workload. It costs
+nothing because the repository is public. The 1,000 TPS closed-loop workload offered 1,029.4,
+admitted 1,028.9, included **992.4** and fee-settled **973.9** TPS. 25 of 51 blocks were at least
+99% full. Inclusion p50/p99 was 215/440 ms, CPU averaged 1.54 cores, and window RSS peaked at
+656 MiB. The test passed. That matches the container result (989.5 included) on different
+hardware. This is still a **single-host topology**, not a separate-host test. The `perf-smoke`
+label was removed after the run, so later pushes don't rerun it.
+
+### Separate-host comparison: not done, and what it needs
+
+No second host is reachable from this environment. All results above are single-process,
+loopback. A genuine multi-host run needs:
+
+1. three machines or VMs on a real network, built from the #159/#165 operator package
+   (`kaspad` processes, not in-process daemons);
+2. an external signed-spend submitter. The in-process harness cannot drive remote nodes, so
+   it needs a small client binary built from `submit_waves_open_loop` plus the fan-out funding
+   logic;
+3. the same correctness checks: tip and UTXO agreement, fee conservation, and zero rejections.
+
+Until that exists, treat every figure here as a single-host upper bound, because there is no
+real network latency or bandwidth limit.
