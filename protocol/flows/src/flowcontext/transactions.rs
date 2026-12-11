@@ -15,7 +15,9 @@ use tokio::{sync::RwLock, time::Instant as BroadcastInstant};
 /// Interval between mempool scanning tasks (in seconds)
 const SCANNING_TASK_INTERVAL: u64 = 10;
 const REBROADCAST_FREQUENCY: u64 = 3;
-const BROADCAST_INTERVAL: Duration = Duration::from_millis(500);
+/// Default interval for coalescing transaction inventory before relaying it to peers.
+/// Production networks use this value unless a node is started with `--tx-relay-interval-ms`.
+pub const DEFAULT_BROADCAST_INTERVAL: Duration = Duration::from_millis(500);
 pub(crate) const MAX_INV_PER_TX_INV_MSG: usize = 131_072;
 
 pub struct TransactionsSpread {
@@ -26,10 +28,17 @@ pub struct TransactionsSpread {
     transaction_ids: IndexMap<TransactionId, bool>,
     last_broadcast_time: Option<BroadcastInstant>,
     flush_scheduled: bool,
+    broadcast_interval: Duration,
 }
 
 impl TransactionsSpread {
     pub fn new(hub: Hub) -> Self {
+        Self::with_broadcast_interval(hub, DEFAULT_BROADCAST_INTERVAL)
+    }
+
+    /// Builds a spread whose inventory batches are flushed at most once per `broadcast_interval`
+    /// (unless a batch fills a whole inventory message first).
+    pub fn with_broadcast_interval(hub: Hub, broadcast_interval: Duration) -> Self {
         Self {
             hub,
             last_scanning_time: Instant::now(),
@@ -38,7 +47,12 @@ impl TransactionsSpread {
             transaction_ids: IndexMap::new(),
             last_broadcast_time: None,
             flush_scheduled: false,
+            broadcast_interval,
         }
+    }
+
+    pub fn broadcast_interval(&self) -> Duration {
+        self.broadcast_interval
     }
 
     /// Returns true if the time has come for running the task of scanning mempool transactions
@@ -122,9 +136,9 @@ impl TransactionsSpread {
         }
         if let Some(last) = self.last_broadcast_time
             && self.transaction_ids.len() < MAX_INV_PER_TX_INV_MSG
-            && BroadcastInstant::now() < last + BROADCAST_INTERVAL
+            && BroadcastInstant::now() < last + self.broadcast_interval
         {
-            return Some(last + BROADCAST_INTERVAL);
+            return Some(last + self.broadcast_interval);
         }
 
         let (throttled, unrestricted): (Vec<_>, Vec<_>) = self.transaction_ids.drain(..).partition(|(_, throttle)| *throttle);
@@ -158,6 +172,8 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn idle_transaction_relay_flushes_without_more_inventory() {
         let spread = Arc::new(RwLock::new(TransactionsSpread::new(Hub::new())));
+        assert_eq!(spread.read().await.broadcast_interval(), DEFAULT_BROADCAST_INTERVAL);
+        assert_eq!(DEFAULT_BROADCAST_INTERVAL, Duration::from_millis(500));
         TransactionsSpread::broadcast_transactions(&spread, [TransactionId::from(1u64)], false).await;
         let start = spread.read().await.last_broadcast_time.expect("the first inventory is sent immediately");
 
@@ -171,20 +187,51 @@ mod tests {
             assert!(pending.transaction_ids[&TransactionId::from(3u64)]);
         }
 
-        tokio::time::sleep(BROADCAST_INTERVAL - Duration::from_millis(1)).await;
+        tokio::time::sleep(DEFAULT_BROADCAST_INTERVAL - Duration::from_millis(1)).await;
         assert_eq!(spread.read().await.last_broadcast_time, Some(start));
         tokio::time::sleep(Duration::from_millis(2)).await;
         let pending = spread.read().await;
         assert!(pending.transaction_ids.is_empty());
         assert!(!pending.flush_scheduled);
-        assert!(pending.last_broadcast_time.unwrap() >= start + BROADCAST_INTERVAL);
+        assert!(pending.last_broadcast_time.unwrap() >= start + DEFAULT_BROADCAST_INTERVAL);
         let last = pending.last_broadcast_time;
         drop(pending);
 
-        tokio::time::sleep(BROADCAST_INTERVAL).await;
+        tokio::time::sleep(DEFAULT_BROADCAST_INTERVAL).await;
         TransactionsSpread::broadcast_transactions(&spread, [], false).await;
         let pending = spread.read().await;
         assert!(!pending.flush_scheduled);
         assert_eq!(pending.last_broadcast_time, last);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn custom_interval_flushes_at_the_configured_interval() {
+        let interval = Duration::from_millis(50);
+        let spread = Arc::new(RwLock::new(TransactionsSpread::with_broadcast_interval(Hub::new(), interval)));
+        assert_eq!(spread.read().await.broadcast_interval(), interval);
+        TransactionsSpread::broadcast_transactions(&spread, [TransactionId::from(1u64)], false).await;
+        let start = spread.read().await.last_broadcast_time.expect("the first inventory is sent immediately");
+
+        TransactionsSpread::broadcast_transactions(&spread, [TransactionId::from(2u64)], false).await;
+        {
+            let pending = spread.read().await;
+            assert_eq!(pending.transaction_ids.len(), 1);
+            assert!(pending.flush_scheduled);
+        }
+
+        tokio::time::sleep(interval - Duration::from_millis(1)).await;
+        {
+            let pending = spread.read().await;
+            assert_eq!(pending.last_broadcast_time, Some(start));
+            assert_eq!(pending.transaction_ids.len(), 1);
+        }
+        tokio::time::sleep(Duration::from_millis(2)).await;
+        let pending = spread.read().await;
+        assert!(pending.transaction_ids.is_empty());
+        assert!(!pending.flush_scheduled);
+        let flushed = pending.last_broadcast_time.unwrap();
+        assert!(flushed >= start + interval);
+        // The custom batch is flushed well before the production default would allow.
+        assert!(flushed < start + DEFAULT_BROADCAST_INTERVAL);
     }
 }
