@@ -150,12 +150,43 @@ function Node-Info([string]$NodeName) {
 
 function Pid-File([string]$ProcName) { return (Join-Path $Run "$ProcName.pid") }
 
+function Expected-Executable([string]$ProcName) {
+    if ($ProcName -eq "miner") { return $Miner }
+    if ($Nodes.Contains($ProcName)) { return $Kaspad }
+    Fail "unknown managed process '$ProcName'"
+}
+
 function Get-Running([string]$ProcName) {
     $file = Pid-File $ProcName
     if (-not (Test-Path $file)) { return $null }
-    $id = [int](Get-Content $file -Raw).Trim()
+    try { $token = Get-Content $file -Raw | ConvertFrom-Json } catch { Fail "invalid process identity file: $file" }
+    if ($token -isnot [pscustomobject]) { Fail "invalid process identity file: $file" }
+    $fields = @($token.PSObject.Properties.Name)
+    foreach ($field in @("pid", "start_time_utc_ticks", "executable")) {
+        if ($fields -notcontains $field) { Fail "invalid process identity file: $file" }
+    }
+    $id = 0
+    $startTicks = [long]0
+    if (-not [int]::TryParse([string]$token.pid, [ref]$id) -or $id -le 0 -or
+        -not [long]::TryParse([string]$token.start_time_utc_ticks, [ref]$startTicks) -or $startTicks -le 0) {
+        Fail "invalid process identity file: $file"
+    }
+    $expected = [IO.Path]::GetFullPath((Expected-Executable $ProcName))
+    if (-not [string]::Equals([string]$token.executable, $expected, [StringComparison]::OrdinalIgnoreCase)) {
+        Fail "process identity file names an unexpected executable: $file"
+    }
     $p = Get-Process -Id $id -ErrorAction SilentlyContinue
     if ($null -eq $p) { Remove-Item $file -Force; return $null }
+    try {
+        $actual = [IO.Path]::GetFullPath($p.Path)
+        $actualStartTicks = $p.StartTime.ToUniversalTime().Ticks
+    } catch { Fail "cannot verify process identity for $ProcName (pid $id); refusing to stop it" }
+    if (-not [string]::Equals($actual, $expected, [StringComparison]::OrdinalIgnoreCase) -or
+        $actualStartTicks -ne $startTicks) {
+        Write-Warning "$ProcName identity file is stale (pid $id belongs to a different process); refusing to stop it"
+        Remove-Item $file -Force
+        return $null
+    }
     return $p
 }
 
@@ -169,7 +200,12 @@ function Start-Background([string]$ProcName, [string]$Path, [string[]]$Arguments
     $params = @{ FilePath = $Path; ArgumentList = $quoted; RedirectStandardOutput = $out; RedirectStandardError = $err; PassThru = $true }
     if ($OnWindows) { $params["WindowStyle"] = "Hidden" }
     $p = Start-Process @params
-    Set-Content -Path (Pid-File $ProcName) -Value $p.Id
+    $token = [ordered]@{
+        pid = $p.Id
+        start_time_utc_ticks = $p.StartTime.ToUniversalTime().Ticks
+        executable = [IO.Path]::GetFullPath($Path)
+    }
+    $token | ConvertTo-Json -Compress | Set-Content -Path (Pid-File $ProcName)
     Say "started $ProcName (pid $($p.Id)), logs in data\logs\$ProcName.*.log"
 }
 
@@ -213,7 +249,7 @@ function Stop-One([string]$ProcName, [switch]$Kill) {
     $p = Get-Running $ProcName
     if ($null -eq $p) { return }
     if ($Kill) {
-        Stop-Process -Id $p.Id -Force
+        $p.Kill()
         Say "killed $ProcName"
     } else {
         $sent = $false
@@ -221,7 +257,7 @@ function Stop-One([string]$ProcName, [switch]$Kill) {
         if (-not $sent -or -not $p.WaitForExit(90000)) {
             Write-Warning "$ProcName did not stop cleanly within 90 s; killing it (the node recovers its database on next start)"
             $script:UncleanStops += $ProcName
-            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            try { $p.Kill() } catch { if (-not $p.HasExited) { throw } }
         } else {
             Say "stopped $ProcName cleanly"
         }
@@ -496,3 +532,4 @@ switch ($Command.ToLower()) {
     Write-Host $_.Exception.Message -ForegroundColor Red
     exit 1
 }
+
