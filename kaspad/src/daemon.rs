@@ -159,6 +159,8 @@ fn validate_override_params(params: &Params) -> Result<(), (&'static str, &'stat
 fn load_network_params(args: &Args) -> Result<Params, String> {
     let network = args.network();
     let params: Params = network.into();
+    #[cfg(feature = "unified-simnet-candidate")]
+    let params = crate::unified_candidate::apply_to_params(args, params)?;
     let Some(path) = &args.override_params_file else { return Ok(params) };
     if network.is_mainnet() {
         return Err("Overriding params on mainnet is not allowed.".into());
@@ -174,7 +176,8 @@ fn load_network_params(args: &Args) -> Result<Params, String> {
 pub fn inspect_network_profile(args: &Args) -> Result<serde_json::Value, String> {
     validate_args(args).map_err(|err| err.to_string())?;
     let params = load_network_params(args)?;
-    Ok(serde_json::json!({
+    #[allow(unused_mut)]
+    let mut profile = serde_json::json!({
         "network_id": args.network().to_string(),
         "configured_genesis_hash": params.genesis.hash.to_string(),
         "target_time_per_block_ms": params.target_time_per_block(),
@@ -183,7 +186,12 @@ pub fn inspect_network_profile(args: &Args) -> Result<serde_json::Value, String>
         "dns_seeding_enabled": !configured_dns_seeders(args, params.dns_seeders).is_empty(),
         "grpc_enabled": !args.disable_grpc,
         "unsafe_rpc_enabled": args.unsafe_rpc,
-    }))
+    });
+    #[cfg(feature = "unified-simnet-candidate")]
+    {
+        profile["unified_simnet_candidate"] = crate::unified_candidate::profile_fields(args, &params);
+    }
+    Ok(profile)
 }
 
 fn configured_dns_seeders(args: &Args, network_seeders: &'static [&'static str]) -> &'static [&'static str] {

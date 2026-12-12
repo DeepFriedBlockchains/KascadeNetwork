@@ -86,6 +86,8 @@ devnet-prealloc = ["kaspa-consensus/devnet-prealloc"]
 semaphore-trace = ["kaspa-utils/semaphore-trace"]
 # Owner decision H-2 V2: test-only hook for the isolated Simnet issuance experiment.
 h2-simnet-issuance-v2-experiment = []
+# TEST ONLY isolated unified Simnet candidate: finite emission (ordinal rule) + H-2 V2. See src/unified_candidate.rs.
+unified-simnet-candidate = ["h2-simnet-issuance-v2-experiment", "kaspa-p2p-flows/h2-simnet-issuance-v2-experiment"]
 
 [lints]
 workspace = true

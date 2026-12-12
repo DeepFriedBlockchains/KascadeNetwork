@@ -81,3 +81,19 @@ For the Simnet package thread to pick up (owner package workflow in the private 
    "exactly the 29B schedule prefix".
 
 Owner decisions still needed before a networked node can run KRNs: guide section 6.
+
+### Node-level unified candidate (2026-12-11, after Cue's 09:28 direction)
+
+`kaspad` feature `unified-simnet-candidate` and the `--unified-simnet-candidate` switch turn on, on
+Simnet only, the finite emission schedule with the M-7 ordinal rule from genesis and the H-2 V2
+issuance rule. The operator must pass both reward destinations; nothing is defaulted. KRNs cannot
+register in the node until R1 is decided, so the split stays 90/10 after unit 1,500. Details,
+run command and evidence: `UNIFIED_SIMNET_CANDIDATE_2026-12-11.md`.
+
+Package thread pickup for a later candidate package (not replacing the current working package):
+build `kaspad` with `kaspad/unified-simnet-candidate` added to its features, and have the owner
+console pass the switch and two disposable test-wallet addresses. Which addresses to use is the
+owner's call.
+
+Next: merge the network identity thread's KASCADE profile here once it is qualified, then re-run
+`daemon_unified_simnet_candidate_issues_the_schedule_and_syncs`.

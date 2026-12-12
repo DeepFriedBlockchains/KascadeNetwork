@@ -99,6 +99,19 @@ pub struct Args {
     #[serde(skip)]
     pub simnet_issuance_v2_experiment: bool,
 
+    /// Isolated unified Simnet candidate (TEST ONLY): finite emission with the ordinal reward
+    /// rule and the H-2 V2 issuance rule, on Simnet. See `unified_candidate.rs`. Command line
+    /// only, never read from a config file.
+    #[cfg(feature = "unified-simnet-candidate")]
+    #[serde(skip)]
+    pub unified_simnet_candidate: bool,
+    #[cfg(feature = "unified-simnet-candidate")]
+    #[serde(skip)]
+    pub candidate_developer_address: Option<String>,
+    #[cfg(feature = "unified-simnet-candidate")]
+    #[serde(skip)]
+    pub candidate_community_address: Option<String>,
+
     pub disable_upnp: bool,
     #[serde(rename = "nodnsseed")]
     pub disable_dns_seeding: bool,
@@ -174,6 +187,12 @@ impl Default for Args {
             prealloc_amount: 10_000_000_000,
             #[cfg(feature = "h2-simnet-issuance-v2-experiment")]
             simnet_issuance_v2_experiment: false,
+            #[cfg(feature = "unified-simnet-candidate")]
+            unified_simnet_candidate: false,
+            #[cfg(feature = "unified-simnet-candidate")]
+            candidate_developer_address: None,
+            #[cfg(feature = "unified-simnet-candidate")]
+            candidate_community_address: None,
 
             disable_upnp: false,
             disable_dns_seeding: false,
@@ -213,6 +232,10 @@ impl Args {
         #[cfg(feature = "h2-simnet-issuance-v2-experiment")]
         {
             config.simnet_issuance_v2_mandatory = self.simnet_issuance_v2_experiment;
+        }
+        #[cfg(feature = "unified-simnet-candidate")]
+        if self.unified_simnet_candidate {
+            config.simnet_issuance_v2_mandatory = true;
         }
 
         #[cfg(feature = "devnet-prealloc")]
@@ -565,6 +588,24 @@ a large RAM (~64GB) can set this value to ~3.0-4.0 and gain superior performance
         .arg(Arg::new("prealloc-address").long("prealloc-address").require_equals(true).value_parser(clap::value_parser!(String)))
         .arg(Arg::new("prealloc-amount").long("prealloc-amount").require_equals(true).value_parser(clap::value_parser!(u64)));
 
+    #[cfg(feature = "unified-simnet-candidate")]
+    let cmd = cmd
+        .arg(arg!(--"unified-simnet-candidate" "TEST ONLY, Simnet only: finite emission (ordinal rule, from genesis) and the H-2 V2 issuance rule. Needs both candidate addresses."))
+        .arg(
+            Arg::new("candidate-developer-address")
+                .long("candidate-developer-address")
+                .require_equals(true)
+                .value_parser(clap::value_parser!(String))
+                .help("Simnet address that receives the development share (unified Simnet candidate only)."),
+        )
+        .arg(
+            Arg::new("candidate-community-address")
+                .long("candidate-community-address")
+                .require_equals(true)
+                .value_parser(clap::value_parser!(String))
+                .help("Simnet address that receives the Community Fund share (unified Simnet candidate only)."),
+        );
+
     cmd
 }
 
@@ -653,6 +694,12 @@ impl Args {
             prealloc_amount: arg_match_unwrap_or::<u64>(&m, "prealloc-amount", defaults.prealloc_amount),
             #[cfg(feature = "h2-simnet-issuance-v2-experiment")]
             simnet_issuance_v2_experiment: false,
+            #[cfg(feature = "unified-simnet-candidate")]
+            unified_simnet_candidate: m.get_flag("unified-simnet-candidate"),
+            #[cfg(feature = "unified-simnet-candidate")]
+            candidate_developer_address: m.get_one::<String>("candidate-developer-address").cloned(),
+            #[cfg(feature = "unified-simnet-candidate")]
+            candidate_community_address: m.get_one::<String>("candidate-community-address").cloned(),
             override_params_file: m.get_one::<String>("override-params-file").cloned().or(defaults.override_params_file),
             inspect_network_profile: m.get_flag("inspect-network-profile"),
             rocksdb_preset: m.get_one::<String>("rocksdb-preset").cloned().or(defaults.rocksdb_preset),

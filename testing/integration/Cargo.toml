@@ -87,6 +87,7 @@ heap = ["dhat"]
 html_reports = []
 devnet-prealloc = ["kaspad/devnet-prealloc"]
 h2-simnet-issuance-v2-experiment = ["kaspad/h2-simnet-issuance-v2-experiment", "kaspa-p2p-flows/h2-simnet-issuance-v2-experiment"]
+unified-simnet-candidate = ["kaspad/unified-simnet-candidate", "h2-simnet-issuance-v2-experiment"]
 
 [lints]
 workspace = true

@@ -2681,3 +2681,114 @@ async fn daemon_h2_v2_fresh_pruned_receiver_imports_authenticated_issuance_state
     syncer.shutdown();
     receiver.shutdown();
 }
+
+/// Isolated unified Simnet candidate (TEST ONLY): two `kaspad` nodes started with
+/// `--unified-simnet-candidate` mine past the 1,500-unit Bootstrap with the finite schedule
+/// (ordinal rule from genesis) and the mandatory H-2 V2 issuance state. Checks that issuance
+/// equals the 29B schedule prefix exactly, that the development share is 10 % while no KRN can
+/// qualify (KRN registration format R1 is undecided, so the Community Fund receives nothing),
+/// that a fresh pruned candidate node imports the issuance state over P2P and ends with the same
+/// supply, and that a plain Simnet node does not follow the candidate chain.
+///
+/// Run: `cargo nextest run -p kaspa-testing-integration --features unified-simnet-candidate
+/// daemon_unified_simnet_candidate`.
+#[cfg(feature = "unified-simnet-candidate")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn daemon_unified_simnet_candidate_issues_the_schedule_and_syncs() {
+    use kaspa_consensus::processes::emission_candidate::cumulative_kazmi;
+
+    init_allocator_with_default_settings();
+    kaspa_core::log::try_init_logger("INFO,kaspa_testing_integration=trace");
+
+    let override_params_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/params/seqcommit_sync_test_params.json");
+    let key_address = |network: kaspa_consensus_core::network::NetworkId| {
+        let (_, pk) = secp256k1::generate_keypair(&mut thread_rng());
+        Address::new(network.into(), kaspa_addresses::Version::PubKey, &pk.x_only_public_key().0.serialize())
+    };
+    let network = Args { simnet: true, ..Default::default() }.network();
+    let (developer, community, miner) = (key_address(network), key_address(network), key_address(network));
+    let plain = Args {
+        simnet: true,
+        unsafe_rpc: true,
+        enable_unsynced_mining: true,
+        disable_upnp: true,
+        utxoindex: true,
+        override_params_file: Some(override_params_path.to_string_lossy().to_string()),
+        ..Default::default()
+    };
+    let candidate = Args {
+        unified_simnet_candidate: true,
+        candidate_developer_address: Some(developer.to_string()),
+        candidate_community_address: Some(community.to_string()),
+        ..plain.clone()
+    };
+    let total_fd_limit = 10;
+
+    let mut syncer = Daemon::new_random_with_args(Args { archival: true, ..candidate.clone() }, total_fd_limit);
+    let syncer_rpc = syncer.start().await;
+    // Mine at the 100 ms target rate: with PoW skipped, mining much faster than the target drives
+    // the difficulty of these small-window test params past the work bound within ~800 blocks.
+    let mut pace = tokio::time::interval(Duration::from_millis(100));
+    for n in 0..1_540 {
+        pace.tick().await;
+        let template = tokio::time::timeout(Duration::from_secs(30), syncer_rpc.get_block_template(miner.clone(), vec![]))
+            .await
+            .unwrap_or_else(|_| panic!("block {n}: template timed out"))
+            .unwrap_or_else(|err| panic!("block {n}: template: {err}"));
+        let report = tokio::time::timeout(Duration::from_secs(30), syncer_rpc.submit_block(template.block, false))
+            .await
+            .unwrap_or_else(|_| panic!("block {n}: submit timed out"))
+            .unwrap_or_else(|err| panic!("block {n}: submit: {err}"));
+        assert!(report.report.is_success(), "block {n}: {report:?}");
+    }
+
+    let sink = syncer_rpc.get_block_dag_info().await.unwrap().sink;
+    let sink_blue_score = syncer_rpc.get_block(sink, false).await.unwrap().header.blue_score;
+    assert!(sink_blue_score > 1_510, "mined past the Bootstrap: blue score {sink_blue_score}");
+    let settled = sink_blue_score - 1;
+    let expected = cumulative_kazmi(settled);
+    let supply = syncer_rpc.get_coin_supply().await.unwrap().circulating_sompi;
+    assert_eq!(supply, expected, "issuance equals the 29B schedule prefix through unit {settled}");
+    let developer_paid = syncer_rpc.get_balance_by_address(developer.clone()).await.unwrap();
+    let community_paid = syncer_rpc.get_balance_by_address(community.clone()).await.unwrap();
+    let miner_paid = syncer_rpc.get_balance_by_address(miner.clone()).await.unwrap();
+    assert_eq!(miner_paid + developer_paid + community_paid, expected);
+    assert_eq!(community_paid, 0, "no KRN can qualify, so Standard Mode never starts and the KCF receives nothing");
+    assert!(developer_paid.abs_diff(expected / 10) <= settled, "development share is 10 %: {developer_paid} of {expected}");
+
+    // A fresh candidate node imports the pruning point with its issuance state and agrees.
+    let mut receiver = Daemon::new_random_with_args(candidate.clone(), total_fd_limit);
+    let receiver_rpc = receiver.start().await;
+    receiver_rpc.add_peer(format!("127.0.0.1:{}", syncer.p2p_port).try_into().unwrap(), true).await.unwrap();
+    let check = receiver_rpc.clone();
+    wait_for(
+        200,
+        300,
+        move || {
+            let client = check.clone();
+            Box::pin(async move { client.get_block_dag_info().await.unwrap().sink == sink })
+        },
+        "candidate receiver did not sync",
+    )
+    .await;
+    assert_ne!(receiver_rpc.get_block_dag_info().await.unwrap().pruning_point_hash, SIMNET_GENESIS.hash);
+    assert_eq!(receiver_rpc.get_coin_supply().await.unwrap().circulating_sompi, expected);
+
+    // A plain Simnet node follows different reward rules and does not take the candidate chain.
+    let target_daa = syncer_rpc.get_server_info().await.unwrap().virtual_daa_score;
+    let mut outsider = Daemon::new_random_with_args(plain.clone(), total_fd_limit);
+    let outsider_rpc = outsider.start().await;
+    outsider_rpc.add_peer(format!("127.0.0.1:{}", syncer.p2p_port).try_into().unwrap(), false).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert!(
+        outsider_rpc.get_server_info().await.unwrap().virtual_daa_score < target_daa,
+        "a plain Simnet node must not accept the candidate chain"
+    );
+
+    for rpc in [&syncer_rpc, &receiver_rpc, &outsider_rpc] {
+        rpc.disconnect().await.unwrap();
+    }
+    syncer.shutdown();
+    receiver.shutdown();
+    outsider.shutdown();
+}
