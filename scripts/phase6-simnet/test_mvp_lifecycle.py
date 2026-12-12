@@ -4,11 +4,13 @@ Run with: python3 -m unittest scripts/phase6-simnet/test_mvp_lifecycle.py
 No node, miner, keys or network connection is started.
 """
 
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mvp_acceptance import Acceptance
 
 
