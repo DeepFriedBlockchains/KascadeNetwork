@@ -746,7 +746,8 @@ impl KrnRegistry {
 }
 
 /// Version byte of the model registry encoding (1: adds PMT clock and heartbeat PMT;
-/// 2: tag 7, an activating record with a running uptime streak).
+/// 2: tag 7, an activating record with a running uptime streak;
+/// 3: dual-clock grace semantics; v2 snapshots must not be reused).
 pub const REGISTRY_ENCODING_VERSION: u8 = 3;
 
 struct Cursor<'a> {
@@ -1045,6 +1046,11 @@ mod tests {
         let back = KrnRegistry::decode(P, &bytes).unwrap();
         assert_eq!(back, r);
         assert_eq!(back.encode(), bytes);
+        // The v2 wire layout is similar but was produced under PMT-only grace. Never
+        // silently reinterpret an old registry snapshot under the dual-clock rule.
+        let mut prior_rule = bytes.clone();
+        prior_rule[0] = 2;
+        assert_eq!(KrnRegistry::decode(P, &prior_rule), Err(KrnError::BadEncoding("unknown encoding version")));
     }
 
     #[test]
