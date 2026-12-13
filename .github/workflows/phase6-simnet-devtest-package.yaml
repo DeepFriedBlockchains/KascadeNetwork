@@ -1,5 +1,8 @@
 name: Private Simnet developer test package (Windows)
 
+# This repository is PUBLIC. Build and smoke evidence remains on the CI runner. Do not upload private
+# packages, key files or raw logs as Actions artifacts (any signed-in GitHub user can download them).
+
 # TEST ONLY, private distribution. Builds the Windows MVP package, wraps it into the owner-operable
 # developer test package (no-Python PowerShell operator + docs) and runs the package's own
 # end-to-end selftest with the built-in Windows PowerShell 5.1: verify, wallets, difficulty warm-up,
@@ -46,12 +49,6 @@ jobs:
           python scripts/phase6-simnet/package_owner_rc.py "$RUNNER_TEMP/mvp/kascade-private-simnet-mvp-windows-x64.zip" \
             "$RUNNER_TEMP/dist/kascade-simnet-devtest-$RC-windows-x64.zip" "$RC" "GitHub Actions windows-latest run ${{ github.run_id }}"
           cat "$RUNNER_TEMP/dist/kascade-simnet-devtest-$RC-windows-x64.zip.sha256"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: kascade-simnet-devtest-windows-x64
-          if-no-files-found: error
-          retention-days: 5
-          path: ${{ runner.temp }}/dist/
       - name: Unpack and verify
         shell: pwsh
         run: |
@@ -72,12 +69,3 @@ jobs:
             if ($LASTEXITCODE -eq 0) { throw "accepted bad input: $case" }
             "refused as expected: $case"
           }
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: devtest-selftest-evidence-windows
-          retention-days: 14
-          path: |
-            ${{ runner.temp }}/run/kascade-simnet-devtest/data/selftest.json
-            ${{ runner.temp }}/run/kascade-simnet-devtest/data/warmup.json
-            ${{ runner.temp }}/run/kascade-simnet-devtest/data/logs/
