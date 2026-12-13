@@ -1,0 +1,32 @@
+name: Genesis integrity focused
+
+on:
+  push:
+    branches:
+      - codex/genesis-guard-ci-20261213
+    paths:
+      - .github/workflows/genesis-integrity-focused.yaml
+      - scripts/genesis-guard/**
+      - consensus/core/tests/genesis_integrity.rs
+      - consensus/core/tests/fixtures/negative-genesis/**
+      - consensus/core/src/config/genesis.rs
+      - consensus/core/src/config/params.rs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  genesis-integrity:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout sources
+        uses: actions/checkout@v4
+      - name: Check approved genesis pins and rejected encodings
+        run: python3 scripts/genesis-guard/check_genesis_integrity.py
+      - name: Check negative encodings
+        run: python3 scripts/genesis-guard/check_genesis_integrity.py --self-test
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Verify approved and rejected genesis headers
+        run: cargo test --locked -p kaspa-consensus-core --features kascade-simnet-genesis --test genesis_integrity
