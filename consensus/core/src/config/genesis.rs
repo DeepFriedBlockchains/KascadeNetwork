@@ -85,12 +85,12 @@ pub const GENESIS: GenesisBlock = GenesisBlock {
         0xb1, 0xaa, 0xfb, 0x51, 0x06, 0xee, 0x48, 0x0a, 0xa4, 0x65, 0xd7,
     ]),
     utxo_commitment: EMPTY_MUHASH,
-    // 2026-07-26 12:20:00 UTC — ZKas mainnet launch anchor. Must be >= the embedded Bitcoin
-    // block 959697 time (12:14:24 UTC) so the fair-launch commitment is sound, and <= wall-clock
-    // at launch so block-timestamp validation holds. Distinct from the prior chain's genesis so
-    // current-chain nodes cannot join the reset. Bundles Toccata=always (seq_commit + canonical-R
-    // from genesis), the 5% dev fee, the burn-exit seam (peg-out), and the peg-in Layer-1
-    // primitives. RE-CUT AT LAUNCH with the launch-day Bitcoin block + timestamp.
+    // Provisional mainnet genesis: RE-CUT AT LAUNCH. The current encoded timestamp is
+    // 2026-07-26 15:26:12 UTC, and the coinbase payload cites Bitcoin block 959713.
+    // These placeholder values are not an approved launch anchor. Before activation,
+    // independently verify the selected launch-day Bitcoin block, timestamp, payload,
+    // commitments, difficulty, and resulting genesis hash with explicit owner approval.
+    // Do not treat this provisional block as the final KASCADE mainnet genesis.
     timestamp: 1785079572000,
     // NOTE: real `bits` set below (0x1b02d093).
     // Genesis difficulty calibrated to ~50 TH/s at 1 BPS (difficulty 5e13, ~1s blocks at that
