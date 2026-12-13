@@ -4,6 +4,10 @@ name: Private Simnet MVP acceptance
 # the three-node loopback acceptance (mining near 5 BPS, signed spend, settlement, restart, wallet
 # errors), plus a Linux run under netem packet loss and delay. Long-running (difficulty warm-up),
 # so it is gated to the MVP branch and manual dispatch.
+# No-upload policy: this public workflow keeps packages and evidence on ephemeral runners only.
+# Each job builds its own package; no binaries or evidence cross job boundaries. Evidence
+# integrity is recorded as SHA-256 digests in the job log. The final step of every job fails
+# closed if this workflow ever gains an artifact upload or download step.
 
 on:
   pull_request:
@@ -48,35 +52,41 @@ jobs:
           cmp "$out/kascade-private-simnet-mvp-linux-x64.tar.gz" "$out/compare.tar.gz"
           rm "$out"/compare.tar.gz*
           cd "$out" && sha256sum -c kascade-private-simnet-mvp-linux-x64.tar.gz.sha256
-      - uses: actions/upload-artifact@v4
-        with:
-          name: kascade-private-simnet-mvp-linux-x64
-          if-no-files-found: error
-          path: ${{ runner.temp }}/dist/
       - name: Three-node acceptance
         run: |
           mkdir -p "$RUNNER_TEMP/run" && cd "$RUNNER_TEMP/run"
           tar -xf "$RUNNER_TEMP/dist/kascade-private-simnet-mvp-linux-x64.tar.gz"
           cd kascade-private-simnet-mvp && sha256sum -c SHA256SUMS
           python3 mvp_acceptance.py . "$RUNNER_TEMP/evidence"
-      - uses: actions/upload-artifact@v4
+      - name: Record evidence digests in the job log (no upload)
         if: always()
-        with:
-          name: mvp-acceptance-evidence-linux
-          path: |
-            ${{ runner.temp }}/evidence/*.jsonl
-            ${{ runner.temp }}/evidence/*.json
-            ${{ runner.temp }}/evidence/*.log
+        shell: bash
+        run: |
+          d="$RUNNER_TEMP/evidence"
+          if [ -d "$d" ]; then (cd "$d" && find . -type f -print0 | sort -z | xargs -0 -r sha256sum); else echo "no evidence directory"; fi
+      - name: Fail closed on artifact transfer steps
+        if: always()
+        shell: bash
+        run: |
+          if grep -nE 'actions/(upload|download)-artifact|actions/cache[@]' .github/workflows/phase6-private-simnet-mvp.yaml; then
+            echo "::error::artifact transfer is prohibited in this public workflow"; exit 1
+          fi
 
   linux-impaired:
     needs: linux
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: arduino/setup-protoc@v3
         with:
-          name: kascade-private-simnet-mvp-linux-x64
-          path: dist
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Build and package on this runner
+        run: |
+          cargo build --locked --release -p kaspad -p kaspa-miner -p rothschild --bin kaspad --bin zkas-miner --bin kcade-simnet-testwallet --features "$FEATURES"
+          python3 scripts/phase6-simnet/package_mvp.py target/release dist/kascade-private-simnet-mvp-linux-x64.tar.gz
       - name: Acceptance under loopback packet loss and delay
         run: |
           sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" || true
@@ -88,15 +98,19 @@ jobs:
           cd kascade-private-simnet-mvp && sha256sum -c SHA256SUMS
           python3 mvp_acceptance.py . "$RUNNER_TEMP/evidence"
           cp "$RUNNER_TEMP/netem.txt" "$RUNNER_TEMP/evidence/"
-      - uses: actions/upload-artifact@v4
+      - name: Record evidence digests in the job log (no upload)
         if: always()
-        with:
-          name: mvp-acceptance-evidence-linux-impaired
-          path: |
-            ${{ runner.temp }}/evidence/*.jsonl
-            ${{ runner.temp }}/evidence/*.json
-            ${{ runner.temp }}/evidence/*.log
-            ${{ runner.temp }}/evidence/*.txt
+        shell: bash
+        run: |
+          d="$RUNNER_TEMP/evidence"
+          if [ -d "$d" ]; then (cd "$d" && find . -type f -print0 | sort -z | xargs -0 -r sha256sum); else echo "no evidence directory"; fi
+      - name: Fail closed on artifact transfer steps
+        if: always()
+        shell: bash
+        run: |
+          if grep -nE 'actions/(upload|download)-artifact|actions/cache[@]' .github/workflows/phase6-private-simnet-mvp.yaml; then
+            echo "::error::artifact transfer is prohibited in this public workflow"; exit 1
+          fi
 
   windows:
     if: github.event_name == 'workflow_dispatch' || github.head_ref == 'claude/project-thread-n1wnsu'
@@ -120,11 +134,6 @@ jobs:
         run: |
           python scripts/phase6-simnet/package_mvp.py target/release "$RUNNER_TEMP/dist/kascade-private-simnet-mvp-windows-x64.zip"
           cat "$RUNNER_TEMP/dist/kascade-private-simnet-mvp-windows-x64.zip.sha256"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: kascade-private-simnet-mvp-windows-x64
-          if-no-files-found: error
-          path: ${{ runner.temp }}/dist/
       - name: Three-node acceptance on Windows
         shell: pwsh
         run: |
@@ -137,11 +146,16 @@ jobs:
           }
           python mvp_acceptance.py . "$env:RUNNER_TEMP\evidence"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - uses: actions/upload-artifact@v4
+      - name: Record evidence digests in the job log (no upload)
         if: always()
-        with:
-          name: mvp-acceptance-evidence-windows
-          path: |
-            ${{ runner.temp }}/evidence/*.jsonl
-            ${{ runner.temp }}/evidence/*.json
-            ${{ runner.temp }}/evidence/*.log
+        shell: bash
+        run: |
+          d="$RUNNER_TEMP/evidence"
+          if [ -d "$d" ]; then (cd "$d" && find . -type f -print0 | sort -z | xargs -0 -r sha256sum); else echo "no evidence directory"; fi
+      - name: Fail closed on artifact transfer steps
+        if: always()
+        shell: bash
+        run: |
+          if grep -nE 'actions/(upload|download)-artifact|actions/cache[@]' .github/workflows/phase6-private-simnet-mvp.yaml; then
+            echo "::error::artifact transfer is prohibited in this public workflow"; exit 1
+          fi
