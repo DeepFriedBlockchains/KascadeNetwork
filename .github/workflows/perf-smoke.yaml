@@ -78,10 +78,3 @@ jobs:
           cat "$out/window.txt" "$out/process.txt" >> "$GITHUB_STEP_SUMMARY"
           (cd "$out" && sha256sum driver.log summary.txt window.txt process.txt host.txt > SHA256SUMS)
 
-      - name: Preserve perf smoke evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: perf-smoke-1000-release
-          path: ${{ runner.temp }}/perf-smoke-1000
-          if-no-files-found: warn
