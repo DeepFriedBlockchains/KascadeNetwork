@@ -55,6 +55,15 @@ For an approved three-host lab, use identical verified archives and substitute t
 
 Start the seed with its bootstrapped data directory. Verify that it reports the persisted bootstrap tip, pruning point and DAA score. Start both followers only after confirming the seed's P2P listener. Confirm the expected direct connections and the same selected tip, pruning point and DAA across all three local gRPC observers. Then resume native mining on the seed with the normal synchronized-template check. If that check rejects the template because the lab tip has become stale, repeat the isolated loopback bootstrap on the seed before continuing.
 
+Capture each node's local DAG state through its loopback gRPC listener. Run this command on each host from the pinned source checkout with Protoc and HTTP/2-enabled curl. Substitute the node's local RPC port and a distinct evidence filename.
+
+```sh
+python3 scripts/phase6-simnet/dag_snapshot.py rpc/grpc/core/proto \
+  --rpc-port 19110 > dag-seed.json
+```
+
+The command records the network name, selected tip, pruning-point hash and virtual DAA score. Record separate snapshots before the shutdown, after the seed reopens, and once both followers converge. Preserve the ordered recovery evidence separately through the local gRPC observer.
+
 Record actual host boundaries, interfaces, impairment settings, source commit and archive digests. Measure convergence through each host's local gRPC observer. Physical multi-host qualification requires results from the actual hosts.
 
 The package CI smoke uses a disposable loopback directory and the bundled miner. It captures a native submission from the miner log, queries the selected DAG through gRPC, stops the daemon cleanly, and compares the selected tip, pruning point and DAA score after reopening the same database. Replay the smoke from a checkout with Python 3, Protoc, and an HTTP/2-enabled curl:

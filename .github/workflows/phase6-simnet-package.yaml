@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   package-and-smoke:
-    if: github.head_ref == 'test/phase6-package-miner-reopen-20261203'
+    if: github.head_ref == 'test/phase6-package-miner-reopen-20261203' || github.head_ref == 'docs/phase6-physical-lab-dag-snapshot-20261203'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -41,12 +41,3 @@ jobs:
           test ! -e "$RUNNER_TEMP/smoke-node"
           python3 "$GITHUB_WORKSPACE/scripts/phase6-simnet/smoke-miner-reopen.py" \
             "$PWD" "$GITHUB_WORKSPACE/rpc/grpc/core/proto" "$RUNNER_TEMP/simnet-evidence"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: kascade-native-simnet-linux
-          if-no-files-found: error
-          path: |
-            ${{ runner.temp }}/kascade-simnet.tar.gz
-            ${{ runner.temp }}/kascade-simnet.tar.gz.sha256
-            ${{ runner.temp }}/simnet-profile.json
-            ${{ runner.temp }}/simnet-evidence/
