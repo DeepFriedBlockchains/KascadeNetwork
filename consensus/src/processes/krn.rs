@@ -2143,7 +2143,7 @@ mod tests {
         // Another dip below the clamp changes nothing.
         r.advance_at(Clock { daa: 24 * H + 30, pmt_ms: 1 }).unwrap();
         assert_eq!(state(&r, &id), KrnState::Qualifying { streak_start: Some(24 * H) });
-        r.advance_at(Clock { daa: 24 * H + P.grace + 1, pmt_ms: 5_000_000 + P.grace_pmt_ms + 1 }).unwrap();
+        r.advance_at(Clock { daa: 24 * H + 10 + P.grace + 1, pmt_ms: 5_000_000 + P.grace_pmt_ms + 1 }).unwrap();
         assert_eq!(state(&r, &id), KrnState::Qualifying { streak_start: None });
         r.check_invariants().unwrap();
     }
