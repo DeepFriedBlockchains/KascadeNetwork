@@ -1,7 +1,7 @@
 pub use super::{
     bps::{Bps, TenBps},
     constants::consensus::*,
-    genesis::{DEVNET_GENESIS, GENESIS, GenesisBlock, SIMNET_GENESIS, TESTNET_GENESIS},
+    genesis::{DEVNET_GENESIS, GENESIS, GenesisBlock, KASCADE_SIMNET_GENESIS, SIMNET_GENESIS, TESTNET_GENESIS},
 };
 use crate::{
     BlockLevel, KType,
@@ -1069,10 +1069,18 @@ pub const TESTNET_PARAMS: Params = Params {
     dev_fee_recipient: Some(ZKAS_DEV_FEE_RECIPIENT),
 };
 
+/// Simnet genesis selected at build time. Default: inherited Simnet genesis. With the
+/// `kascade-simnet-genesis` feature (TEST ONLY): the calibrated `kcade-simnet-v1` genesis.
+/// Nodes built with different selections are on different chains and must use separate datadirs.
+#[cfg(not(feature = "kascade-simnet-genesis"))]
+pub const SELECTED_SIMNET_GENESIS: GenesisBlock = SIMNET_GENESIS;
+#[cfg(feature = "kascade-simnet-genesis")]
+pub const SELECTED_SIMNET_GENESIS: GenesisBlock = KASCADE_SIMNET_GENESIS;
+
 pub const SIMNET_PARAMS: Params = Params {
     dns_seeders: &[],
     net: NetworkId::new(NetworkType::Simnet),
-    genesis: SIMNET_GENESIS,
+    genesis: SELECTED_SIMNET_GENESIS,
     timestamp_deviation_tolerance: TIMESTAMP_DEVIATION_TOLERANCE,
     max_difficulty_target: MAX_DIFFICULTY_TARGET,
     max_difficulty_target_f64: MAX_DIFFICULTY_TARGET_AS_F64,

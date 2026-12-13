@@ -10,6 +10,16 @@ license.workspace = true
 repository.workspace = true
 
 [features]
+# TEST ONLY: select the calibrated experimental KASCADE Simnet genesis `kcade-simnet-v1`
+# (difficulty 2^14) instead of the inherited Simnet genesis (difficulty 1). Isolated,
+# freshly initialized Simnet profiles only; owner-authorized Dec 11 2026.
+kascade-simnet-genesis = []
+# Provisional KASCADE-native network identity (owner, 2026-12-10): the p2p
+# handshake network name and datadir become `kcade-<net>`, and inherited
+# `zkas-`/`firecash-`/`kaspa-` names are refused. Isolated, freshly
+# initialized experimental profiles only; NOT final shared-network approval.
+# Independent of `kaspa-addresses/kascade-address-identity`.
+kascade-network-identity = []
 test-staging-interruption = []
 devnet-prealloc = []
 wasm32-sdk = []

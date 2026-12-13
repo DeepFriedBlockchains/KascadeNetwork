@@ -178,6 +178,46 @@ pub const SIMNET_GENESIS: GenesisBlock = GenesisBlock {
     ],
 };
 
+/// Coinbase payload of the experimental KASCADE Simnet genesis `kcade-simnet-v1` (TEST ONLY).
+/// Same layout as the inherited Simnet payload; only the trailing ASCII tag differs.
+#[rustfmt::skip]
+pub const KASCADE_SIMNET_GENESIS_PAYLOAD: &[u8] = &[
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Blue score
+    0x00, 0xE1, 0xF5, 0x05, 0x00, 0x00, 0x00, 0x00, // Subsidy
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Shielded state root (empty pre-genesis state) — 32 bytes
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, // Script version
+    0x01,       // Varint
+    0x00,       // OP-FALSE
+    b'k', b'c', b'a', b'd', b'e', b'-', b's', b'i', b'm', b'n', b'e', b't', b'-', b'v', b'1', // kcade-simnet-v1
+];
+
+/// Experimental KASCADE Simnet genesis `kcade-simnet-v1` (TEST ONLY, owner-authorized Dec 11 2026
+/// for isolated experimental profiles; not a shared-network genesis). Unlike the inherited Simnet
+/// genesis (difficulty 1), it starts at a calibrated difficulty of 2^14 so a CPU-mined private
+/// Simnet does not begin at hundreds of blocks per second. Derived by
+/// `cargo run -p kaspa-consensus-core --example kascade_simnet_genesis -- 14`.
+/// Selected for Simnet only with the `kascade-simnet-genesis` feature.
+pub const KASCADE_SIMNET_GENESIS: GenesisBlock = GenesisBlock {
+    hash: Hash::from_bytes([
+        0x03, 0xd5, 0x98, 0x53, 0xa8, 0x22, 0xdf, 0xc6, 0x43, 0x09, 0xe0, 0xa4, 0x6a, 0x56, 0x99, 0x36, 0xa9, 0x72, 0xdc, 0x36, 0x6f,
+        0xf3, 0x8c, 0x57, 0xd3, 0xf5, 0xaa, 0x97, 0x51, 0x5b, 0x90, 0x91,
+    ]),
+    version: 0,
+    hash_merkle_root: Hash::from_bytes([
+        0xed, 0x1b, 0xd7, 0x67, 0xcf, 0xae, 0x8d, 0xc9, 0x0f, 0x93, 0x6d, 0x1f, 0xe0, 0xf0, 0x5f, 0x74, 0xc7, 0x6f, 0xfa, 0x4b, 0x8b,
+        0x3d, 0xb9, 0xc3, 0x42, 0x01, 0x0b, 0x6f, 0xf7, 0xa2, 0x52, 0x28,
+    ]),
+    utxo_commitment: EMPTY_MUHASH,
+    timestamp: 1_796_947_200_000, // 2026-12-11T00:00:00Z
+    bits: 0x1f020000,             // target 2^241, difficulty 2^14 = 16,384
+    nonce: 0,
+    daa_score: 0,
+    coinbase_payload: KASCADE_SIMNET_GENESIS_PAYLOAD,
+};
+
 pub const DEVNET_GENESIS: GenesisBlock = GenesisBlock {
     hash: Hash::from_bytes([
         0xfc, 0x24, 0xc9, 0xe6, 0x79, 0xed, 0xbf, 0xe4, 0xa0, 0xfa, 0xd9, 0xbc, 0xbc, 0x29, 0xfe, 0xc4, 0x5b, 0x49, 0x2f, 0x50, 0x7f,
@@ -216,11 +256,22 @@ mod tests {
 
     #[test]
     fn test_genesis_hashes() {
-        [GENESIS, TESTNET_GENESIS, SIMNET_GENESIS, DEVNET_GENESIS].into_iter().for_each(|genesis| {
+        [GENESIS, TESTNET_GENESIS, SIMNET_GENESIS, DEVNET_GENESIS, KASCADE_SIMNET_GENESIS].into_iter().for_each(|genesis| {
             let block: Block = (&genesis).into();
             assert_hashes_eq(calc_hash_merkle_root(block.transactions.iter()), block.header.hash_merkle_root, "hash_merkle_root");
             assert_hashes_eq(block.hash(), genesis.hash, "genesis hash");
         });
+    }
+
+    #[test]
+    fn kascade_simnet_genesis_is_distinct_and_calibrated() {
+        use kaspa_math::Uint256;
+        assert_ne!(KASCADE_SIMNET_GENESIS.hash, SIMNET_GENESIS.hash);
+        for other in [GENESIS, TESTNET_GENESIS, DEVNET_GENESIS] {
+            assert_ne!(KASCADE_SIMNET_GENESIS.hash, other.hash);
+        }
+        assert_eq!(Uint256::from_compact_target_bits(KASCADE_SIMNET_GENESIS.bits), Uint256::from_u64(1) << 241);
+        assert!(KASCADE_SIMNET_GENESIS.coinbase_payload.ends_with(b"kcade-simnet-v1"));
     }
 
     fn assert_hashes_eq(got: Hash, expected: Hash, field: &str) {

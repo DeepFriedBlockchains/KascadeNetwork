@@ -1,5 +1,18 @@
 # KASCADE public development handoff
 
+## December 11 — PHASE6_PRIVATE_SIMNET_MVP (draft PR #184, test only)
+
+Branch `claude/project-thread-n1wnsu` (base: #165 branch `10acd5a` = #165 + #170; also merges #181 `75716fa` for `kcadesim:` addresses). Not merged, not activated. Inherited Simnet economics (tail + 5% dev fee), **not** the approved 29B / 90-10 policy. H-2 V2, #173, M-7, KRN and Phase 7 are excluded.
+
+- Build: `cargo build --locked --release -p kaspad -p kaspa-miner -p rothschild --bin kaspad --bin zkas-miner --bin kcade-simnet-testwallet --features kaspa-addresses/kascade-address-identity`
+- Package: `python3 scripts/phase6-simnet/package_mvp.py target/release OUT.tar.gz|OUT.zip` (reproducible; SHA256SUMS, provenance, EFFECTIVE-PROFILE.json: genesis `f2957153…`, 200 ms, maturity 500).
+- Acceptance: `python3 mvp_acceptance.py PACKAGE_DIR EVIDENCE_DIR [--desktop-wallet-cli PATH]` (3 processes, warm-up to ~5 BPS, A→B spend via non-mining node, settlement on all nodes, errors, maturity transition, clean + hard restart). Guide: `docs/development/PHASE6_PRIVATE_SIMNET_MVP.md`.
+- CI: `.github/workflows/phase6-private-simnet-mvp.yaml` (Linux, Linux netem 25 ms/2% loss, Windows x64), gated to this branch.
+- Local evidence (4-core VM, release): wallet unit tests 3/3; run 2 passed all 13 steps in 2,281 s: 5.583 blocks/s on 3 nodes after a 33-min difficulty warm-up, A→B settlement on all nodes, desktop wallet CLI (wallet PR #37) interop, errors, maturity transition, clean + SIGKILL resync. Details: `docs/development/PHASE6_PRIVATE_SIMNET_MVP_RESULTS_2026-12-11.md`.
+- Fixed `a3d63e5`: Windows MSVC LNK2019 (unused cdylib crate type on kaspad / kaspa-wrpc-server pulled risc0 guest symbol).
+- Next: CI results (Linux/netem/Windows), local warm-up run with desktop wallet interop (wallet PR #37 CLI), `kcade-<net>` network id from the identity thread, physical Windows desktop run.
+
+
 Updated December 3, 2026.
 
 ## December 3 combined Simnet qualification

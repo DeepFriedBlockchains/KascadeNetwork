@@ -22,6 +22,7 @@ kaspa-utils.workspace = true
 async-channel.workspace = true
 clap.workspace = true
 faster-hex.workspace = true
+serde_json.workspace = true
 itertools.workspace = true
 log.workspace = true
 parking_lot.workspace = true

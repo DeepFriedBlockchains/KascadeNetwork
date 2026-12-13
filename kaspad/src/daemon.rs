@@ -243,6 +243,66 @@ pub fn get_app_dir_from_args(args: &Args) -> PathBuf {
     if app_dir.is_empty() { get_app_dir() } else { PathBuf::from(app_dir) }
 }
 
+/// File written next to the datadir of a KASCADE-native identity profile,
+/// holding the exact network name (`kcade-simnet`, ...) that created it.
+pub const NETWORK_IDENTITY_MARKER: &str = "NETWORK_IDENTITY";
+
+/// Fail closed on accidental reuse of chain data across network identities.
+///
+/// Only active for the KASCADE-native family (`kaspa-consensus-core` feature
+/// `kascade-network-identity`); the inherited `zkas` family keeps its old
+/// behaviour unchanged. The datadir of a `kcade-<net>` profile is a different
+/// folder from `zkas-<net>`, so an inherited database is never opened by
+/// path. This guard also catches a database copied or renamed into the
+/// `kcade-<net>` folder: a non-empty datadir must carry a marker naming this
+/// exact network, written when the profile was first initialised empty.
+/// Nothing is migrated or deleted.
+pub fn enforce_network_identity(app_dir: &std::path::Path, network_prefixed: &str, db_dir: &std::path::Path) -> Result<(), String> {
+    if kaspa_consensus_core::network::NETWORK_ID_FAMILY != "kcade" {
+        return Ok(());
+    }
+    let profile_dir = db_dir.parent().unwrap_or(app_dir);
+    let marker = profile_dir.join(NETWORK_IDENTITY_MARKER);
+    let db_has_data = fs::read_dir(db_dir).map(|mut d| d.next().is_some()).unwrap_or(false);
+    match fs::read_to_string(&marker) {
+        Ok(found) if found.trim() == network_prefixed => {}
+        Ok(found) => {
+            return Err(format!(
+                "Refusing to start: {} names network '{}', but this node is '{}'. Chain data is never reused across network identities.",
+                marker.display(),
+                found.trim(),
+                network_prefixed
+            ));
+        }
+        Err(_) if db_has_data => {
+            return Err(format!(
+                "Refusing to start: {} contains a database that was not initialised under the '{}' network identity (no {} marker). \
+                 Inherited chain data is never reused or migrated; start this experimental identity from an empty datadir.",
+                db_dir.display(),
+                network_prefixed,
+                NETWORK_IDENTITY_MARKER
+            ));
+        }
+        Err(_) => {
+            fs::create_dir_all(profile_dir).map_err(|e| format!("cannot create {}: {e}", profile_dir.display()))?;
+            fs::write(&marker, format!("{network_prefixed}\n")).map_err(|e| format!("cannot write {}: {e}", marker.display()))?;
+        }
+    }
+    for family in ["zkas", "firecash", "kaspa"] {
+        if let Some(rest) = network_prefixed.strip_prefix("kcade-") {
+            let inherited = app_dir.join(format!("{family}-{rest}"));
+            if inherited.exists() {
+                warn!(
+                    "Inherited datadir {} is present; it is NOT used or migrated by the '{}' identity.",
+                    inherited.display(),
+                    network_prefixed
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Get the log directory from the supplied [`Args`].
 pub fn get_log_dir(args: &Args) -> Option<String> {
     let network = args.network();
@@ -426,6 +486,11 @@ do you confirm? (answer y/n or pass --yes to the Kaspad command line to confirm 
         get_user_approval_or_exit(msg, args.yes);
         info!("Deleting databases");
         fs::remove_dir_all(&db_dir).unwrap();
+    }
+
+    if let Err(err) = enforce_network_identity(&app_dir, &network.to_prefixed(), &db_dir) {
+        println!("{err}");
+        exit(1);
     }
 
     fs::create_dir_all(consensus_db_dir.as_path()).unwrap();
@@ -1031,5 +1096,46 @@ mod tests {
         assert_eq!(validate_override_params(&params), Ok(()));
         params.pre_crescendo_target_time_per_block = 1001;
         assert_eq!(validate_override_params(&params).unwrap_err().0, "pre_crescendo_target_time_per_block");
+    }
+}
+
+#[cfg(all(test, feature = "kascade-network-identity"))]
+mod network_identity_tests {
+    use super::*;
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("kcade-id-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn fresh_profile_gets_marker_and_restarts() {
+        let app = tmp("fresh");
+        let db = app.join("kcade-simnet").join("datadir");
+        enforce_network_identity(&app, "kcade-simnet", &db).unwrap();
+        assert_eq!(fs::read_to_string(app.join("kcade-simnet").join(NETWORK_IDENTITY_MARKER)).unwrap(), "kcade-simnet\n");
+        fs::create_dir_all(db.join("consensus")).unwrap();
+        enforce_network_identity(&app, "kcade-simnet", &db).unwrap();
+    }
+
+    #[test]
+    fn copied_inherited_database_is_refused() {
+        let app = tmp("copied");
+        let db = app.join("kcade-simnet").join("datadir");
+        fs::create_dir_all(db.join("consensus")).unwrap();
+        let err = enforce_network_identity(&app, "kcade-simnet", &db).unwrap_err();
+        assert!(err.contains("not initialised under the 'kcade-simnet'"), "{err}");
+        assert!(!app.join("kcade-simnet").join(NETWORK_IDENTITY_MARKER).exists());
+    }
+
+    #[test]
+    fn marker_for_another_network_is_refused() {
+        let app = tmp("other");
+        let db = app.join("kcade-simnet").join("datadir");
+        fs::create_dir_all(&db).unwrap();
+        fs::write(app.join("kcade-simnet").join(NETWORK_IDENTITY_MARKER), "kcade-devnet\n").unwrap();
+        assert!(enforce_network_identity(&app, "kcade-simnet", &db).unwrap_err().contains("names network 'kcade-devnet'"));
     }
 }

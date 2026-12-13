@@ -1,0 +1,85 @@
+diff --git a/testing/integration/tests/support/native_signed_throughput.rs b/testing/integration/tests/support/native_signed_throughput.rs
+index 2ddb152..bb70209 100644
+--- a/testing/integration/tests/support/native_signed_throughput.rs
++++ b/testing/integration/tests/support/native_signed_throughput.rs
+@@ -29,6 +29,56 @@ const IN_FLIGHT_ENV: &str = "KASCADE_SIMNET_THROUGHPUT_IN_FLIGHT";
+ /// concurrent submissions against a test node.
+ const MAX_IN_FLIGHT_OVERRIDE: usize = 1024;
+ 
++/// Opt-in: poll `getBlockDagInfo` on every node during the paced workload and require
++/// each response to pair its sink with that sink's virtual DAA score (#165 / #170).
++const DAG_SNAPSHOT_OBSERVER_ENV: &str = "KASCADE_SIMNET_DAG_SNAPSHOT_OBSERVER";
++const DAG_SNAPSHOT_INTERVAL: Duration = Duration::from_millis(5);
++
++async fn observe_dag_snapshots(nodes: [&GrpcClient; 3], samples: &mut Vec<(usize, Hash, u64)>) {
++    if std::env::var_os(DAG_SNAPSHOT_OBSERVER_ENV).is_none() {
++        return std::future::pending().await;
++    }
++    loop {
++        for (node, client) in nodes.iter().enumerate() {
++            let info = client.get_block_dag_info().await.unwrap();
++            samples.push((node, info.sink, info.virtual_daa_score));
++        }
++        tokio::time::sleep(DAG_SNAPSHOT_INTERVAL).await;
++    }
++}
++
++/// The paced workload mines one linear native chain, so virtual's only parent is the sink and
++/// `virtual_daa_score - sink.daa_score` is one constant for every coherent snapshot. A torn
++/// read pairs a sink with a neighbouring virtual state and shifts that offset.
++async fn verify_dag_snapshots(leader: &GrpcClient, samples: &[(usize, Hash, u64)]) {
++    if std::env::var_os(DAG_SNAPSHOT_OBSERVER_ENV).is_none() {
++        return;
++    }
++    let mut sink_daa = HashMap::new();
++    for (_, sink, _) in samples {
++        if !sink_daa.contains_key(sink) {
++            let block = leader.get_block(*sink, false).await.unwrap();
++            assert_eq!(block.header.direct_parents().len(), 1, "workload chain is not linear at {sink}");
++            sink_daa.insert(*sink, block.header.daa_score);
++        }
++    }
++    let mut offsets: HashMap<i128, usize> = HashMap::new();
++    for (_, sink, virtual_daa) in samples {
++        *offsets.entry(*virtual_daa as i128 - sink_daa[sink] as i128).or_default() += 1;
++    }
++    let mut per_node = [0usize; 3];
++    for (node, _, _) in samples {
++        per_node[*node] += 1;
++    }
++    println!(
++        "phase6_native_signed_throughput_dag_snapshots observations={} per_node={per_node:?} distinct_sinks={} offsets={offsets:?}",
++        samples.len(),
++        sink_daa.len()
++    );
++    assert!(per_node.iter().all(|count| *count > 0), "a node was never observed");
++    assert_eq!(offsets.len(), 1, "incoherent getBlockDagInfo snapshots under load: offsets {offsets:?}");
++}
++
+ fn in_flight_override() -> Option<usize> {
+     let value = std::env::var(IN_FLIGHT_ENV).ok()?;
+     let in_flight =
+@@ -671,6 +721,7 @@ async fn run_workload(mut workload: Workload) {
+     // workload; the existing idle-inventory qualification remains distinct.
+     let start = Instant::now();
+     let mut process = ProcessSamples::default();
++    let mut dag_snapshots = Vec::new();
+     let paced_work = async {
+         tokio::select! {
+             result = async {
+@@ -680,6 +731,7 @@ async fn run_workload(mut workload: Workload) {
+                 )
+             } => result,
+             _ = sample_process(&mut process) => unreachable!(),
++            _ = observe_dag_snapshots(nodes, &mut dag_snapshots) => unreachable!(),
+         }
+     };
+     let mut mempools: [MempoolSamples; 3] = std::array::from_fn(|_| MempoolSamples::default());
+@@ -700,6 +752,7 @@ async fn run_workload(mut workload: Workload) {
+     assert!(native.windows(2).all(|pair| pair[1].started.duration_since(pair[0].started) >= BLOCK_INTERVAL));
+ 
+     report_process_samples(&process, start);
++    verify_dag_snapshots(&leader_rpc, &dag_snapshots).await;
+ 
+     for (block, sample) in native.iter().enumerate() {
+         println!(
