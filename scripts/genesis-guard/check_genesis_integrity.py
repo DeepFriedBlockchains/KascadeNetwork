@@ -40,7 +40,7 @@ import tempfile
 from pathlib import Path
 
 APPROVED_HEX = "03d59853a822dfc64309e0a46a569936a972dc366ff38c57d3f5aa97515b9091"
-# Rejected Claude Duet genesis (branch duet/kcade-experimental-genesis-20261211, deleted 2026-12-13).
+# Rejected Claude Duet genesis (branch duet/kcade-experimental-genesis-20261211 remains remote; quarantine pending owner-approved cleanup).
 REJECTED_HEX = "fe32186657bf3947de86e8f65e87f256122f86f01cd4870c354c3c824f8e4dfc"
 REJECTED_MERKLE_HEX = "5f8370d42edb2f6a27cfcfe4960edb6efd331f6d1a18177b89186d6cf9cad344"
 REJECTED_NAMES = ("kascade-experimental-genesis", "KCADE_SIMNET_EXPERIMENTAL_GENESIS", "kcade-simnet experimental genesis")
@@ -49,6 +49,9 @@ EXEMPT_PREFIXES = (
     "scripts/genesis-guard/",
     "consensus/core/tests/fixtures/negative-genesis/",
 )
+# This test deliberately embeds the rejected hash to prove it is refused.
+# Exempt its exact path only; similarly named files must still be scanned.
+EXEMPT_FILES = {"consensus/core/tests/genesis_integrity.rs"}
 
 PACKAGING_PREFIXES = (".github/workflows/", "scripts/phase6-simnet/")
 
@@ -189,7 +192,7 @@ def run(root: Path) -> list[str]:
     files = tracked_files(root)
     findings = check_definitions(root) + check_operational(root, files)
     for rel in files:
-        if rel.startswith(EXEMPT_PREFIXES):
+        if rel in EXEMPT_FILES or rel.startswith(EXEMPT_PREFIXES):
             continue
         p = root / rel
         if not p.is_file() or p.stat().st_size > 50_000_000:
