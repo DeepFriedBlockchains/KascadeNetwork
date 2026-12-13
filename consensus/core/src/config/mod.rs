@@ -76,6 +76,10 @@ pub struct Config {
 
     pub block_template_cache_lifetime: Option<u64>,
 
+    /// P2P transaction-inventory relay batching interval in milliseconds.
+    /// `None` keeps the built-in default (500 ms) used by the p2p flows.
+    pub tx_relay_interval_ms: Option<u64>,
+
     #[cfg(feature = "devnet-prealloc")]
     pub initial_utxo_set: Arc<UtxoCollection>,
 
@@ -137,6 +141,7 @@ impl Config {
             externalip: None,
             p2p_listen_address: ContextualNetAddress::unspecified(),
             block_template_cache_lifetime: None,
+            tx_relay_interval_ms: None,
 
             #[cfg(feature = "devnet-prealloc")]
             initial_utxo_set: Default::default(),

@@ -56,6 +56,12 @@ impl ArgsBuilder {
         self
     }
 
+    /// Opt-in P2P transaction relay batching interval. Leaving it unset keeps the node default (500 ms).
+    pub fn tx_relay_interval_ms(mut self, tx_relay_interval_ms: u64) -> Self {
+        self.args.tx_relay_interval_ms = Some(tx_relay_interval_ms);
+        self
+    }
+
     pub fn utxoindex(mut self, utxoindex: bool) -> Self {
         self.args.utxoindex = utxoindex;
         self

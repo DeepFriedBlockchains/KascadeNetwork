@@ -10,6 +10,19 @@ const WAVE_INTERVAL: Duration = Duration::from_millis(400);
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(50);
 const EARLY_WAKE_GUARD: Duration = Duration::from_millis(2);
 const NODE_NAMES: [&str; 3] = ["miner", "submitter", "follower"];
+/// Opt-in override of the P2P transaction relay batching interval (ms) for
+/// throughput runs. Unset keeps the node default, so existing runs are unchanged.
+const TX_RELAY_INTERVAL_ENV: &str = "KASCADE_SIMNET_TX_RELAY_INTERVAL_MS";
+
+fn tx_relay_interval_override() -> Option<u64> {
+    let value = std::env::var(TX_RELAY_INTERVAL_ENV).ok()?;
+    let ms = value.trim().parse::<u64>().unwrap_or_else(|_| panic!("{TX_RELAY_INTERVAL_ENV} must be milliseconds, got `{value}`"));
+    assert!(
+        (kaspad_lib::args::MIN_TX_RELAY_INTERVAL_MS..=kaspad_lib::args::MAX_TX_RELAY_INTERVAL_MS).contains(&ms),
+        "{TX_RELAY_INTERVAL_ENV}={ms} is outside the accepted daemon range"
+    );
+    Some(ms)
+}
 
 struct Workload {
     blocks: usize,
@@ -243,7 +256,12 @@ async fn run_workload(workload: Workload) {
         serde_json::json!({"skip_proof_of_work": false, "shielded_coinbase": false, "blockrate": blockrate}).to_string(),
     )
     .unwrap();
-    let args = Args { utxoindex: true, ..native_simnet_args(&params) };
+    let tx_relay_interval_ms = tx_relay_interval_override();
+    println!(
+        "phase6_native_signed_throughput_config tx_relay_interval_ms={}",
+        tx_relay_interval_ms.map_or_else(|| "default".to_string(), |ms| ms.to_string())
+    );
+    let args = Args { utxoindex: true, tx_relay_interval_ms, ..native_simnet_args(&params) };
     let mut leader = loopback_daemon(args.clone());
     let mut submitter = loopback_daemon(args.clone());
     let mut follower = loopback_daemon(args);

@@ -13,6 +13,12 @@ use serde_with::{DisplayFromStr, serde_as};
 use std::{ffi::OsString, fs};
 use toml::from_str;
 
+/// Default P2P transaction relay batching interval (ms). Must match
+/// `kaspa_p2p_flows::flowcontext::transactions::DEFAULT_BROADCAST_INTERVAL`.
+pub const DEFAULT_TX_RELAY_INTERVAL_MS: u64 = 500;
+pub const MIN_TX_RELAY_INTERVAL_MS: u64 = 10;
+pub const MAX_TX_RELAY_INTERVAL_MS: u64 = 5000;
+
 #[cfg(feature = "devnet-prealloc")]
 use kaspa_addresses::Address;
 #[cfg(feature = "devnet-prealloc")]
@@ -83,6 +89,9 @@ pub struct Args {
     pub perf_metrics: bool,
     pub perf_metrics_interval_sec: u64,
     pub block_template_cache_lifetime: Option<u64>,
+    /// P2P transaction-inventory relay batching interval in milliseconds.
+    /// `None` keeps the built-in default (`DEFAULT_TX_RELAY_INTERVAL_MS`).
+    pub tx_relay_interval_ms: Option<u64>,
 
     #[cfg(feature = "devnet-prealloc")]
     pub num_prealloc_utxos: Option<u64>,
@@ -157,6 +166,7 @@ impl Default for Args {
             perf_metrics_interval_sec: 10,
             externalip: None,
             block_template_cache_lifetime: None,
+            tx_relay_interval_ms: None,
 
             #[cfg(feature = "devnet-prealloc")]
             num_prealloc_utxos: None,
@@ -196,6 +206,7 @@ impl Args {
         config.user_agent_comments.clone_from(&self.user_agent_comments);
         config.user_agent_rules.clone_from(&self.ua_rule);
         config.block_template_cache_lifetime = self.block_template_cache_lifetime;
+        config.tx_relay_interval_ms = self.tx_relay_interval_ms;
         config.p2p_listen_address = self.listen.unwrap_or(ContextualNetAddress::unspecified());
         config.externalip = self.externalip.map(|v| v.normalize(config.default_listen_p2p_port()));
         config.ram_scale = self.ram_scale;
@@ -474,6 +485,17 @@ Setting to 0 prevents the preallocation and sets the maximum to {}, leading to 0
                 .value_parser(clap::value_parser!(u64))
                 .help("Interval in seconds for performance metrics collection."),
         )
+        .arg(
+            Arg::new("tx-relay-interval-ms")
+                .long("tx-relay-interval-ms")
+                .env("KASPAD_TX_RELAY_INTERVAL_MS")
+                .value_name("MS")
+                .require_equals(true)
+                .value_parser(clap::value_parser!(u64).range(MIN_TX_RELAY_INTERVAL_MS..=MAX_TX_RELAY_INTERVAL_MS))
+                .help(format!(
+                    "Interval in milliseconds for batching transaction inventory relayed to peers ({MIN_TX_RELAY_INTERVAL_MS}..={MAX_TX_RELAY_INTERVAL_MS}, default: {DEFAULT_TX_RELAY_INTERVAL_MS}). Lower values propagate transactions faster at the cost of more, smaller inventory messages."
+                )),
+        )
         .arg(arg!(--"disable-upnp" "Disable upnp").env("KASPAD_DISABLE_UPNP"))
         .arg(arg!(--"nodnsseed" "Disable DNS seeding for peers").env("KASPAD_NODNSSEED"))
         .arg(arg!(--"nogrpc" "Disable gRPC server").env("KASPAD_NOGRPC"))
@@ -622,6 +644,7 @@ impl Args {
             perf_metrics_interval_sec: arg_match_unwrap_or::<u64>(&m, "perf-metrics-interval-sec", defaults.perf_metrics_interval_sec),
             // Note: currently used programmatically by benchmarks and not exposed to CLI users
             block_template_cache_lifetime: defaults.block_template_cache_lifetime,
+            tx_relay_interval_ms: m.get_one::<u64>("tx-relay-interval-ms").cloned().or(defaults.tx_relay_interval_ms),
             disable_upnp: arg_match_unwrap_or::<bool>(&m, "disable-upnp", defaults.disable_upnp),
             disable_dns_seeding: arg_match_unwrap_or::<bool>(&m, "nodnsseed", defaults.disable_dns_seeding),
             disable_grpc: arg_match_unwrap_or::<bool>(&m, "nogrpc", defaults.disable_grpc),
@@ -663,6 +686,7 @@ impl Args {
         }
 
         validate_ua_rules(&args.ua_rule)?;
+        validate_tx_relay_interval(args.tx_relay_interval_ms, args.simnet)?;
 
         Ok(args)
     }
@@ -678,6 +702,23 @@ fn arg_match_many_unwrap_or<T: Clone + Send + Sync + 'static>(m: &clap::ArgMatch
     match m.get_many::<T>(arg_id) {
         Some(val_ref) => val_ref.cloned().collect(),
         None => default,
+    }
+}
+
+/// Owner decision N-3: the relay batching override is an experimental Simnet-only tool.
+/// Every other network keeps the 500 ms production default.
+fn validate_tx_relay_interval(interval_ms: Option<u64>, simnet: bool) -> Result<(), clap::Error> {
+    // The command line is range-checked by clap; this also covers the configuration file.
+    match interval_ms {
+        Some(ms) if !(MIN_TX_RELAY_INTERVAL_MS..=MAX_TX_RELAY_INTERVAL_MS).contains(&ms) => Err(clap::Error::raw(
+            clap::error::ErrorKind::ValueValidation,
+            format!("invalid --tx-relay-interval-ms `{ms}`: expected {MIN_TX_RELAY_INTERVAL_MS}..={MAX_TX_RELAY_INTERVAL_MS}"),
+        )),
+        Some(_) if !simnet => Err(clap::Error::raw(
+            clap::error::ErrorKind::ArgumentConflict,
+            "--tx-relay-interval-ms is experimental and only allowed together with --simnet",
+        )),
+        _ => Ok(()),
     }
 }
 
@@ -699,6 +740,50 @@ mod tests {
         let args = Args::parse(["kaspad", r"--ua-rule=allow;regex:(^|/)kaspad:", r"--ua-rule=reject;ver:kaspad<1.1.1"]).unwrap();
 
         assert_eq!(args.ua_rule, vec![r"allow;regex:(^|/)kaspad:", r"reject;ver:kaspad<1.1.1"]);
+    }
+
+    #[test]
+    fn tx_relay_interval_defaults_to_none() {
+        let args = Args::parse(["kaspad"]).unwrap();
+
+        assert_eq!(args.tx_relay_interval_ms, None);
+    }
+
+    #[test]
+    fn parses_tx_relay_interval() {
+        let args = Args::parse(["kaspad", "--simnet", "--tx-relay-interval-ms=50"]).unwrap();
+
+        assert_eq!(args.tx_relay_interval_ms, Some(50));
+    }
+
+    #[test]
+    fn rejects_out_of_range_tx_relay_interval() {
+        assert!(Args::parse(["kaspad", "--simnet", "--tx-relay-interval-ms=9"]).is_err());
+        assert!(Args::parse(["kaspad", "--simnet", "--tx-relay-interval-ms=5001"]).is_err());
+        assert!(Args::parse(["kaspad", "--simnet", "--tx-relay-interval-ms=0"]).is_err());
+    }
+
+    #[test]
+    fn rejects_tx_relay_interval_outside_simnet() {
+        assert!(Args::parse(["kaspad", "--tx-relay-interval-ms=50"]).is_err());
+        assert!(Args::parse(["kaspad", "--testnet", "--tx-relay-interval-ms=50"]).is_err());
+        assert!(Args::parse(["kaspad", "--devnet", "--tx-relay-interval-ms=50"]).is_err());
+        assert!(Args::parse(["kaspad", "--testnet", "--tx-relay-interval-ms=500"]).is_err());
+    }
+
+    #[test]
+    fn tx_relay_interval_default_allowed_on_every_network() {
+        for net in ["--testnet", "--devnet", "--simnet"] {
+            assert_eq!(Args::parse(["kaspad", net]).unwrap().tx_relay_interval_ms, None);
+        }
+    }
+
+    #[test]
+    fn tx_relay_interval_default_matches_p2p_default() {
+        assert_eq!(
+            std::time::Duration::from_millis(super::DEFAULT_TX_RELAY_INTERVAL_MS),
+            kaspa_p2p_flows::flowcontext::transactions::DEFAULT_BROADCAST_INTERVAL
+        );
     }
 
     #[test]

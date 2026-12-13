@@ -1,7 +1,7 @@
 use crate::flowcontext::{
     orphans::{OrphanBlocksPool, OrphanOutput},
     process_queue::ProcessQueue,
-    transactions::TransactionsSpread,
+    transactions::{DEFAULT_BROADCAST_INTERVAL, TransactionsSpread},
 };
 use crate::user_agent_rule::{UserAgentRuleRejectReason, UserAgentRuleSet};
 use crate::{v7, v8, v10};
@@ -375,6 +375,14 @@ impl FlowContext {
         let bps = config.bps() as usize;
         let orphan_resolution_range = BASELINE_ORPHAN_RESOLUTION_RANGE + (bps as f64).log2().ceil() as u32;
         let user_agent_rules = UserAgentRuleSet::parse_lossy(&config.user_agent_rules);
+        // Absent configuration keeps the production relay batching interval unchanged.
+        // Owner decision N-3: overrides apply on Simnet only; any other network keeps the default
+        // even if a caller bypasses kaspad argument validation.
+        let tx_relay_interval = config
+            .tx_relay_interval_ms
+            .filter(|_| config.net.network_type == kaspa_consensus_core::network::NetworkType::Simnet)
+            .map(Duration::from_millis)
+            .unwrap_or(DEFAULT_BROADCAST_INTERVAL);
 
         // The maximum amount of orphans allowed in the orphans pool. This number is an approximation
         // of how many orphans there can possibly be on average bounded by an upper bound.
@@ -385,7 +393,10 @@ impl FlowContext {
                 consensus_manager,
                 orphans_pool: AsyncRwLock::new(OrphanBlocksPool::new(max_orphans)),
                 shared_block_requests: Arc::new(Mutex::new(HashMap::new())),
-                transactions_spread: Arc::new(AsyncRwLock::new(TransactionsSpread::new(hub.clone()))),
+                transactions_spread: Arc::new(AsyncRwLock::new(TransactionsSpread::with_broadcast_interval(
+                    hub.clone(),
+                    tx_relay_interval,
+                ))),
                 shared_transaction_requests: Arc::new(Mutex::new(HashMap::new())),
                 is_ibd_running: Default::default(),
                 ibd_metadata: Default::default(),
