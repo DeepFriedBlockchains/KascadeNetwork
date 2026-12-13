@@ -25,8 +25,11 @@ base64, the P2P tag prefix, its merkle root and the Duet feature and constant na
 The Rust test recomputes the hashes from the full header and payload and deliberately
 supplies the rejected genesis, which must be refused.
 
-Negative fixtures live only in `consensus/core/tests/fixtures/negative-genesis/`. That
-directory and this one are the only places the rejected bytes may appear.
+Negative fixtures live only in `consensus/core/tests/fixtures/negative-genesis/`.
+The exact `consensus/core/tests/genesis_integrity.rs` test file also embeds the rejected
+hash to prove rejection. Those paths and this guard directory are the only scan
+exemptions; similarly named files remain subject to the guard. The rejected Duet
+branch remains remote and quarantined pending owner-approved cleanup.
 
 Not covered: the P2P handshake still compares only the network name, so a node built with
 `kascade-network-identity` but without `kascade-simnet-genesis` presents the same
