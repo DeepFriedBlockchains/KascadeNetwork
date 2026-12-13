@@ -51,12 +51,3 @@ jobs:
           done
           cat "$RUNNER_TEMP/simnet-node.log"
           exit 1
-      - uses: actions/upload-artifact@v4
-        with:
-          name: kascade-native-simnet-linux
-          if-no-files-found: error
-          path: |
-            ${{ runner.temp }}/kascade-simnet.tar.gz
-            ${{ runner.temp }}/kascade-simnet.tar.gz.sha256
-            ${{ runner.temp }}/simnet-profile.json
-            ${{ runner.temp }}/simnet-node.log
