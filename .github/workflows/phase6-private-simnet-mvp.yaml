@@ -7,8 +7,10 @@ name: Private Simnet MVP acceptance
 #
 # This repository is PUBLIC. No package, key file or raw evidence is uploaded as an Actions artifact
 # (any signed-in GitHub user can download artifacts of a public repository). Evidence stays on the
-# runner. The Linux package reaches the dependent jobs through the Actions cache, which outside users
-# cannot download; it is never saved from the default branch, whose caches pull requests can read.
+# runner. Each Linux job that needs the package builds and packages it on its own runner, so no package
+# crosses jobs and nothing private is stored in the Actions cache, which is not private storage. The
+# shared Rust cache holds only compiled third-party dependencies (Swatinem/rust-cache never caches the
+# workspace crates). The log shows each package's SHA-256 beside the one the linux job tested.
 
 on:
   pull_request:
@@ -34,6 +36,8 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || github.head_ref == 'claude/project-thread-n1wnsu'
     runs-on: ubuntu-latest
     timeout-minutes: 180
+    outputs:
+      package_sha256: ${{ steps.pkg.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -41,11 +45,14 @@ jobs:
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: phase6-private-simnet-mvp-linux
       - name: Build node, miner and test wallet
         run: cargo build --locked --release -p kaspad -p kaspa-miner -p rothschild --bin kaspad --bin zkas-miner --bin kcade-simnet-testwallet --features "$FEATURES"
       - name: Test wallet unit tests
         run: cargo test --locked --release -p rothschild --bin kcade-simnet-testwallet --features kaspa-addresses/kascade-address-identity
       - name: Package twice and compare
+        id: pkg
         run: |
           out="$RUNNER_TEMP/dist"
           python3 scripts/phase6-simnet/package_mvp.py target/release "$out/kascade-private-simnet-mvp-linux-x64.tar.gz"
@@ -53,14 +60,7 @@ jobs:
           cmp "$out/kascade-private-simnet-mvp-linux-x64.tar.gz" "$out/compare.tar.gz"
           rm "$out"/compare.tar.gz*
           cd "$out" && sha256sum -c kascade-private-simnet-mvp-linux-x64.tar.gz.sha256
-      - name: Stage the package for the dependent jobs
-        run: mkdir -p mvp-handoff && cp "$RUNNER_TEMP"/dist/kascade-private-simnet-mvp-linux-x64.tar.gz* mvp-handoff/
-      - name: Hand the package to the dependent jobs (Actions cache, not a public artifact)
-        if: github.ref_name != github.event.repository.default_branch
-        uses: actions/cache/save@v4
-        with:
-          path: mvp-handoff
-          key: kascade-private-simnet-mvp-linux-x64-${{ github.run_id }}
+          echo "sha256=$(cut -d' ' -f1 kascade-private-simnet-mvp-linux-x64.tar.gz.sha256)" >> "$GITHUB_OUTPUT"
       - name: Three-node acceptance
         run: |
           mkdir -p "$RUNNER_TEMP/run" && cd "$RUNNER_TEMP/run"
@@ -73,13 +73,21 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
-      - uses: actions/cache/restore@v4
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: arduino/setup-protoc@v3
         with:
-          path: mvp-handoff
-          key: kascade-private-simnet-mvp-linux-x64-${{ github.run_id }}
-          fail-on-cache-miss: true
-      - name: Place the package
-        run: mv mvp-handoff dist
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: phase6-private-simnet-mvp-linux
+          save-if: false
+      - name: Build and package on this runner (nothing private crosses jobs)
+        run: |
+          cargo build --locked --release -p kaspad -p kaspa-miner -p rothschild --bin kaspad --bin zkas-miner --bin kcade-simnet-testwallet --features "$FEATURES"
+          python3 scripts/phase6-simnet/package_mvp.py target/release dist/kascade-private-simnet-mvp-linux-x64.tar.gz
+          echo "package sha256 on this runner: $(cut -d' ' -f1 dist/kascade-private-simnet-mvp-linux-x64.tar.gz.sha256)"
+          echo "package sha256 the linux job tested: ${{ needs.linux.outputs.package_sha256 }}"
       - name: Acceptance with packet loss and delay on P2P links
         run: |
           sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" || true
@@ -101,13 +109,21 @@ jobs:
       matrix:
         schedule: ["1:40,3:25,1:25", "3:40,1:25,3:25", "2:60"]
     steps:
-      - uses: actions/cache/restore@v4
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: arduino/setup-protoc@v3
         with:
-          path: mvp-handoff
-          key: kascade-private-simnet-mvp-linux-x64-${{ github.run_id }}
-          fail-on-cache-miss: true
-      - name: Place the package
-        run: mv mvp-handoff dist
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: phase6-private-simnet-mvp-linux
+          save-if: false
+      - name: Build and package on this runner (nothing private crosses jobs)
+        run: |
+          cargo build --locked --release -p kaspad -p kaspa-miner -p rothschild --bin kaspad --bin zkas-miner --bin kcade-simnet-testwallet --features "$FEATURES"
+          python3 scripts/phase6-simnet/package_mvp.py target/release dist/kascade-private-simnet-mvp-linux-x64.tar.gz
+          echo "package sha256 on this runner: $(cut -d' ' -f1 dist/kascade-private-simnet-mvp-linux-x64.tar.gz.sha256)"
+          echo "package sha256 the linux job tested: ${{ needs.linux.outputs.package_sha256 }}"
       - name: Calibrate
         run: |
           (cd dist && sha256sum -c kascade-private-simnet-mvp-linux-x64.tar.gz.sha256)
