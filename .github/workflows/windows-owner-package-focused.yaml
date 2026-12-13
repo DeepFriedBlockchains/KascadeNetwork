@@ -1,0 +1,47 @@
+name: Windows owner package focused validation
+
+on:
+  push:
+    branches:
+      - codex/windows-package-focused-20261212
+    paths:
+      - .github/workflows/windows-owner-package-focused.yaml
+      - .github/workflows/ci.yaml
+      - scripts/phase6-simnet/**
+
+permissions:
+  contents: read
+
+env:
+  FEATURES: kaspa-addresses/kascade-address-identity,kaspa-consensus-core/kascade-simnet-genesis,kaspad/kascade-network-identity
+
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: arduino/setup-protoc@v3
+      - uses: Swatinem/rust-cache@v2
+      - name: Build native binaries
+        shell: bash
+        run: cargo build --locked --release -p kaspad -p kaspa-miner -p rothschild --bin kaspad --bin zkas-miner --bin kcade-simnet-testwallet --features "$FEATURES"
+      - name: Assemble owner package without publishing it
+        shell: bash
+        run: |
+          python scripts/phase6-simnet/package_mvp.py target/release "$RUNNER_TEMP/mvp/kascade-private-simnet-mvp-windows-x64.zip"
+          python scripts/phase6-simnet/package_owner_rc.py "$RUNNER_TEMP/mvp/kascade-private-simnet-mvp-windows-x64.zip" "$RUNNER_TEMP/dist/kascade-simnet-devtest-rc1-windows-x64.zip" rc1 "focused private package validation"
+      - name: Verify archive digest and launcher profile
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'dist/kascade-simnet-devtest-rc1-windows-x64.zip'
+          $expected = (Get-Content "$zip.sha256" -Raw).Split(' ')[0]
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw 'archive digest mismatch' }
+          $run = Join-Path $env:RUNNER_TEMP 'run'
+          Expand-Archive $zip -DestinationPath $run
+          Push-Location (Join-Path $run 'kascade-simnet-devtest')
+          try {
+            & .\kascade.cmd verify
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally { Pop-Location }

@@ -2,6 +2,8 @@ name: Tests
 
 on:
   push:
+    branches-ignore:
+      - codex/windows-package-focused-20261212
   pull_request:
   workflow_dispatch:
 
