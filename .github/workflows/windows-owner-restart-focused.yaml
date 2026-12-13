@@ -42,12 +42,26 @@ jobs:
           try {
             $wallet = Join-Path (Get-Location) 'bin/kcade-simnet-testwallet.exe'
             function Invoke-Launcher([string[]]$CommandArgs) {
-              $lines = & .\kascade.cmd @CommandArgs 2>&1
-              $exit = $LASTEXITCODE
-              if ($exit -ne 0) { throw "launcher command failed: $($CommandArgs[0])" }
-              if (($lines | Out-String) -match 'did not stop cleanly|identity file is stale') {
-                throw "launcher reported an unclean or stale-identity stop"
+              $name = $CommandArgs[0]
+              Write-Host "launcher_begin name=$name"
+              $stdout = Join-Path $env:RUNNER_TEMP "kascade-launcher-$name.stdout.txt"
+              $stderr = Join-Path $env:RUNNER_TEMP "kascade-launcher-$name.stderr.txt"
+              $arguments = @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass',
+                '-File', (Join-Path (Get-Location) 'kascade.ps1')) + $CommandArgs
+              $process = Start-Process -FilePath 'powershell.exe' -ArgumentList $arguments
+                -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+                -WindowStyle Hidden -PassThru
+              if (-not $process.WaitForExit(240000)) {
+                $process.Kill()
+                throw "launcher timed out after 240 s: $name"
               }
+              $lines = @(Get-Content $stdout -ErrorAction SilentlyContinue) +
+                @(Get-Content $stderr -ErrorAction SilentlyContinue)
+              if ($process.ExitCode -ne 0) { throw "launcher command failed: $name (exit $($process.ExitCode))" }
+              if (($lines | Out-String) -match 'did not stop cleanly|identity file is stale') {
+                throw "launcher reported an unclean or stale-identity stop: $name"
+              }
+              Write-Host "launcher_end name=$name"
             }
             function Get-NodeInfo([int]$Port) {
               $json = & $wallet info --rpc "127.0.0.1:$Port" 2>$null
