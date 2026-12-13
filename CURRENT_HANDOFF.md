@@ -1,5 +1,14 @@
 # KASCADE public development handoff
 
+## December 10 throughput qualification (PR #179, draft, do not merge or announce)
+
+- Branch `claude/project-thread-jd25uq`, based on #172 (`feat/phase6-configurable-tx-relay-interval-20261210`). Commits: `cde0f71` (1,000/1,500 results, in-flight override), then the 1,750/2,000 workloads and in-window CPU/RSS sampler. Harness-only; no node or consensus change.
+- **Release-build performance evidence (local, 4 vCPU, single host):** included TPS 989.5 (1,000 nominal), 1,483.5 (1,500), 1,492.3 (1,750), 1,498.9 (2,000). Saturates at the ~1,520 TPS compute-mass ceiling for 1-in/1-out spends at 5 BPS. Zero rejections, three-node convergence asserted, 2.2–2.7 cores, RSS < 1.05 GiB. The closed-loop submitter reached only 1,561 / 1,634 TPS offered at the 1,750 / 2,000 points. Details: `docs/development/PHASE6_TPS_QUALIFICATION_2026-12-10.md`, `docs/development/PHASE6_TX_RELAY_INTERVAL_2026-12-10.md`.
+- **Debug-build (CI profile) runs are correctness validation only:** debug RPC admission caps near 450–500 TPS.
+- 100 ms vs 500 ms relay at 1,500 (release): inclusion p50 309 vs 667 ms. Relay bandwidth cost not yet isolated per message.
+- Raw logs (gzip), `time -v` and host dumps are kept in the project file store (`results/tps-1000-1500-20261210/`, `results/tps-1500-2000-release-20261210/`). Hashes are in `docs/development/evidence/`.
+- Next: 3x repeats, 30–60 s offers, open-loop/multi-submitter offer, release-build CI step, three-host run.
+
 Updated December 3, 2026.
 
 ## December 3 combined Simnet qualification
