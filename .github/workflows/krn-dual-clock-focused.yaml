@@ -1,0 +1,29 @@
+name: KRN dual-clock focused validation
+
+on:
+  push:
+    branches:
+      - codex/krn-dual-clock-test-correction-20261212
+    paths:
+      - consensus/src/processes/krn.rs
+      - tools/krn-model/**
+      - .github/workflows/krn-dual-clock-focused.yaml
+
+permissions:
+  contents: read
+
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: arduino/setup-protoc@v3
+      - uses: Swatinem/rust-cache@v2
+      - name: KRN model tests
+        run: cargo test --locked -p kaspa-consensus --lib krn
+      - name: Independent differential model
+        run: |
+          rustc --edition 2024 -O tools/krn-model/driver.rs -o "$RUNNER_TEMP/krn-driver"
+          python3 -I tools/krn-model/krn_diff.py "$RUNNER_TEMP/krn-driver"

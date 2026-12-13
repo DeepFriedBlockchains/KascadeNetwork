@@ -2,6 +2,8 @@ name: Tests
 
 on:
   push:
+    branches-ignore:
+      - codex/krn-dual-clock-test-correction-20261212
   pull_request:
   workflow_dispatch:
 
