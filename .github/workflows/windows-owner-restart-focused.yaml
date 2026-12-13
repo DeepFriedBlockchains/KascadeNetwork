@@ -1,0 +1,94 @@
+name: Windows owner restart focused validation
+# Disposable loopback-only validation. No package, keys, logs, or raw evidence upload.
+
+on:
+  push:
+    branches:
+      - codex/windows-restart-focused-20261213
+    paths:
+      - .github/workflows/windows-owner-restart-focused.yaml
+
+permissions:
+  contents: read
+
+env:
+  FEATURES: kaspa-addresses/kascade-address-identity,kaspa-consensus-core/kascade-simnet-genesis,kaspad/kascade-network-identity
+
+jobs:
+  restart:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: arduino/setup-protoc@v3
+      - uses: Swatinem/rust-cache@v2
+      - name: Build qualified native binaries
+        shell: bash
+        run: cargo build --locked --release -p kaspad -p kaspa-miner -p rothschild --bin kaspad --bin kascade-miner --bin kcade-simnet-testwallet --features "$FEATURES"
+      - name: Assemble guarded owner package
+        shell: bash
+        run: |
+          python scripts/phase6-simnet/package_mvp.py target/release "$RUNNER_TEMP/mvp/kascade-private-simnet-mvp-windows-x64.zip"
+          python scripts/phase6-simnet/package_owner_rc.py "$RUNNER_TEMP/mvp/kascade-private-simnet-mvp-windows-x64.zip" "$RUNNER_TEMP/dist/kascade-simnet-devtest-rc1-windows-x64.zip" rc1 "focused restart validation"
+      - name: Short duplicate-miner and three-node restart check
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Join-Path $env:RUNNER_TEMP 'dist/kascade-simnet-devtest-rc1-windows-x64.zip'
+          $run = Join-Path $env:RUNNER_TEMP 'restart'
+          Expand-Archive $zip -DestinationPath $run
+          Push-Location (Join-Path $run 'kascade-simnet-devtest')
+          try {
+            $wallet = Join-Path (Get-Location) 'bin/kcade-simnet-testwallet.exe'
+            function Invoke-Launcher([string[]]$CommandArgs) {
+              $lines = & .\kascade.cmd @CommandArgs 2>&1
+              $exit = $LASTEXITCODE
+              if ($exit -ne 0) { throw "launcher command failed: $($CommandArgs[0])" }
+              if (($lines | Out-String) -match 'did not stop cleanly|identity file is stale') {
+                throw "launcher reported an unclean or stale-identity stop"
+              }
+            }
+            function Get-NodeInfo([int]$Port) {
+              $json = & $wallet info --rpc "127.0.0.1:$Port" 2>$null
+              if ($LASTEXITCODE -ne 0) { return $null }
+              return ($json | ConvertFrom-Json)
+            }
+            Invoke-Launcher @('verify')
+            Invoke-Launcher @('start', '-Force', '-Threads', '1')
+            Start-Sleep -Seconds 15
+            $first = Get-NodeInfo 19110
+            if ($null -eq $first) { throw 'seed RPC unavailable after start' }
+            if (@(Get-Process -Name 'kascade-miner' -ErrorAction SilentlyContinue).Count -ne 1) {
+              throw 'expected exactly one running miner'
+            }
+            Invoke-Launcher @('start', '-Force', '-Threads', '1')
+            if (@(Get-Process -Name 'kascade-miner' -ErrorAction SilentlyContinue).Count -ne 1) {
+              throw 'duplicate miner started'
+            }
+            Invoke-Launcher @('restart', '-Force', '-NoMiner')
+            if (@(Get-Process -Name 'kascade-miner' -ErrorAction SilentlyContinue).Count -ne 0) {
+              throw 'miner survived no-miner restart'
+            }
+            $deadline = (Get-Date).AddSeconds(180)
+            $agreed = $false
+            while ((Get-Date) -lt $deadline) {
+              $a = Get-NodeInfo 19110
+              $b = Get-NodeInfo 19210
+              $c = Get-NodeInfo 19310
+              if ($null -ne $a -and $null -ne $b -and $null -ne $c -and
+                  $a.sink -eq $b.sink -and $a.sink -eq $c.sink -and
+                  [long]$a.virtual_daa_score -eq [long]$b.virtual_daa_score -and
+                  [long]$a.virtual_daa_score -eq [long]$c.virtual_daa_score -and
+                  [long]$a.virtual_daa_score -ge [long]$first.virtual_daa_score) {
+                $agreed = $true
+                break
+              }
+              Start-Sleep -Seconds 2
+            }
+            if (-not $agreed) { throw 'three nodes did not converge after restart' }
+            Write-Host 'restart_convergence_passed nodes=3 duplicate_miner=0'
+          } finally {
+            try { Invoke-Launcher @('stop', '-Hard') } catch { Write-Host 'cleanup_failed' }
+            Pop-Location
+          }
