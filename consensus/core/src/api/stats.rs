@@ -34,6 +34,10 @@ impl Deserializer for BlockCount {
     }
 }
 
+/// A coherent snapshot of the virtual state. Every field is copied from the same
+/// last-known-good virtual state load, so callers that need the sink and DAA score
+/// together must read both from one `VirtualStateStats` value rather than issuing
+/// separate consensus calls that can straddle a virtual-state commit.
 #[derive(Clone, Default)]
 pub struct VirtualStateStats {
     /// Number of direct parents of virtual
@@ -41,6 +45,8 @@ pub struct VirtualStateStats {
     pub daa_score: u64,
     pub bits: u32,
     pub past_median_time: u64,
+    /// Selected parent of virtual (the sink) in the same snapshot as `daa_score`
+    pub sink: kaspa_hashes::Hash,
 }
 
 pub struct ConsensusStats {

@@ -1348,8 +1348,12 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
         _: GetBlockDagInfoRequest,
     ) -> RpcResult<GetBlockDagInfoResponse> {
         let session = self.consensus_manager.consensus().unguarded_session();
-        let (consensus_stats, tips, pruning_point, sink) =
-            join!(session.async_get_stats(), session.async_get_tips(), session.async_pruning_point(), session.async_get_sink());
+        let (consensus_stats, tips, pruning_point) =
+            join!(session.async_get_stats(), session.async_get_tips(), session.async_pruning_point());
+        // Take the sink from the same virtual-state snapshot as the DAA score. Separate
+        // get_stats/get_sink reads can straddle a virtual commit and pair a new sink
+        // with the previous DAA score.
+        let sink = consensus_stats.virtual_stats.sink;
         Ok(GetBlockDagInfoResponse::new(
             self.config.net,
             consensus_stats.block_counts.block_count,

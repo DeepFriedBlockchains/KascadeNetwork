@@ -18,6 +18,18 @@ sha256sum -c SHA256SUMS
 
 The package normalizes archive ordering, timestamp and ownership. Running packaging twice with identical binaries, tracked assets and toolchain metadata produces the same archive. Compare binary digests separately when qualifying independent builds. The package includes the node, miner, native JSON profile, launcher, license and selected build provenance.
 
+## Opt-in native 5 BPS archive
+
+The standard archive keeps the inherited native 10 BPS Simnet profile. To prepare a distinct 5 BPS fixture from the same pinned checkout and binaries, run:
+
+```sh
+bash scripts/phase6-simnet/package.sh target/release ./dist/kascade-simnet-five-bps.tar.gz --five-bps
+```
+
+The Rust example serializes the entire `BlockrateParams::new::<5>()` value with native proof of work enabled and transparent coinbase. Packaging checks that the archived daemon reports `target_time_per_block_ms` as 200. Archive and per-file digests cover the generated profile.
+
+Extract this archive into its own directory and use fresh data directories on all hosts. Verify and record the same archive checksum and 200 ms effective profile on each node before starting. Keep the two Simnet profiles on separate lab segments or rehearsal windows because they inherit the same network identity and genesis. Report observed accepted native block rates separately from the configured interval. This variant is a fixture for qualification and does not establish physical 5 BPS performance on its own.
+
 ## Loopback and physical rehearsal
 
 Run each node in a dedicated foreground service on a sandbox host. Retain each data directory through clean shutdowns.
