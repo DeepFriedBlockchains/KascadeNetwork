@@ -47,10 +47,16 @@ jobs:
               $stdout = Join-Path $env:RUNNER_TEMP "kascade-launcher-$name.stdout.txt"
               $stderr = Join-Path $env:RUNNER_TEMP "kascade-launcher-$name.stderr.txt"
               $arguments = @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass',
-                '-File', (Join-Path (Get-Location) 'kascade.ps1')) + $CommandArgs
-              $process = Start-Process -FilePath 'powershell.exe' -ArgumentList $arguments
-                -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-                -WindowStyle Hidden -PassThru
+                '-File', ('"' + (Join-Path (Get-Location) 'kascade.ps1') + '"')) + $CommandArgs
+              $start = @{
+                FilePath = 'powershell.exe'
+                ArgumentList = $arguments
+                RedirectStandardOutput = $stdout
+                RedirectStandardError = $stderr
+                WindowStyle = 'Hidden'
+                PassThru = $true
+              }
+              $process = Start-Process @start
               if (-not $process.WaitForExit(240000)) {
                 $process.Kill()
                 throw "launcher timed out after 240 s: $name"
