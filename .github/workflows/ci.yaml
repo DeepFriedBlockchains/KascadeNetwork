@@ -193,12 +193,6 @@ jobs:
           set -o pipefail
           cargo nextest run -p kaspa-consensus --lib --features phase6-staging-preview --success-output immediate -E 'test(=pipeline::virtual_processor::import_proof_readiness::tests::authority_integration_nonzero_publication_recovers_after_process_exit)' 2>&1 | tee nonzero-pruning-process-exit.log
 
-      - name: Preserve nonzero pruning process exit evidence
-        if: always() && (github.head_ref == 'test/phase6-nonzero-guarded-publication-exit-20261123' || github.ref_name == 'test/phase6-nonzero-guarded-publication-exit-20261123' || github.head_ref == 'test/phase6-publication-retry-after-lost-ack-20261123' || github.ref_name == 'test/phase6-publication-retry-after-lost-ack-20261123')
-        uses: actions/upload-artifact@v4
-        with:
-          name: nonzero-pruning-process-exit
-          path: nonzero-pruning-process-exit.log
 
       - name: Verify durable staging cleanup and restart recovery
         if: >-
@@ -291,12 +285,6 @@ jobs:
           cargo build --locked -p kaspad
           cargo nextest run --locked -p kaspa-testing-integration --test phase6_loopback_cli_runbook --run-ignored all --test-threads=1 --success-output immediate -E 'test(=phase6_loopback_rejects_cross_network_handshakes_in_both_directions)' 2>&1 | tee "$KASCADE_CLI_LOGS/driver.log"
 
-      - name: Save bilateral daemon network isolation evidence
-        if: always() && (github.head_ref == 'validation/phase6-unified-consensus-network-20261202' || github.ref_name == 'validation/phase6-unified-consensus-network-20261202' || github.head_ref == 'test/phase6-unified-network-links-20261202' || github.ref_name == 'test/phase6-unified-network-links-20261202' || github.head_ref == 'test/phase6-unified-operational-gates-20261203' || github.ref_name == 'test/phase6-unified-operational-gates-20261203' || github.head_ref == 'fix/phase6-routed-hub-readiness-20261203' || github.ref_name == 'fix/phase6-routed-hub-readiness-20261203' || github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204' || github.head_ref == 'validation/phase6-unified-five-bps-hard-exit-20261205' || github.ref_name == 'validation/phase6-unified-five-bps-hard-exit-20261205')
-        uses: actions/upload-artifact@v4
-        with:
-          name: phase6-cross-network-handshake
-          path: ${{ runner.temp }}/phase6-cross-network/*.log
 
       - name: Verify native catch-up with the bootstrap offline
         if: github.head_ref == 'test/phase6-unified-network-links-20261202' || github.ref_name == 'test/phase6-unified-network-links-20261202' || github.head_ref == 'test/phase6-unified-operational-gates-20261203' || github.ref_name == 'test/phase6-unified-operational-gates-20261203' || github.head_ref == 'fix/phase6-routed-hub-readiness-20261203' || github.ref_name == 'fix/phase6-routed-hub-readiness-20261203' || github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204' || github.head_ref == 'validation/phase6-unified-five-bps-hard-exit-20261205' || github.ref_name == 'validation/phase6-unified-five-bps-hard-exit-20261205'
@@ -330,12 +318,6 @@ jobs:
           BASH
           grep -Fx 'running 1 test' "$evidence/driver.log"
 
-      - name: Save bootstrap-offline native recovery evidence
-        if: always() && (github.head_ref == 'test/phase6-unified-network-links-20261202' || github.ref_name == 'test/phase6-unified-network-links-20261202' || github.head_ref == 'test/phase6-unified-operational-gates-20261203' || github.ref_name == 'test/phase6-unified-operational-gates-20261203' || github.head_ref == 'fix/phase6-routed-hub-readiness-20261203' || github.ref_name == 'fix/phase6-routed-hub-readiness-20261203' || github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204' || github.head_ref == 'validation/phase6-unified-five-bps-hard-exit-20261205' || github.ref_name == 'validation/phase6-unified-five-bps-hard-exit-20261205')
-        uses: actions/upload-artifact@v4
-        with:
-          name: phase6-private-peer-discovery
-          path: ${{ runner.temp }}/phase6-private-peer-discovery/*.log
 
       - name: Verify native blocks converge over three isolated namespace links
         if: github.head_ref == 'test/phase6-unified-network-links-20261202' || github.ref_name == 'test/phase6-unified-network-links-20261202' || github.head_ref == 'test/phase6-unified-operational-gates-20261203' || github.ref_name == 'test/phase6-unified-operational-gates-20261203' || github.head_ref == 'fix/phase6-routed-hub-readiness-20261203' || github.ref_name == 'fix/phase6-routed-hub-readiness-20261203' || github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204' || github.head_ref == 'validation/phase6-unified-five-bps-hard-exit-20261205' || github.ref_name == 'validation/phase6-unified-five-bps-hard-exit-20261205' || github.head_ref == 'fix/phase6-coherent-dag-info-snapshot-20261210' || github.ref_name == 'fix/phase6-coherent-dag-info-snapshot-20261210'
@@ -353,14 +335,6 @@ jobs:
             "$(cat "$evidence/test-binary")" "$evidence" "$(id -u)" "$(id -g)" 2>&1 | tee "$evidence/driver.log"
           grep -Fx 'running 1 test' "$evidence/driver.log"
 
-      - name: Save isolated namespace link evidence
-        if: always() && (github.head_ref == 'test/phase6-unified-network-links-20261202' || github.ref_name == 'test/phase6-unified-network-links-20261202' || github.head_ref == 'test/phase6-unified-operational-gates-20261203' || github.ref_name == 'test/phase6-unified-operational-gates-20261203' || github.head_ref == 'fix/phase6-routed-hub-readiness-20261203' || github.ref_name == 'fix/phase6-routed-hub-readiness-20261203' || github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204' || github.head_ref == 'validation/phase6-unified-five-bps-hard-exit-20261205' || github.ref_name == 'validation/phase6-unified-five-bps-hard-exit-20261205' || github.head_ref == 'fix/phase6-coherent-dag-info-snapshot-20261210' || github.ref_name == 'fix/phase6-coherent-dag-info-snapshot-20261210')
-        uses: actions/upload-artifact@v4
-        with:
-          name: phase6-routed-peer-links
-          path: |
-            ${{ runner.temp }}/phase6-routed-peer-links/*.log
-            ${{ runner.temp }}/phase6-routed-peer-links/native-params.json
 
       - name: Verify native catch-up after isolated peer link loss
         if: github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204' || github.head_ref == 'validation/phase6-unified-five-bps-hard-exit-20261205' || github.ref_name == 'validation/phase6-unified-five-bps-hard-exit-20261205'
@@ -376,14 +350,6 @@ jobs:
             "$binary" "$evidence" "$(id -u)" "$(id -g)" impairment 2>&1 | tee "$evidence/driver.log"
           grep -Fx 'running 1 test' "$evidence/driver.log"
 
-      - name: Save isolated peer link loss and recovery evidence
-        if: always() && (github.head_ref == 'test/phase6-unified-impaired-link-20261203' || github.ref_name == 'test/phase6-unified-impaired-link-20261203' || github.head_ref == 'validation/phase6-unified-operational-impaired-20261203' || github.ref_name == 'validation/phase6-unified-operational-impaired-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204' || github.head_ref == 'validation/phase6-unified-five-bps-hard-exit-20261205' || github.ref_name == 'validation/phase6-unified-five-bps-hard-exit-20261205')
-        uses: actions/upload-artifact@v4
-        with:
-          name: phase6-impaired-peer-link
-          path: |
-            ${{ runner.temp }}/phase6-impaired-peer-link/*.log
-            ${{ runner.temp }}/phase6-impaired-peer-link/native-params.json
 
       - name: Verify native catch-up under constrained peer egress
         if: github.head_ref == 'test/phase6-constrained-peer-recovery-20261203' || github.ref_name == 'test/phase6-constrained-peer-recovery-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204' || github.head_ref == 'validation/phase6-unified-five-bps-hard-exit-20261205' || github.ref_name == 'validation/phase6-unified-five-bps-hard-exit-20261205'
@@ -401,14 +367,6 @@ jobs:
             "$(cat "$evidence/test-binary")" "$evidence" "$(id -u)" "$(id -g)" constrained-recovery 2>&1 | tee "$evidence/driver.log"
           grep -Fx 'running 1 test' "$evidence/driver.log"
 
-      - name: Save constrained peer egress and recovery evidence
-        if: always() && (github.head_ref == 'test/phase6-constrained-peer-recovery-20261203' || github.ref_name == 'test/phase6-constrained-peer-recovery-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204' || github.head_ref == 'validation/phase6-unified-five-bps-hard-exit-20261205' || github.ref_name == 'validation/phase6-unified-five-bps-hard-exit-20261205')
-        uses: actions/upload-artifact@v4
-        with:
-          name: phase6-constrained-peer-recovery
-          path: |
-            ${{ runner.temp }}/phase6-constrained-peer-recovery/*.log
-            ${{ runner.temp }}/phase6-constrained-peer-recovery/native-params.json
 
       - name: Exercise native relay recovery after SIGKILL
         if: github.head_ref == 'validation/phase6-unified-hard-exit-recovery-20261205' || github.ref_name == 'validation/phase6-unified-hard-exit-recovery-20261205' || github.head_ref == 'validation/phase6-unified-five-bps-hard-exit-20261205' || github.ref_name == 'validation/phase6-unified-five-bps-hard-exit-20261205'
@@ -458,13 +416,6 @@ jobs:
           PY
           python3 scripts/phase6-native-pow-evidence.py record "$KASCADE_CLI_LOGS" --scenario crashed-relay-5bps --binary "$KASCADE_CLI_KASPAD"
 
-      - name: Upload native relay crash recovery evidence
-        if: always() && (github.head_ref == 'validation/phase6-unified-hard-exit-recovery-20261205' || github.ref_name == 'validation/phase6-unified-hard-exit-recovery-20261205' || github.head_ref == 'validation/phase6-unified-five-bps-hard-exit-20261205' || github.ref_name == 'validation/phase6-unified-five-bps-hard-exit-20261205')
-        uses: actions/upload-artifact@v4
-        with:
-          name: phase6-crashed-native-relay
-          path: ${{ runner.temp }}/phase6-crashed-native-relay
-          if-no-files-found: error
 
       - name: Run bounded shielded persistent reopen regression
         env:
@@ -513,13 +464,6 @@ jobs:
           sed -n 's/^ *\(phase6_native_signed_throughput_summary .*\)$/\1/p' "$out/driver.log" > "$out/summary.txt"
           test -s "$out/summary.txt"
 
-      - name: Preserve pipelined native signed throughput evidence
-        if: always() && (github.head_ref == 'test/phase6-native-signed-throughput-20261203' || github.ref_name == 'test/phase6-native-signed-throughput-20261203' || github.head_ref == 'validation/phase6-unified-signed-pacing-20261203' || github.ref_name == 'validation/phase6-unified-signed-pacing-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204' || github.head_ref == 'validation/phase6-unified-five-bps-hard-exit-20261205' || github.ref_name == 'validation/phase6-unified-five-bps-hard-exit-20261205')
-        uses: actions/upload-artifact@v4
-        with:
-          name: phase6-native-signed-throughput
-          path: ${{ runner.temp }}/phase6-native-signed-throughput
-          if-no-files-found: error
 
       - name: Measure progressive instrumented native signed settlement workload
         if: github.head_ref == 'test/phase6-native-signed-progressive-load-20261203' || github.ref_name == 'test/phase6-native-signed-progressive-load-20261203' || github.head_ref == 'validation/phase6-unified-signed-pacing-20261203' || github.ref_name == 'validation/phase6-unified-signed-pacing-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204' || github.head_ref == 'validation/phase6-unified-five-bps-hard-exit-20261205' || github.ref_name == 'validation/phase6-unified-five-bps-hard-exit-20261205'
@@ -538,13 +482,6 @@ jobs:
           git rev-parse HEAD > "$out/checkout-commit.txt"
           (cd "$out" && sha256sum driver.log summary.txt checkout-commit.txt > SHA256SUMS)
 
-      - name: Preserve progressive native signed throughput evidence
-        if: always() && (github.head_ref == 'test/phase6-native-signed-progressive-load-20261203' || github.ref_name == 'test/phase6-native-signed-progressive-load-20261203' || github.head_ref == 'validation/phase6-unified-signed-pacing-20261203' || github.ref_name == 'validation/phase6-unified-signed-pacing-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204' || github.head_ref == 'validation/phase6-unified-five-bps-hard-exit-20261205' || github.ref_name == 'validation/phase6-unified-five-bps-hard-exit-20261205')
-        uses: actions/upload-artifact@v4
-        with:
-          name: phase6-native-signed-progressive-load
-          path: ${{ runner.temp }}/phase6-native-signed-progressive-load
-          if-no-files-found: error
 
       - name: Measure 500 signed spends with native block mass and disk growth
         if: github.head_ref == 'test/phase6-native-signed-500-load-20261203' || github.ref_name == 'test/phase6-native-signed-500-load-20261203' || github.head_ref == 'validation/phase6-unified-signed-pacing-20261203' || github.ref_name == 'validation/phase6-unified-signed-pacing-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204' || github.head_ref == 'validation/phase6-unified-five-bps-hard-exit-20261205' || github.ref_name == 'validation/phase6-unified-five-bps-hard-exit-20261205'
@@ -566,13 +503,6 @@ jobs:
           git rev-parse HEAD > "$out/checkout-commit.txt"
           (cd "$out" && sha256sum driver.log summary.txt checkout-commit.txt > SHA256SUMS)
 
-      - name: Preserve 500 native signed spends, mass and disk evidence
-        if: always() && (github.head_ref == 'test/phase6-native-signed-500-load-20261203' || github.ref_name == 'test/phase6-native-signed-500-load-20261203' || github.head_ref == 'validation/phase6-unified-signed-pacing-20261203' || github.ref_name == 'validation/phase6-unified-signed-pacing-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204' || github.head_ref == 'validation/phase6-unified-five-bps-hard-exit-20261205' || github.ref_name == 'validation/phase6-unified-five-bps-hard-exit-20261205')
-        uses: actions/upload-artifact@v4
-        with:
-          name: phase6-native-signed-500-load
-          path: ${{ runner.temp }}/phase6-native-signed-500-load
-          if-no-files-found: error
 
       - name: Compare relative Tokio pacing and bounded early wake under signed load
         if: github.head_ref == 'test/phase6-native-pacing-wake-guard-20261203' || github.ref_name == 'test/phase6-native-pacing-wake-guard-20261203' || github.head_ref == 'validation/phase6-unified-signed-pacing-20261203' || github.ref_name == 'validation/phase6-unified-signed-pacing-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204' || github.head_ref == 'validation/phase6-unified-five-bps-hard-exit-20261205' || github.ref_name == 'validation/phase6-unified-five-bps-hard-exit-20261205'
@@ -612,13 +542,6 @@ jobs:
           git rev-parse HEAD > "$out/checkout-commit.txt"
           (cd "$out" && sha256sum control.txt guard.txt pacing.json checkout-commit.txt > SHA256SUMS)
 
-      - name: Preserve the native pacing comparison
-        if: always() && (github.head_ref == 'test/phase6-native-pacing-wake-guard-20261203' || github.ref_name == 'test/phase6-native-pacing-wake-guard-20261203' || github.head_ref == 'validation/phase6-unified-signed-pacing-20261203' || github.ref_name == 'validation/phase6-unified-signed-pacing-20261203' || github.head_ref == 'validation/phase6-unified-operator-signed-replay-20261204' || github.ref_name == 'validation/phase6-unified-operator-signed-replay-20261204' || github.head_ref == 'validation/phase6-unified-five-bps-hard-exit-20261205' || github.ref_name == 'validation/phase6-unified-five-bps-hard-exit-20261205')
-        uses: actions/upload-artifact@v4
-        with:
-          name: phase6-native-pacing-guard
-          path: ${{ runner.temp }}/phase6-native-pacing-guard
-          if-no-files-found: error
 
       - name: Run 35-year emission candidate regressions
         if: github.head_ref == 'design/29b-emission-validation-20261122' || github.ref_name == 'design/29b-emission-validation-20261122'
