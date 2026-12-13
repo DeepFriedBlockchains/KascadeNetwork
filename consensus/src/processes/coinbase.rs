@@ -765,9 +765,10 @@ impl CoinbaseManager {
         if self.finite_emission.is_active(context.daa_score) && (context.deferred_before != 0 || deferred_after != 0) {
             return None;
         }
-        let ordinal_slots = self.ordinal_base(context.daa_score)
-            .map(|base| mergeset_blue_slots(base, ghostdag_data, mergeset_non_daa).ok())
-            .transpose()?;
+        let ordinal_slots = match self.ordinal_base(context.daa_score) {
+            Some(base) => Some(mergeset_blue_slots(base, ghostdag_data, mergeset_non_daa).ok()?),
+            None => None,
+        };
         let effective_subsidy = |source: &Hash| -> Option<u64> {
             if let Some(slots) = &ordinal_slots {
                 slots.iter().find(|slot| slot.source == *source).map(|slot| slot.subsidy)
