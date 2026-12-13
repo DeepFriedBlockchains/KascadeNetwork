@@ -465,10 +465,52 @@ function Cmd-Desktop {
     Say "opened $($exe.FullName). In the wallet: Network > Simnet test wallet. Its test key is lost when the app closes."
 }
 
+function Assert-ResetEntry([string]$Path, [string]$DataRoot) {
+    $full = [IO.Path]::GetFullPath($Path)
+    $base = [IO.Path]::GetFullPath($DataRoot)
+    $comparison = $(if ($OnWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal })
+    if (-not [string]::Equals($full, $base, $comparison) -and
+        -not $full.StartsWith($base + [IO.Path]::DirectorySeparatorChar, $comparison)) {
+        Fail "reset path escapes this package's data directory: $full"
+    }
+    $entry = Get-Item -LiteralPath $full -Force -ErrorAction Stop
+    if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        Fail "reset refuses a junction or symbolic link: $full"
+    }
+    return $entry
+}
+
+function Assert-ResetTree([string]$Path, [string]$DataRoot) {
+    $entry = Assert-ResetEntry $Path $DataRoot
+    if ($entry.PSIsContainer) {
+        foreach ($child in @(Get-ChildItem -LiteralPath $entry.FullName -Force -ErrorAction Stop)) {
+            Assert-ResetTree $child.FullName $DataRoot
+        }
+    }
+}
+
+function Remove-ResetTree([string]$Path, [string]$DataRoot) {
+    $entry = Assert-ResetEntry $Path $DataRoot
+    if ($entry.PSIsContainer) {
+        foreach ($child in @(Get-ChildItem -LiteralPath $entry.FullName -Force -ErrorAction Stop)) {
+            Remove-ResetTree $child.FullName $DataRoot
+        }
+    }
+    Remove-Item -LiteralPath $entry.FullName -Force -ErrorAction Stop
+}
+
 function Cmd-Reset {
     if (-not $Yes) { Fail "this deletes all chain data, test keys and logs in $Data. Re-run with -Yes to confirm" }
+    $expected = [IO.Path]::GetFullPath((Join-Path $Root "data"))
+    $actual = [IO.Path]::GetFullPath($Data)
+    $comparison = $(if ($OnWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal })
+    if (-not [string]::Equals($expected, $actual, $comparison)) { Fail "reset data path is not the package data directory" }
+    if ((Get-Item -LiteralPath $Root -Force -ErrorAction Stop).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        Fail "reset refuses a package root junction or symbolic link"
+    }
+    if (Test-Path -LiteralPath $Data) { Assert-ResetTree $Data $expected }
     Cmd-Stop
-    if (Test-Path $Data) { Remove-Item -Recurse -Force $Data }
+    if (Test-Path -LiteralPath $Data) { Remove-ResetTree $Data $expected }
     Say "deleted $Data"
 }
 
@@ -532,4 +574,3 @@ switch ($Command.ToLower()) {
     Write-Host $_.Exception.Message -ForegroundColor Red
     exit 1
 }
-
