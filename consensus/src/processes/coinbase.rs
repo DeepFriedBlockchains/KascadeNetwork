@@ -747,6 +747,89 @@ impl CoinbaseManager {
         Some(CoinbaseClaimBatch { settlement, claims, deferred_payout })
     }
 
+    /// Re-derive a validated block's H-2 claim batch when its stored settlement record is
+    /// damaged. The caller supplies the coinbase total and consensus dev accrual, but not
+    /// mergeset fees. The conservation identity determines paid subsidy; the remainder
+    /// of the coinbase total is treated as recycled fees. This cannot authenticate fees
+    /// independently and must only be used with the block's already validated body.
+    /// Under the ordinal gate, source payload subsidies are informational and ignored.
+    pub fn rederive_settlement_claims(
+        &self,
+        coinbase_total_paid: u64,
+        ghostdag_data: &GhostdagData,
+        subsidy_of: impl Fn(&Hash) -> Option<u64>,
+        mergeset_non_daa: &BlockHashSet,
+        context: CoinbaseClaimContext,
+        deferred_after: u64,
+    ) -> Option<CoinbaseClaimBatch> {
+        if self.finite_emission.is_active(context.daa_score) && (context.deferred_before != 0 || deferred_after != 0) {
+            return None;
+        }
+        let ordinal_slots = self.ordinal_base(context.daa_score)
+            .map(|base| mergeset_blue_slots(base, ghostdag_data, mergeset_non_daa).ok())
+            .transpose()?;
+        let effective_subsidy = |source: &Hash| -> Option<u64> {
+            if let Some(slots) = &ordinal_slots {
+                slots.iter().find(|slot| slot.source == *source).map(|slot| slot.subsidy)
+                    .or_else(|| ghostdag_data.mergeset_reds.contains(source).then_some(0))
+            } else {
+                subsidy_of(source)
+            }
+        };
+        let mut seen = BlockHashSet::default();
+        let (mut count, mut minted) = (0u64, 0u64);
+        for (source, eligible) in Self::settlement_sources(ghostdag_data, mergeset_non_daa) {
+            if !seen.insert(*source) {
+                return None;
+            }
+            if eligible {
+                count = count.checked_add(1)?;
+                minted = minted.checked_add(effective_subsidy(source)?)?;
+            }
+        }
+        let paid_subsidy = minted.checked_add(context.deferred_before)?.checked_sub(deferred_after)?;
+        let recycled_fees = coinbase_total_paid.checked_sub(paid_subsidy)?;
+        let settlement = CoinbaseSettlement {
+            new_reward_claims: count,
+            new_subsidy: minted,
+            paid_subsidy,
+            recycled_fees,
+            deferred_before: context.deferred_before,
+            deferred_after,
+        };
+        let accrual_active = self.dev_fee_accrual_activation.is_active(context.daa_score)
+            && !self.finite_emission.is_active(context.daa_score);
+        let mut claims = Vec::new();
+        let mut paid_sources = 0u64;
+        for (source, eligible) in Self::settlement_sources(ghostdag_data, mergeset_non_daa) {
+            if !eligible {
+                continue;
+            }
+            let subsidy = effective_subsidy(source)?;
+            let cut = if accrual_active { self.dev_fee_cut(subsidy) } else { 0 };
+            let paid = subsidy.checked_sub(cut)?;
+            paid_sources = paid_sources.checked_add(paid)?;
+            claims.push(IssuanceClaim {
+                reward_source: *source,
+                settlement_block: context.settlement_block,
+                selected_index: context.selected_index,
+                minted: subsidy,
+                paid,
+            });
+        }
+        claims.sort_unstable_by_key(|claim| claim.reward_source);
+        let deferred_payout = settlement.paid_subsidy.checked_sub(paid_sources)?;
+        if !accrual_active && deferred_payout != 0 {
+            return None;
+        }
+        let deferred_payout = (deferred_payout > 0).then_some(DeveloperPayoutRelease {
+            settlement_block: context.settlement_block,
+            selected_index: context.selected_index,
+            amount: deferred_payout,
+        });
+        Some(CoinbaseClaimBatch { settlement, claims, deferred_payout })
+    }
+
     pub fn serialize_coinbase_payload<T: AsRef<[u8]>>(&self, data: &CoinbaseData<T>) -> CoinbaseResult<Vec<u8>> {
         let script_pub_key_len = data.miner_data.script_public_key.script().len();
         if script_pub_key_len > self.coinbase_payload_script_public_key_max_len as usize {
