@@ -1,4 +1,5 @@
 name: Windows owner package focused validation
+# No package, keys, or raw evidence are uploaded from this public runner.
 
 on:
   push:
