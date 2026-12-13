@@ -1,6 +1,6 @@
 [package]
 name = "kaspa-miner"
-description = "zkas standalone CPU miner (FishHashPlus / KarlsenHashV2 proof-of-work)"
+description = "KASCADE standalone CPU miner (FishHashPlus / KarlsenHashV2 proof-of-work)"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -8,7 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [[bin]]
-name = "zkas-miner"
+name = "kascade-miner"
 path = "src/main.rs"
 
 [lints]

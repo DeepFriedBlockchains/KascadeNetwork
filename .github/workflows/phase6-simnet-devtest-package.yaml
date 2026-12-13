@@ -39,7 +39,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build node, miner and test wallet
         shell: bash
-        run: cargo build --locked --release -p kaspad -p kaspa-miner -p rothschild --bin kaspad --bin zkas-miner --bin kcade-simnet-testwallet --features "$FEATURES"
+        run: cargo build --locked --release -p kaspad -p kaspa-miner -p rothschild --bin kaspad --bin kascade-miner --bin kcade-simnet-testwallet --features "$FEATURES"
       - name: Package
         shell: bash
         run: |

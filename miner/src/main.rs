@@ -1,4 +1,4 @@
-//! `zkas-miner` — a standalone CPU miner for the zkas network
+//! `kascade-miner` — a standalone CPU miner for the zkas network
 //! (blocker #4). It talks the standard `get_block_template` / `submit_block` RPC to
 //! a `kaspad` node, searches the nonce space with the shared kHeavyHash PoW
 //! ([`kaspa_pow::State`], the very code the node verifies with), and submits solved
@@ -25,7 +25,7 @@ use kaspa_rpc_core::{api::rpc::RpcApi, notify::mode::NotificationMode};
 
 /// CLI arguments.
 #[derive(Parser, Debug)]
-#[command(name = "zkas-miner", about = "Standalone CPU miner for the ZKas network (kHeavyHash PoW)")]
+#[command(name = "kascade-miner", about = "KASCADE Miner for KASCADE Network (kHeavyHash PoW)")]
 struct Args {
     /// kaspad gRPC endpoint (host:port).
     #[arg(short = 's', long, default_value = "127.0.0.1:16810")]
@@ -66,6 +66,7 @@ struct Args {
 async fn main() {
     kaspa_core::log::try_init_logger("info");
     let args = Args::parse();
+    log::info!("KASCADE Miner — KASCADE Network");
 
     let mining_address = match Address::try_from(args.mining_address.as_str()) {
         Ok(addr) => addr,

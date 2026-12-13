@@ -24,7 +24,7 @@ HERE = Path(__file__).resolve().parent
 SOURCE = HERE.parents[1]
 OWNER = HERE / "owner-rc"
 NAME = "kascade-simnet-devtest"
-REQUIRED = ("bin/kaspad.exe", "bin/zkas-miner.exe", "bin/kcade-simnet-testwallet.exe", "native-pow.json",
+REQUIRED = ("bin/kaspad.exe", "bin/kascade-miner.exe", "bin/kcade-simnet-testwallet.exe", "native-pow.json",
             "EFFECTIVE-PROFILE.json", "BUILD-PROVENANCE.txt", "README.md", "lab.py", "mvp_acceptance.py")
 OVERLAY = ("kascade.ps1", "kascade.cmd", "START-HERE.txt", "docs/INSTALL.md", "docs/MINING-AND-WALLET.md",
            "docs/RPC-TROUBLESHOOTING.md", "docs/KNOWN-LIMITATIONS.md")

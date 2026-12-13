@@ -15,7 +15,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 pack="$work/kascade-simnet"
 mkdir -p "$pack/bin"
-install -m 755 "$build/kaspad" "$build/zkas-miner" "$pack/bin/"
+install -m 755 "$build/kaspad" "$build/kascade-miner" "$pack/bin/"
 install -m 644 LICENSE NOTICE scripts/phase6-simnet/lab.py docs/development/PHASE6_SIMNET_OPERATOR_PACKAGE.md "$pack/"
 if [[ ${3:-} == --five-bps ]]; then
     cargo run --locked --release --quiet -p kaspa-consensus-core --example phase6_native_five_bps_profile > "$pack/native-pow.json"
@@ -39,7 +39,7 @@ fi
 } > "$pack/BUILD-PROVENANCE.txt"
 (
     cd "$pack"
-    sha256sum bin/kaspad bin/zkas-miner LICENSE NOTICE native-pow.json lab.py PHASE6_SIMNET_OPERATOR_PACKAGE.md BUILD-PROVENANCE.txt > SHA256SUMS
+    sha256sum bin/kaspad bin/kascade-miner LICENSE NOTICE native-pow.json lab.py PHASE6_SIMNET_OPERATOR_PACKAGE.md BUILD-PROVENANCE.txt > SHA256SUMS
 )
 epoch=$(git show -s --format=%ct HEAD)
 tar --sort=name --mtime="@$epoch" --owner=0 --group=0 --numeric-owner -C "$work" -cf - kascade-simnet | gzip -n > "$work/package.tar.gz"

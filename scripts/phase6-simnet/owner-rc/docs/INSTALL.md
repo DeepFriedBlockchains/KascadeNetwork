@@ -51,7 +51,7 @@ and how the binaries were built, so the package can be rebuilt and compared.
 
 The executables are unsigned developer builds. SmartScreen may say "Windows protected your PC":
 choose *More info* then *Run anyway* only if `verify` passed. Antivirus products sometimes flag
-unsigned CPU miners (`zkas-miner.exe`); this miner only talks to your local node on 127.0.0.1.
+unsigned CPU miners (`kascade-miner.exe`); this miner only talks to your local node on 127.0.0.1.
 
 ## Uninstall
 

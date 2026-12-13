@@ -9,6 +9,8 @@ on:
       - .github/workflows/windows-owner-package-focused.yaml
       - .github/workflows/ci.yaml
       - scripts/phase6-simnet/**
+      - miner/**
+      - docs/development/PHASE6_PRIVATE_SIMNET_MVP.md
 
 permissions:
   contents: read
@@ -27,7 +29,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build native binaries
         shell: bash
-        run: cargo build --locked --release -p kaspad -p kaspa-miner -p rothschild --bin kaspad --bin zkas-miner --bin kcade-simnet-testwallet --features "$FEATURES"
+        run: cargo build --locked --release -p kaspad -p kaspa-miner -p rothschild --bin kaspad --bin kascade-miner --bin kcade-simnet-testwallet --features "$FEATURES"
       - name: Assemble owner package without publishing it
         shell: bash
         run: |

@@ -30,7 +30,7 @@ EXE = ".exe" if WINDOWS else ""
 NAME = "kascade-private-simnet-mvp"
 FEATURES = "kaspa-addresses/kascade-address-identity,kaspa-consensus-core/kascade-simnet-genesis,kaspad/kascade-network-identity"
 KASCADE_SIMNET_GENESIS = "03d59853a822dfc64309e0a46a569936a972dc366ff38c57d3f5aa97515b9091"
-BINARIES = ("kaspad", "zkas-miner", "kcade-simnet-testwallet")
+BINARIES = ("kaspad", "kascade-miner", "kcade-simnet-testwallet")
 ASSETS = {
     "LICENSE": "LICENSE",
     "NOTICE": "NOTICE",

@@ -114,7 +114,7 @@ def main():
         if not args.mining_address:
             parser.error("mine requires --mining-address with a disposable Simnet payout address")
         command = [
-            str(ROOT / f"bin/zkas-miner{EXE}"), "--rpc-server", rpc,
+            str(ROOT / f"bin/kascade-miner{EXE}"), "--rpc-server", rpc,
             "--mining-address", args.mining_address, "--threads", str(args.miner_threads),
         ]
         replace_process(command, environment)

@@ -53,7 +53,7 @@ $Exe = ""
 if ($OnWindows) { $Exe = ".exe" }
 $Bin = Join-Path $Root "bin"
 $Kaspad = Join-Path $Bin ("kaspad" + $Exe)
-$Miner = Join-Path $Bin ("zkas-miner" + $Exe)
+$Miner = Join-Path $Bin ("kascade-miner" + $Exe)
 $TestWallet = Join-Path $Bin ("kcade-simnet-testwallet" + $Exe)
 $ProfileFile = Join-Path $Root "native-pow.json"
 $Data = Join-Path $Root "data"
@@ -76,6 +76,16 @@ $ExpectedProfile = [ordered]@{
     network_id = "simnet"; target_time_per_block_ms = 200; skip_proof_of_work = $false
     shielded_coinbase = $false; dns_seeding_enabled = $false; grpc_enabled = $true; unsafe_rpc_enabled = $false
     configured_genesis_hash = "03d59853a822dfc64309e0a46a569936a972dc366ff38c57d3f5aa97515b9091"
+}
+
+function File-Sha256([string]$Path) {
+    $stream = [IO.File]::OpenRead($Path)
+    try {
+        $algorithm = [Security.Cryptography.SHA256]::Create()
+        try {
+            return [BitConverter]::ToString($algorithm.ComputeHash($stream)).Replace("-", "").ToLowerInvariant()
+        } finally { $algorithm.Dispose() }
+    } finally { $stream.Dispose() }
 }
 
 function Say([string]$Text) { Write-Host "[kascade] $Text" }
@@ -296,7 +306,7 @@ function Cmd-Verify {
         $path = Join-Path $Root ($file -replace "/", [IO.Path]::DirectorySeparatorChar)
         $count++
         if (-not (Test-Path $path)) { Write-Warning "missing: $file"; $bad++; continue }
-        if ((Get-FileHash -Path $path -Algorithm SHA256).Hash.ToLower() -ne $hash) { Write-Warning "digest mismatch: $file"; $bad++ }
+        if ((File-Sha256 $path) -ne $hash) { Write-Warning "digest mismatch: $file"; $bad++ }
     }
     if ($bad) { Fail "$bad of $count files failed verification; do not run this package" }
     Say "all $count files match SHA256SUMS"

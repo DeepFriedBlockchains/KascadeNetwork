@@ -12,7 +12,7 @@
 | `node-b` | 19210 | 19211 | 19212 | seed |
 | `node-c` | 19310 | 19311 | 19312 | seed |
 
-The miner (`zkas-miner.exe`, 1 CPU thread by default, `-Threads N` to change) mines against the seed
+The miner (`kascade-miner.exe`, 1 CPU thread by default, `-Threads N` to change) mines against the seed
 and pays wallet A. Every node keeps a UTXO index so balances can be queried from any of them.
 Chain data lives in `data\seed`, `data\node-b`, `data\node-c`.
 

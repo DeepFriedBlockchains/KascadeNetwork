@@ -15,7 +15,7 @@
 | File | Purpose |
 | --- | --- |
 | `bin/kaspad` (`.exe`) | KASCADE node, built with the opt-in `kcade*` address identity |
-| `bin/zkas-miner` (`.exe`) | Native proof-of-work CPU miner (single thread by default) |
+| `bin/kascade-miner` (`.exe`) | Native proof-of-work CPU miner (single thread by default) |
 | `bin/kcade-simnet-testwallet` (`.exe`) | Disposable-key transparent test wallet (Simnet only) |
 | `native-pow.json` | Native 5 BPS Simnet profile (200 ms target, PoW on, transparent coinbase) |
 | `EFFECTIVE-PROFILE.json` | Profile the packaged node reported at build time, incl. genesis hash and coinbase maturity |
