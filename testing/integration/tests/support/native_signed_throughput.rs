@@ -1001,3 +1001,214 @@ async fn run_workload(mut workload: Workload) {
         report_disk_usage([&leader, &submitter, &follower], "stopped");
     }
 }
+
+// ---------------------------------------------------------------------------
+// RPC admission capacity, measured without concurrent mining.
+//
+// The throughput workloads above couple RPC admission to block production, so
+// admission above the ~1,535 TPS compute-mass inclusion ceiling is never
+// observed in isolation. This workload funds a pool of independent spends,
+// stops mining, and submits each step's spends to the submitter as fast as the
+// configured concurrency allows. Mempools are drained by mining between steps,
+// so every step starts from an empty mempool. Throughput is reported, never
+// gated; only admission and final settlement correctness are asserted.
+// ---------------------------------------------------------------------------
+
+/// Spends per admission step. Override with KASCADE_SIMNET_ADMISSION_SPENDS_PER_STEP.
+const ADMISSION_SPENDS_PER_STEP: usize = 3_000;
+const ADMISSION_STEP_ENV: &str = "KASCADE_SIMNET_ADMISSION_SPENDS_PER_STEP";
+/// (gRPC client connections, in-flight submissions per connection).
+const ADMISSION_STEPS: [(usize, usize); 7] = [(1, 1), (1, 8), (1, 32), (1, 128), (4, 8), (4, 32), (8, 32)];
+const ADMISSION_FAN_OUT: usize = 24;
+const ADMISSION_DRAIN_BLOCKS: usize = 200;
+
+fn admission_spends_per_step() -> usize {
+    std::env::var(ADMISSION_STEP_ENV)
+        .ok()
+        .map(|value| value.parse::<usize>().unwrap_or_else(|_| panic!("{ADMISSION_STEP_ENV} must be an integer")))
+        .map(|value| {
+            assert!((100..=20_000).contains(&value), "{ADMISSION_STEP_ENV} must be in 100..=20000");
+            value
+        })
+        .unwrap_or(ADMISSION_SPENDS_PER_STEP)
+}
+
+fn quantiles_us(mut samples: Vec<u128>) -> [u128; 4] {
+    samples.sort_unstable();
+    let pick = |q: f64| samples[((samples.len() - 1) as f64 * q).round() as usize];
+    [pick(0.5), pick(0.95), pick(0.99), *samples.last().unwrap()]
+}
+
+async fn mempool_len(client: &GrpcClient) -> usize {
+    client.get_mempool_entries(false, false).await.unwrap().len()
+}
+
+async fn drain_mempools(leader: &GrpcClient, miner: &Address, nodes: [&GrpcClient; 3]) -> (Hash, usize) {
+    for blocks in 1..=ADMISSION_DRAIN_BLOCKS {
+        let tip = submit_paced_native_block(leader, miner).await;
+        let mut empty = true;
+        for node in nodes {
+            empty &= mempool_len(node).await == 0;
+        }
+        if empty {
+            return (tip, blocks);
+        }
+    }
+    panic!("mempools did not drain within {ADMISSION_DRAIN_BLOCKS} blocks");
+}
+
+async fn run_rpc_admission_capacity(runtime_workers: usize) {
+    kaspa_alloc::init_allocator_with_default_settings();
+    let per_step = admission_spends_per_step();
+    let total = per_step * ADMISSION_STEPS.len();
+    let temp = tempfile::tempdir().unwrap();
+    let params = temp.path().join("rpc-admission.json");
+    let mut blockrate = BlockrateParams::new::<5>();
+    blockrate.coinbase_maturity = MATURITY;
+    std::fs::write(
+        &params,
+        serde_json::json!({"skip_proof_of_work": false, "shielded_coinbase": false, "blockrate": blockrate}).to_string(),
+    )
+    .unwrap();
+    let tx_relay_interval_ms = tx_relay_interval_override().or(Some(100));
+    let args = Args { utxoindex: true, tx_relay_interval_ms, ..native_simnet_args(&params) };
+    let mut leader = loopback_daemon(args.clone());
+    let mut submitter = loopback_daemon(args.clone());
+    let mut follower = loopback_daemon(args);
+    let leader_rpc = leader.start().await;
+    let submitter_rpc = submitter.start().await;
+    let follower_rpc = follower.start().await;
+    let nodes = [&leader_rpc, &submitter_rpc, &follower_rpc];
+    connect(&leader, &submitter_rpc).await;
+    connect(&leader, &follower_rpc).await;
+    wait_for_peer_count(&leader_rpc, 2).await;
+    for node in [&submitter_rpc, &follower_rpc] {
+        wait_for_peer_count(node, 1).await;
+    }
+    let key = secp256k1::Keypair::from_seckey_slice(secp256k1::SECP256K1, &[9; 32]).unwrap();
+    let receiver = secp256k1::Keypair::from_seckey_slice(secp256k1::SECP256K1, &[12; 32]).unwrap();
+    let miner = Address::new(leader.network.into(), Version::PubKey, &key.x_only_public_key().0.serialize());
+    let destination = Address::new(leader.network.into(), Version::PubKey, &receiver.x_only_public_key().0.serialize());
+    for node in nodes {
+        wait_for_sink(node, SIMNET_GENESIS.hash).await;
+    }
+    let funding_coinbases = total.div_ceil(ADMISSION_FAN_OUT);
+    let mut anchor = SIMNET_GENESIS.hash;
+    for _ in 0..funding_coinbases + MATURITY as usize + 3 {
+        anchor = submit_paced_native_block(&leader_rpc, &miner).await;
+    }
+    let funding_ids = fan_out_funding(&leader_rpc, &miner, key, funding_coinbases, ADMISSION_FAN_OUT, &mut anchor).await;
+    for node in nodes {
+        wait_for_sink(node, anchor).await;
+        assert_eq!(mempool_len(node).await, 0, "funding must leave every mempool empty");
+    }
+    let fee_amount = fee::calc_for_plain_standard_tx(1, 1);
+    let spends = utils::fetch_spendable_utxos(&submitter_rpc, miner.clone(), MATURITY)
+        .await
+        .into_iter()
+        .filter(|(input, entry)| !entry.is_coinbase && funding_ids.contains(&input.transaction_id))
+        .take(total)
+        .map(|(input, entry)| {
+            let amount = entry.amount.checked_sub(fee_amount).unwrap();
+            let output = TransactionOutput::new(amount, pay_to_address_script(&destination));
+            Spend { input, amount, transaction: signed_native_transaction(input, entry, vec![output], key) }
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(spends.len(), total, "not enough funded outputs");
+    println!(
+        "phase6_rpc_admission_config runtime_workers={runtime_workers} host_cpus={} spends_per_step={per_step} steps={} fan_out={ADMISSION_FAN_OUT} tx_relay_interval_ms={} build={}",
+        std::thread::available_parallelism().map_or(0, |cpus| cpus.get()),
+        ADMISSION_STEPS.len(),
+        tx_relay_interval_ms.unwrap(),
+        if cfg!(debug_assertions) { "debug" } else { "release" },
+    );
+
+    let ticks_per_second = clock_ticks_per_second() as f64;
+    for ((connections, in_flight), step_spends) in ADMISSION_STEPS.into_iter().zip(spends.chunks(per_step)) {
+        for node in nodes {
+            assert_eq!(mempool_len(node).await, 0, "each step must start from empty mempools");
+        }
+        let clients = submitter.new_clients(connections).await;
+        let concurrency = connections * in_flight;
+        let cpu_before = read_process_usage();
+        let wall_start = Instant::now();
+        let mut samples = stream::iter(step_spends.iter().enumerate())
+            .map(|(position, spend)| submit_spend(&clients[position % connections], position, spend))
+            .buffer_unordered(concurrency)
+            .collect::<Vec<_>>()
+            .await;
+        let wall = wall_start.elapsed();
+        let cpu_after = read_process_usage();
+        samples.sort_unstable_by_key(|(_, sample)| sample.accepted);
+        let n = samples.len();
+        let first_attempt = samples.iter().map(|(_, sample)| sample.started).min().unwrap();
+        let last_admission = samples.last().unwrap().1.accepted;
+        let span = last_admission.duration_since(first_attempt).as_secs_f64();
+        // Admission rate of the first and second half by admission order:
+        // a falling second half means cost grows with mempool depth.
+        let half = n / 2;
+        let mid = samples[half - 1].1.accepted;
+        let first_half_tps = half as f64 / mid.duration_since(first_attempt).as_secs_f64();
+        let second_half_tps = (n - half) as f64 / last_admission.duration_since(mid).as_secs_f64();
+        let latency = quantiles_us(samples.iter().map(|(_, s)| s.accepted.duration_since(s.started).as_micros()).collect());
+        let cpu_cores = match (cpu_before, cpu_after) {
+            (Some((before, _)), Some((after, rss))) => {
+                format!("{:.3} rss_kb_end={rss}", (after - before) as f64 / ticks_per_second / wall.as_secs_f64())
+            }
+            _ => "unavailable".to_string(),
+        };
+        let submitter_depth = mempool_len(&submitter_rpc).await;
+        assert_eq!(submitter_depth, n, "every admitted spend must be in the submitter mempool");
+        // Relay lag: time until both peers hold every admitted spend.
+        let relay_start = Instant::now();
+        tokio::time::timeout(Duration::from_secs(60), async {
+            while mempool_len(&leader_rpc).await < n || mempool_len(&follower_rpc).await < n {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("peers did not receive every admitted spend within 60 s");
+        let relay_tail = relay_start.elapsed();
+        println!(
+            "phase6_rpc_admission_step connections={connections} in_flight_per_connection={in_flight} concurrency={concurrency} spends={n} admission_tps={:.1} first_half_tps={first_half_tps:.1} second_half_tps={second_half_tps:.1} admission_us_p50_p95_p99_max={latency:?} span_us={} process_cpu_cores={cpu_cores} peer_relay_tail_after_last_admission_us={}",
+            n as f64 / span,
+            (span * 1e6) as u64,
+            (relay_tail + relay_start.duration_since(last_admission)).as_micros(),
+        );
+        for client in clients {
+            client.disconnect().await.unwrap();
+        }
+        let (tip, blocks) = drain_mempools(&leader_rpc, &miner, nodes).await;
+        anchor = tip;
+        println!("phase6_rpc_admission_drain connections={connections} in_flight_per_connection={in_flight} blocks={blocks}");
+    }
+
+    for node in nodes {
+        wait_for_sink(node, anchor).await;
+        let utxos = node.get_utxos_by_addresses(vec![destination.clone()]).await.unwrap();
+        let settled = utxos.iter().map(|entry| TransactionOutpoint::from(entry.outpoint)).collect::<HashSet<_>>();
+        for spend in &spends {
+            assert!(settled.contains(&TransactionOutpoint::new(spend.transaction.id(), 0)), "spend must settle on all three nodes");
+        }
+        assert_eq!(mempool_len(node).await, 0);
+    }
+    println!("phase6_rpc_admission_settled spends={total} nodes=3 rejected=0");
+    for node in nodes {
+        node.disconnect().await.unwrap();
+    }
+    follower.shutdown();
+    submitter.shutdown();
+    leader.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "dedicated RPC admission capacity sweep without concurrent mining"]
+async fn phase6_measures_rpc_admission_capacity_with_2_driver_workers() {
+    run_rpc_admission_capacity(2).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "dedicated RPC admission capacity sweep without concurrent mining"]
+async fn phase6_measures_rpc_admission_capacity_with_4_driver_workers() {
+    run_rpc_admission_capacity(4).await;
+}

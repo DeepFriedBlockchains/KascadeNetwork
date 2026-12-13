@@ -1,0 +1,38 @@
+# raw lines, release build, 4 vCPU container, branch claude/project-thread-ky7jva @ dd2eb87 (test binary built from dd2eb87 pre-rustfmt)
+phase6_rpc_admission_config runtime_workers=2 host_cpus=4 spends_per_step=3000 steps=7 fan_out=24 tx_relay_interval_ms=100 build=release
+phase6_rpc_admission_step connections=1 in_flight_per_connection=1 concurrency=1 spends=3000 admission_tps=1640.3 first_half_tps=1681.8 second_half_tps=1600.9 admission_us_p50_p95_p99_max=[524, 1003, 3406, 5746] span_us=1828893 process_cpu_cores=1.651 rss_kb_end=600276 peer_relay_tail_after_last_admission_us=295872
+phase6_rpc_admission_drain connections=1 in_flight_per_connection=1 blocks=10
+phase6_rpc_admission_step connections=1 in_flight_per_connection=8 concurrency=8 spends=3000 admission_tps=3187.1 first_half_tps=3359.7 second_half_tps=3031.4 admission_us_p50_p95_p99_max=[1854, 6837, 9884, 12306] span_us=941298 process_cpu_cores=2.560 rss_kb_end=695436 peer_relay_tail_after_last_admission_us=254558
+phase6_rpc_admission_drain connections=1 in_flight_per_connection=8 blocks=10
+phase6_rpc_admission_step connections=1 in_flight_per_connection=32 concurrency=32 spends=3000 admission_tps=3113.2 first_half_tps=3228.0 second_half_tps=3006.3 admission_us_p50_p95_p99_max=[8254, 19510, 22755, 26944] span_us=963642 process_cpu_cores=2.532 rss_kb_end=735900 peer_relay_tail_after_last_admission_us=283695
+phase6_rpc_admission_drain connections=1 in_flight_per_connection=32 blocks=10
+phase6_rpc_admission_step connections=1 in_flight_per_connection=128 concurrency=128 spends=3000 admission_tps=2865.7 first_half_tps=2907.9 second_half_tps=2824.8 admission_us_p50_p95_p99_max=[43101, 62622, 66202, 74165] span_us=1046852 process_cpu_cores=2.493 rss_kb_end=784200 peer_relay_tail_after_last_admission_us=266684
+phase6_rpc_admission_drain connections=1 in_flight_per_connection=128 blocks=10
+phase6_rpc_admission_step connections=4 in_flight_per_connection=8 concurrency=32 spends=3000 admission_tps=8771.4 first_half_tps=10437.5 second_half_tps=7564.0 admission_us_p50_p95_p99_max=[3165, 7786, 9014, 11534] span_us=342018 process_cpu_cores=3.274 rss_kb_end=839408 peer_relay_tail_after_last_admission_us=610152
+phase6_rpc_admission_drain connections=4 in_flight_per_connection=8 blocks=10
+phase6_rpc_admission_step connections=4 in_flight_per_connection=32 concurrency=128 spends=3000 admission_tps=10657.7 first_half_tps=10542.5 second_half_tps=10775.5 admission_us_p50_p95_p99_max=[10587, 19617, 23179, 26020] span_us=281486 process_cpu_cores=3.339 rss_kb_end=861756 peer_relay_tail_after_last_admission_us=522583
+phase6_rpc_admission_drain connections=4 in_flight_per_connection=32 blocks=10
+phase6_rpc_admission_step connections=8 in_flight_per_connection=32 concurrency=256 spends=3000 admission_tps=8824.3 first_half_tps=9586.5 second_half_tps=8174.4 admission_us_p50_p95_p99_max=[22458, 59509, 75386, 78746] span_us=339970 process_cpu_cores=3.500 rss_kb_end=903696 peer_relay_tail_after_last_admission_us=625020
+phase6_rpc_admission_drain connections=8 in_flight_per_connection=32 blocks=10
+phase6_rpc_admission_settled spends=21000 nodes=3 rejected=0
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 16 filtered out; finished in 262.64s
+phase6_rpc_admission_config runtime_workers=4 host_cpus=4 spends_per_step=3000 steps=7 fan_out=24 tx_relay_interval_ms=100 build=release
+phase6_rpc_admission_step connections=1 in_flight_per_connection=1 concurrency=1 spends=3000 admission_tps=1579.3 first_half_tps=1537.0 second_half_tps=1624.0 admission_us_p50_p95_p99_max=[525, 1063, 3642, 10199] span_us=1899612 process_cpu_cores=1.679 rss_kb_end=610548 peer_relay_tail_after_last_admission_us=286779
+phase6_rpc_admission_drain connections=1 in_flight_per_connection=1 blocks=10
+phase6_rpc_admission_step connections=1 in_flight_per_connection=8 concurrency=8 spends=3000 admission_tps=3226.5 first_half_tps=3113.2 second_half_tps=3348.3 admission_us_p50_p95_p99_max=[1825, 6921, 9796, 14891] span_us=929808 process_cpu_cores=2.495 rss_kb_end=698892 peer_relay_tail_after_last_admission_us=347493
+phase6_rpc_admission_drain connections=1 in_flight_per_connection=8 blocks=10
+phase6_rpc_admission_step connections=1 in_flight_per_connection=32 concurrency=32 spends=3000 admission_tps=2881.8 first_half_tps=2934.3 second_half_tps=2831.1 admission_us_p50_p95_p99_max=[9469, 20658, 23746, 29128] span_us=1041025 process_cpu_cores=2.594 rss_kb_end=740168 peer_relay_tail_after_last_admission_us=295300
+phase6_rpc_admission_drain connections=1 in_flight_per_connection=32 blocks=10
+phase6_rpc_admission_step connections=1 in_flight_per_connection=128 concurrency=128 spends=3000 admission_tps=3002.1 first_half_tps=3194.8 second_half_tps=2831.3 admission_us_p50_p95_p99_max=[40240, 60776, 71188, 74204] span_us=999298 process_cpu_cores=2.512 rss_kb_end=790160 peer_relay_tail_after_last_admission_us=301112
+phase6_rpc_admission_drain connections=1 in_flight_per_connection=128 blocks=10
+phase6_rpc_admission_step connections=4 in_flight_per_connection=8 concurrency=32 spends=3000 admission_tps=8394.4 first_half_tps=10135.4 second_half_tps=7163.9 admission_us_p50_p95_p99_max=[3214, 8294, 11609, 16314] span_us=357380 process_cpu_cores=3.386 rss_kb_end=847196 peer_relay_tail_after_last_admission_us=498582
+phase6_rpc_admission_drain connections=4 in_flight_per_connection=8 blocks=10
+phase6_rpc_admission_step connections=4 in_flight_per_connection=32 concurrency=128 spends=3000 admission_tps=7401.5 first_half_tps=8911.8 second_half_tps=6329.0 admission_us_p50_p95_p99_max=[14705, 30381, 44067, 49735] span_us=405321 process_cpu_cores=3.331 rss_kb_end=872992 peer_relay_tail_after_last_admission_us=521154
+phase6_rpc_admission_drain connections=4 in_flight_per_connection=32 blocks=10
+phase6_rpc_admission_step connections=8 in_flight_per_connection=32 concurrency=256 spends=3000 admission_tps=10972.4 first_half_tps=11435.1 second_half_tps=10545.7 admission_us_p50_p95_p99_max=[21546, 39909, 46854, 51815] span_us=273412 process_cpu_cores=3.474 rss_kb_end=906720 peer_relay_tail_after_last_admission_us=513425
+phase6_rpc_admission_drain connections=8 in_flight_per_connection=32 blocks=10
+phase6_rpc_admission_settled spends=21000 nodes=3 rejected=0
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 16 filtered out; finished in 262.33s
+
+885a738e3fe23d36b8b382f7964d37e33735f39f7580653824a12cce2686501c  /tmp/adm2.log
+fd6e85e5026083cf5c6d3b36400b3d4a4b03fdd6fd93a3e3447da8dccdb146fc  /tmp/adm4.log
