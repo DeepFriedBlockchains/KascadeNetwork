@@ -1,7 +1,7 @@
 //! NEGATIVE FIXTURE. TEST ONLY. NEVER SELECT.
 //!
 //! Exact reproduction of the Claude Duet "kcade-simnet experimental genesis" defined on the
-//! deleted branch `duet/kcade-experimental-genesis-20261211` (commit 1bf4438, tip ea91d70).
+//! quarantined branch `duet/kcade-experimental-genesis-20261211` (commit 1bf4438, tip ea91d70; still remote).
 //! It was rejected on 2026-12-13 in favour of #184 `kcade-simnet-v1` (03d59853...).
 //! It lives here only so that tests can deliberately supply an incompatible genesis.
 //! The genesis integrity guard allows these bytes only under `tests/fixtures/negative-genesis/`.
