@@ -56,14 +56,20 @@ async fn append_selected_block(
     transactions: Vec<Transaction>,
 ) -> (Block, CoinbaseClaimBatch) {
     let parent = *path.last().unwrap();
-    let pending = consensus.lkg_virtual_state.load_full();
-    assert_eq!(pending.ghostdag_data.selected_parent, parent);
     let mut block = consensus.build_utxo_valid_block_with_parents(blockhash::NONE, vec![parent], miner.clone(), transactions);
     let index = path.len() as u64;
     block.header.timestamp = consensus.params().genesis.timestamp + index * consensus.params().target_time_per_block();
     block.header.nonce = index;
     block.header.finalize();
     let block = block.to_immutable();
+    let attributed = validate_and_attribute_selected_block(consensus, path, &block).await;
+    (block, attributed)
+}
+
+async fn validate_and_attribute_selected_block(consensus: &TestConsensus, path: &mut Vec<Hash>, block: &Block) -> CoinbaseClaimBatch {
+    let pending = consensus.lkg_virtual_state.load_full();
+    assert_eq!(pending.ghostdag_data.selected_parent, *path.last().unwrap());
+    let index = path.len() as u64;
     assert_eq!(consensus.validate_and_insert_block(block.clone()).virtual_state_task.await.unwrap(), StatusUTXOValid);
     assert_eq!(consensus.get_sink(), block.hash());
 
@@ -81,7 +87,7 @@ async fn append_selected_block(
         .unwrap();
     assert!(attributed.deferred_payout.is_none());
     path.push(block.hash());
-    (block, attributed)
+    attributed
 }
 
 #[tokio::test]
@@ -206,6 +212,7 @@ async fn locally_attributed_issuance_replay_replaces_a_selected_spend_fork() {
     let mut path = vec![genesis];
     let mut claims = Vec::new();
     let mut funding = None;
+    let mut history = Vec::new();
     for index in 0..2 + config.coinbase_maturity() {
         let (block, attributed) = append_selected_block(&main, &miner, &mut path, vec![]).await;
         assert_eq!(fork.validate_and_insert_block(block.clone()).virtual_state_task.await.unwrap(), StatusUTXOValid);
@@ -214,6 +221,7 @@ async fn locally_attributed_issuance_replay_replaces_a_selected_spend_fork() {
             funding = Some(TransactionOutpoint::new(block.transactions[0].id(), 0));
         }
         claims.extend(attributed.claims);
+        history.push(block);
     }
     let funding = funding.unwrap();
     let mut path_b = path.clone();
@@ -256,8 +264,10 @@ async fn locally_attributed_issuance_replay_replaces_a_selected_spend_fork() {
     let (tip_b, final_b) = append_selected_block(&fork, &miner, &mut path_b, vec![]).await;
     claims_b.extend(final_b.claims);
     let checkpoint_b = IssuanceCheckpoint::derive_from_claims(genesis, tip_b.hash(), CAP, &path_b, &claims_b).unwrap();
-    for block in [source_b, child_b, tip_b.clone()] {
-        main.validate_and_insert_block(block).virtual_state_task.await.unwrap();
+    let fee_settlement_hash = child_b.hash();
+    let winning_branch = [source_b, child_b, tip_b.clone()];
+    for block in &winning_branch {
+        main.validate_and_insert_block(block.clone()).virtual_state_task.await.unwrap();
     }
     assert_eq!(main.get_sink(), tip_b.hash());
     {
@@ -266,6 +276,29 @@ async fn locally_attributed_issuance_replay_replaces_a_selected_spend_fork() {
         assert!(store.load_retained_replay_checkpoint(&selected, genesis, tip_a.hash(), CAP).is_err());
     }
     stage(&path_b, &claims_b, &checkpoint_b);
+
+    // Replay from genesis on a new database using only the winning block bodies and headers.
+    history.extend(winning_branch);
+    let receiver = TestConsensus::new(&config);
+    let receiver_workers = receiver.init();
+    assert_eq!(receiver.get_sink(), genesis);
+    let mut receiver_path = vec![genesis];
+    let mut receiver_claims = Vec::new();
+    for block in &history {
+        let attributed = validate_and_attribute_selected_block(&receiver, &mut receiver_path, block).await;
+        if block.hash() == fee_settlement_hash {
+            assert_eq!(attributed.settlement.recycled_fees, FEE_B);
+        }
+        receiver_claims.extend(attributed.claims);
+    }
+    assert_eq!(receiver_path, path_b);
+    assert!(checkpoint_b.minted > 0);
+    let receiver_checkpoint =
+        IssuanceCheckpoint::derive_from_claims(genesis, tip_b.hash(), CAP, &receiver_path, &receiver_claims).unwrap();
+    assert_eq!(receiver_checkpoint, checkpoint_b);
+    assert_eq!(receiver_checkpoint.commitment(), checkpoint_b.commitment());
+    receiver.shutdown(receiver_workers);
+
     main.shutdown(main_workers);
     fork.shutdown(fork_workers);
     drop(main);

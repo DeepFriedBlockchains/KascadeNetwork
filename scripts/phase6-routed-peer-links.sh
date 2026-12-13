@@ -9,7 +9,10 @@ evidence=$4
 runner_uid=$5
 runner_gid=$6
 mode=${7:-baseline}
-test "$mode" = baseline || test "$mode" = impairment
+case "$mode" in
+    baseline|impairment|constrained-recovery) ;;
+    *) echo "Unknown routed peer link mode: $mode" >&2; exit 2 ;;
+esac
 
 hub_namespace=$(readlink /proc/self/ns/net)
 test "$hub_namespace" != "$host_namespace"
@@ -108,9 +111,12 @@ done
 
 test_name=phase6_native_blocks_converge_over_distinct_namespace_links
 test_env=(KASCADE_CLI_ROUTED_NAMESPACE="$hub_namespace")
-if [[ $mode == impairment ]]; then
+if [[ $mode != baseline ]]; then
     test_name=phase6_native_blocks_recover_over_impaired_namespace_link
     test_env+=("KASCADE_CLI_IMPAIRMENT_CONTROL=$data")
+    if [[ $mode == constrained-recovery ]]; then
+        test_env+=(KASCADE_CLI_CONSTRAINED_RECOVERY=1)
+    fi
     # Only the hub's P2P responses to the first leaf traverse this class.
     # The second link and the test's gRPC observations stay independent.
     tc qdisc add dev hub11 root handle 1: prio bands 2 priomap 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
@@ -120,7 +126,7 @@ if [[ $mode == impairment ]]; then
 fi
 "${unprivileged[@]}" env "${test_env[@]}" "$test_binary" --exact "$test_name" --ignored --nocapture &
 test_pid=$!
-if [[ $mode == impairment ]]; then
+if [[ $mode != baseline ]]; then
     while [[ ! -e "$data/pause-requested" ]]; do
         kill -0 "$test_pid"
         sleep 0.05
@@ -134,11 +140,20 @@ if [[ $mode == impairment ]]; then
     # Show that the outage dropped P2P traffic before allowing recovery.
     tc -s qdisc show dev hub11 | tee "$evidence/p2p-outage.log"
     awk '/qdisc netem 20:/ { getline; if (/dropped [1-9][0-9]*/) dropped=1 } END {exit !dropped}' "$evidence/p2p-outage.log"
-    tc qdisc change dev hub11 parent 1:2 handle 20: netem delay 35ms 10ms
+    if [[ $mode == constrained-recovery ]]; then
+        tc qdisc replace dev hub11 parent 1:2 handle 30: tbf rate 64kbit burst 4kb latency 2s
+    else
+        tc qdisc change dev hub11 parent 1:2 handle 20: netem delay 35ms 10ms
+    fi
     touch "$data/resumed"
 fi
 wait "$test_pid"
 test_pid=
+if [[ $mode == constrained-recovery ]]; then
+    tc -s qdisc show dev hub11 | tee "$evidence/p2p-constrained-recovery.log"
+    awk '/^qdisc tbf 30:/ { getline; if ($1 == "Sent" && $2 > 0 && $4 > 0) traffic=1 } END {exit !traffic}' \
+        "$evidence/p2p-constrained-recovery.log"
+fi
 test "$(readlink "/proc/${daemon_pids[0]}/ns/net")" = "$hub_namespace"
 for i in 0 1; do
     test "$(readlink "/proc/${daemon_pids[i+1]}/ns/net")" = "$(readlink "/proc/${namespace_pids[i]}/ns/net")"

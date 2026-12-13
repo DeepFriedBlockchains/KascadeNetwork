@@ -226,9 +226,12 @@ async fn phase6_native_blocks_recover_over_impaired_namespace_link() {
         assert_eq!(expect_tip(client, anchor).await.virtual_daa_score, 1);
     }
 
+    let constrained_recovery = std::env::var_os("KASCADE_CLI_CONSTRAINED_RECOVERY").is_some();
+    let missed_blocks = if constrained_recovery { 20 } else { 3 };
+    let expected_recovered_daa = 1 + missed_blocks;
     set_routed_impairment(control, "pause-requested", "paused").await;
     let mut missed = Vec::new();
-    for sequence in 2..=4 {
+    for sequence in 2..=expected_recovered_daa {
         let hash = submit_real_pow_block(&leader, false).await;
         assert_eq!(expect_tip(&unaffected, hash).await.virtual_daa_score, sequence);
         let follower = impaired.get_block_dag_info().await.unwrap();
@@ -240,7 +243,7 @@ async fn phase6_native_blocks_recover_over_impaired_namespace_link() {
     set_routed_impairment(control, "resume-requested", "resumed").await;
     let tip = *missed.last().unwrap();
     let recovered = expect_tip(&impaired, tip).await;
-    assert_eq!(recovered.virtual_daa_score, 4);
+    assert_eq!(recovered.virtual_daa_score, expected_recovered_daa);
     let recovery_ms = start.elapsed().as_millis();
     for client in [&leader, &impaired, &unaffected] {
         let chain = client.get_virtual_chain_from_block(anchor, false, None).await.unwrap();
@@ -250,12 +253,12 @@ async fn phase6_native_blocks_recover_over_impaired_namespace_link() {
     let post_recovery = submit_real_pow_block(&leader, false).await;
     for client in [&leader, &impaired, &unaffected] {
         let state = expect_tip(client, post_recovery).await;
-        assert_eq!(state.virtual_daa_score, 5);
+        assert_eq!(state.virtual_daa_score, expected_recovered_daa + 1);
         assert_eq!(state.pruning_point_hash, SIMNET_GENESIS.hash);
     }
     expect_outbound_peers(&impaired, &["10.203.11.1:19111".parse().unwrap()]).await;
     eprintln!(
-        "phase6_impaired_native_link: anchor={anchor} recovered_hashes={missed:?} observed_recovery_ms={recovery_ms} relayed={post_recovery}"
+        "phase6_impaired_native_link: constrained_recovery={constrained_recovery} anchor={anchor} recovered_hashes={missed:?} observed_recovery_ms={recovery_ms} relayed={post_recovery}"
     );
 }
 
