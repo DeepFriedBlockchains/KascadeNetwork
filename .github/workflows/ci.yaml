@@ -4,6 +4,7 @@ on:
   push:
     branches-ignore:
       - codex/windows-package-focused-20261212
+      - codex/windows-restart-focused-20261213
   pull_request:
   workflow_dispatch:
 
