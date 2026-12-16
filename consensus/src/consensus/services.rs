@@ -134,7 +134,11 @@ impl ConsensusServices {
             params.dev_fee_recipient,
             params.dev_fee_accrual_activation,
             params.dev_fee_payout_interval,
-        );
+        )
+        // Disabled on every network. An active schedule without its fixed destinations is an
+        // invalid configuration and must not start (fail closed).
+        .with_finite_emission(params.finite_emission.clone())
+        .expect("invalid finite-emission configuration");
 
         let mass_calculator =
             MassCalculator::new(params.mass_per_tx_byte, params.mass_per_script_pub_key_byte, params.storage_mass_parameter);
