@@ -13,6 +13,11 @@ repository.workspace = true
 [features]
 default = ["std", "wasm32-sdk"]
 std = ["borsh/std", "serde/std", "thiserror/std"]
+# KASCADE-native address identity (owner decision N-4, 2026-12-10): encodes
+# kcade/kcadetest/kcadesim/kcadedev and refuses inherited zkas*/firecash*
+# strings. Isolated implementation and testing ONLY; not enabled by default
+# and not approved for any shared network.
+kascade-address-identity = []
 wasm32-sdk = ["std", "dep:js-sys", "dep:wasm-bindgen", "dep:workflow-log", "dep:workflow-wasm"]
 
 [dependencies]
@@ -28,6 +33,7 @@ workflow-wasm = { workspace = true, optional = true }
 workflow-log = { workspace = true, optional = true }
 
 [dev-dependencies]
+serde_json.workspace = true
 criterion.workspace = true
 wasm-bindgen-test.workspace = true
 web-sys.workspace = true

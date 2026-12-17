@@ -10,6 +10,12 @@ license.workspace = true
 repository.workspace = true
 
 [features]
+# Provisional KASCADE-native network identity (owner, 2026-12-10): the p2p
+# handshake network name and datadir become `kcade-<net>`, and inherited
+# `zkas-`/`firecash-`/`kaspa-` names are refused. Isolated, freshly
+# initialized experimental profiles only; NOT final shared-network approval.
+# Independent of `kaspa-addresses/kascade-address-identity`.
+kascade-network-identity = []
 test-staging-interruption = []
 devnet-prealloc = []
 wasm32-sdk = []
